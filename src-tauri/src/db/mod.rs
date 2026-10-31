@@ -36,7 +36,7 @@ pub fn open(app: &tauri::AppHandle) -> Result<Connection, crate::error::ClientEr
 }
 
 /// 执行版本化迁移：按序应用 migrations/ 下未执行的 SQL
-fn migrate(conn: &Connection) -> Result<(), crate::error::ClientError> {
+pub(crate) fn migrate(conn: &Connection) -> Result<(), crate::error::ClientError> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
             version    TEXT PRIMARY KEY,
