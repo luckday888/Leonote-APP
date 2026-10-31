@@ -1,0 +1,81 @@
+/* 设计 token：亮/暗双主题 CSS 变量，唯一颜色/间距来源
+ * 取值对齐《前端设计方案》第 5 章与原型 docs/设计文档/原型/assets/styles.css */
+
+:root {
+  /* 品牌色：克制蓝 */
+  --c-primary: #2563eb;
+  --c-primary-hover: #1d4ed8;
+  --c-primary-active: #1e40af;
+  --c-on-primary: #ffffff;
+  --c-primary-weak: #eff6ff;
+  --c-primary-border: #bfdbfe;
+
+  /* 语义色 */
+  --c-success: #16a34a;
+  --c-success-weak: #f0fdf4;
+  --c-warning: #b45309;
+  --c-warning-weak: #fffbeb;
+  --c-danger: #dc2626;
+  --c-danger-weak: #fef2f2;
+
+  /* 中性色阶（亮，slate 体系） */
+  --bg-app: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text: #1e293b;
+  --text-subtle: #475569;
+  --text-muted: #64748b;
+  --text-faint: #94a3b8;
+
+  /* 字体 */
+  --font-sans: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "SF Mono", Menlo, Consolas, monospace;
+
+  /* 间距 / 圆角 / 阴影 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --radius: 10px;
+  --radius-sm: 8px;
+  --radius-lg: 14px;
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.1), 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.16), 0 4px 8px rgba(15, 23, 42, 0.08);
+
+  /* 三栏宽度与顶栏 */
+  --topbar-h: 56px;
+  --tree-w: 248px;
+  --list-w: 320px;
+}
+
+[data-theme="dark"] {
+  --c-primary: #3b82f6;
+  --c-primary-hover: #60a5fa;
+  --c-primary-active: #2563eb;
+  --c-on-primary: #ffffff;
+  --c-primary-weak: #172554;
+  --c-primary-border: #1e3a8a;
+
+  --c-success: #22c55e;
+  --c-success-weak: #052e16;
+  --c-warning: #f59e0b;
+  --c-warning-weak: #451a03;
+  --c-danger: #f87171;
+  --c-danger-weak: #450a0a;
+
+  --bg-app: #0f172a;
+  --bg-surface: #1e293b;
+  --bg-subtle: #172033;
+  --border: #334155;
+  --border-strong: #475569;
+  --text: #e2e8f0;
+  --text-subtle: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-faint: #64748b;
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5), 0 4px 8px rgba(0, 0, 0, 0.4);
+}
