@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>管理后台 · Leonote</title>
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+    </span>
+    管理后台
+  </div>
+  <span class="badge badge-warning">管理员</span>
+  <div class="topbar-spacer"></div>
+  <a class="btn btn-sm" href="workspace.html">
+    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:15px;height:15px"><path d="M4 4h11l5 5v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/></svg>
+    返回工作台
+  </a>
+  <button class="icon-btn" data-theme-set="light" aria-label="浅色主题"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+  <button class="icon-btn" data-theme-set="dark" aria-label="深色主题"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg></button>
+  <button class="avatar" title="admin">管</button>
+</header>
+
+<div class="admin-layout">
+  <!-- 侧栏 -->
+  <aside class="admin-side">
+    <button class="admin-nav-item is-active" data-tab="users" data-tab-group="admin">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      用户管理
+    </button>
+    <button class="admin-nav-item" data-tab="settings" data-tab-group="admin">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9 2 2 0 1 1-2.8 2.8 1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.3 2 2 0 1 1-2.7-2.8A1.7 1.7 0 0 0 4.6 14 1.7 1.7 0 0 0 3 12V12a2 2 0 1 1 4 0 1.7 1.7 0 0 0 1.7 1.7"/></svg>
+      站点设置
+    </button>
+    <button class="admin-nav-item" data-tab="audit" data-tab-group="admin">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+      审计日志
+    </button>
+  </aside>
+
+  <main class="admin-content">
+
+    <!-- 用户管理 -->
+    <section class="admin-view is-active" data-view="users" data-view-group="admin">
+      <div class="page-head">
+        <h1>用户管理</h1>
+        <p>账号启停、密码重置、存储配额与管理员角色。所有操作均写入审计日志；管理员不能查看他人笔记正文。</p>
+      </div>
+      <div class="table-filters">
+        <div class="input-group" style="flex:none">
+          <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <input class="input" placeholder="按邮箱 / 用户名搜索">
+        </div>
+        <select class="select" style="width:130px" aria-label="状态筛选"><option>全部状态</option><option>正常</option><option>已禁用</option></select>
+        <div style="flex:1"></div>
+        <button class="btn btn-primary btn-sm">+ 创建用户</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>用户</th><th>角色</th><th>状态</th><th>存储用量</th><th>注册时间</th><th style="text-align:right">操作</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><div class="user-cell"><span class="avatar">管</span><div><div style="font-weight:500">admin</div><div class="text-sm text-muted">admin@example.com</div></div></div></td>
+              <td><span class="badge badge-primary">管理员</span></td>
+              <td><span class="badge badge-success">正常</span></td>
+              <td><div class="flex gap-8 center"><div class="usage-bar"><span style="width:12%"></span></div><span class="text-sm text-muted">0.6 / 5 GiB</span></div></td>
+              <td class="text-sm text-muted">2026-10-30</td>
+              <td><div class="row-actions">
+                <button class="icon-btn" disabled title="不能取消最后一个管理员" aria-label="取消管理员"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></button>
+              </div></td>
+            </tr>
+            <tr>
+              <td><div class="user-cell"><span class="avatar">阿</span><div><div style="font-weight:500">alice</div><div class="text-sm text-muted">alice@example.com</div></div></div></td>
+              <td><span class="badge">普通用户</span></td>
+              <td><span class="badge badge-success">正常</span></td>
+              <td><div class="flex gap-8 center"><div class="usage-bar"><span style="width:46%"></span></div><span class="text-sm text-muted">2.3 / 5 GiB</span></div></td>
+              <td class="text-sm text-muted">2026-10-18</td>
+              <td><div class="row-actions">
+                <button class="btn btn-sm" data-toast="已生成一次性临时密码（真实系统仅本次响应返回）">重置密码</button>
+                <button class="btn btn-sm">配额</button>
+                <button class="icon-btn" title="禁用账号（立即吊销全部令牌）" aria-label="禁用账号"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg></button>
+              </div></td>
+            </tr>
+            <tr>
+              <td><div class="user-cell"><span class="avatar" style="background:var(--bg-subtle);color:var(--text-muted);border-color:var(--border)">B</span><div><div style="font-weight:500">bob</div><div class="text-sm text-muted">bob@example.com</div></div></div></td>
+              <td><span class="badge">普通用户</span></td>
+              <td><span class="badge badge-success">正常</span></td>
+              <td><div class="flex gap-8 center"><div class="usage-bar"><span style="width:8%;background:var(--c-success)"></span></div><span class="text-sm text-muted">0.4 / 5 GiB</span></div></td>
+              <td class="text-sm text-muted">2026-10-20</td>
+              <td><div class="row-actions">
+                <button class="btn btn-sm">重置密码</button>
+                <button class="btn btn-sm">配额</button>
+                <button class="btn btn-sm">设为管理员</button>
+              </div></td>
+            </tr>
+            <tr>
+              <td><div class="user-cell"><span class="avatar" style="background:var(--bg-subtle);color:var(--text-muted);border-color:var(--border)">C</span><div><div style="font-weight:500">carol</div><div class="text-sm text-muted">carol@example.com</div></div></div></td>
+              <td><span class="badge">普通用户</span></td>
+              <td><span class="badge badge-danger">已禁用</span></td>
+              <td><div class="flex gap-8 center"><div class="usage-bar"><span style="width:30%;background:var(--text-faint)"></span></div><span class="text-sm text-muted">1.5 / 5 GiB</span></div></td>
+              <td class="text-sm text-muted">2026-09-02</td>
+              <td><div class="row-actions">
+                <button class="btn btn-sm btn-ghost" data-toast="账号已启用">启用账号</button>
+              </div></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="hint" style="margin-top:10px">禁用账号将在同一事务内吊销其全部有效令牌；重新启用不会恢复旧会话。</p>
+    </section>
+
+    <!-- 站点设置 -->
+    <section class="admin-view" data-view="settings" data-view-group="admin">
+      <div class="page-head">
+        <h1>站点设置</h1>
+        <p>修改即时生效，无需重启；敏感项加密存储且不回显。所有变更写入审计日志。</p>
+      </div>
+
+      <!-- 站点信息 / 账号 -->
+      <div class="settings-group">
+        <div class="card">
+          <div class="group-head">
+            <span class="group-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></svg></span>
+            <div><h3>站点信息与账号</h3><div class="group-desc">对外地址用于邮件链接拼接；注册开关关闭后注册页与接口同时不可用</div></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">站点 URL<div class="hint">须含 http(s)://，用于找回密码等邮件链接</div></div>
+            <div class="row-control"><input class="input" value="https://notes.example.com"></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">开放注册</div>
+            <div class="row-control flex gap-12 center">
+              <label class="switch"><input type="checkbox" checked><span class="track"></span></label>
+              <span class="text-sm text-muted">新用户可自行注册；关闭时接口返回 403</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SMTP -->
+      <div class="settings-group">
+        <div class="card">
+          <div class="group-head">
+            <span class="group-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg></span>
+            <div><h3>SMTP 邮件</h3><div class="group-desc">启用后支持邮件找回密码；未启用时由管理员重置</div></div>
+            <div style="flex:1"></div>
+            <label class="switch"><input type="checkbox" checked><span class="track"></span></label>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">服务器主机 / 端口</div>
+            <div class="row-control range-inline">
+              <input class="input" value="smtp.example.com" style="width:220px">
+              <input class="input" value="587" style="width:90px">
+              <select class="select" style="width:120px" aria-label="加密方式"><option>STARTTLS</option><option>SSL/TLS</option><option>不加密</option></select>
+            </div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">用户名 / 发件人</div>
+            <div class="row-control range-inline">
+              <input class="input" value="noreply@example.com" style="width:220px">
+              <input class="input" value="Leonote &lt;noreply@example.com&gt;" style="width:260px">
+            </div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">密码 / 授权码<div class="hint">AES-256-GCM 加密入库，永不回显</div></div>
+            <div class="row-control range-inline">
+              <input class="input" type="password" placeholder="已设置（留空表示不修改）">
+              <button class="btn" data-smtp-test>发送测试邮件</button>
+            </div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">测试发信限次<div class="hint">防止被当成开放转发器</div></div>
+            <div class="row-control range-inline"><input class="input" value="5" style="width:90px"><span class="text-sm text-muted">次 / 小时 / 管理员</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 存储与上传 -->
+      <div class="settings-group">
+        <div class="card">
+          <div class="group-head">
+            <span class="group-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5"/><path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></svg></span>
+            <div><h3>存储与上传</h3><div class="group-desc">取值有服务端上下限保护，防止误配为 0 或超大值</div></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">新用户默认额度</div>
+            <div class="row-control range-inline">
+              <input class="input" value="5" style="width:90px"><select class="select" style="width:90px"><option>GiB</option><option>MiB</option></select>
+              <span class="text-sm text-muted">= 5,368,709,120 字节</span>
+            </div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">单张图片上限<div class="hint">允许范围 1–20 MB</div></div>
+            <div class="row-control range-inline"><input class="input" value="10" style="width:90px"><span class="text-sm text-muted">MB（系统硬上限 20 MB）</span></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">单个附件上限<div class="hint">须 ≥ 图片上限，允许范围 1–500 MB</div></div>
+            <div class="row-control range-inline"><input class="input" value="100" style="width:90px"><span class="text-sm text-muted">MB（系统硬上限 500 MB）</span></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">允许扩展名白名单<div class="hint">一期默认仅图片；扩展非图片类型时该类型仅可下载不可在线打开</div></div>
+            <div class="row-control">
+              <div class="flex gap-8" style="flex-wrap:wrap;margin-bottom:8px">
+                <span class="chip" style="height:26px;padding:0 10px">jpg ✕</span>
+                <span class="chip" style="height:26px;padding:0 10px">jpeg ✕</span>
+                <span class="chip" style="height:26px;padding:0 10px">png ✕</span>
+                <span class="chip" style="height:26px;padding:0 10px">gif ✕</span>
+                <span class="chip" style="height:26px;padding:0 10px">webp ✕</span>
+              </div>
+              <input class="input" placeholder="输入扩展名后回车添加，如 pdf">
+              <p class="hint" style="color:var(--c-danger)">exe、html、svg、js、php 等在服务端硬黑名单内，即使添加也会被拒绝</p>
+            </div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">头像大小上限<div class="hint">头像不占用用户笔记存储配额</div></div>
+            <div class="row-control range-inline"><input class="input" value="2" style="width:90px"><span class="text-sm text-muted">MB</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 笔记与会话策略 -->
+      <div class="settings-group">
+        <div class="card">
+          <div class="group-head">
+            <span class="group-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></svg></span>
+            <div><h3>笔记、会话与保留策略</h3><div class="group-desc">修改令牌有效期仅对新签发的令牌生效</div></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">单篇正文大小上限<div class="hint">允许 64KB–8MB</div></div>
+            <div class="row-control range-inline"><input class="input" value="2" style="width:90px"><span class="text-sm text-muted">MB</span></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">access token 有效期</div>
+            <div class="row-control range-inline"><input class="input" value="120" style="width:90px"><span class="text-sm text-muted">分钟（30–1440）</span></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">refresh token 有效期</div>
+            <div class="row-control range-inline"><input class="input" value="30" style="width:90px"><span class="text-sm text-muted">天（1–180）</span></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">注销账号冷静期</div>
+            <div class="row-control range-inline"><input class="input" value="30" style="width:90px"><span class="text-sm text-muted">天，到期物理删除全部数据</span></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">已删除附件物理保留</div>
+            <div class="row-control range-inline"><input class="input" value="30" style="width:90px"><span class="text-sm text-muted">天（笔记彻底删除后）</span></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">同步事件保留</div>
+            <div class="row-control range-inline"><input class="input" value="180" style="width:90px"><span class="text-sm text-muted">天（新设备走全量初始化）</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 限速 -->
+      <div class="settings-group">
+        <div class="card">
+          <div class="group-head">
+            <span class="group-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2 4 6v6c0 5 3.4 8.5 8 10 4.6-1.5 8-5 8-10V6z"/><path d="m9 12 2 2 4-4"/></svg></span>
+            <div><h3>速率限制</h3><div class="group-desc">提供外部 Redis 时全局生效；无 Redis 时单实例内存限流</div></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">全局请求（每用户/分）</div>
+            <div class="row-control range-inline"><input class="input" value="300" style="width:100px"><span class="text-sm text-muted">允许 60–2000</span></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">登录尝试（账号或 IP / 分）</div>
+            <div class="row-control range-inline"><input class="input" value="5" style="width:100px"><span class="text-sm text-muted">超过后强制图形验证码，允许 3–20</span></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">注册 / 找回密码（IP / 时）</div>
+            <div class="row-control range-inline"><input class="input" value="3" style="width:100px"><span class="text-sm text-muted">允许 1–30</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 数据策略 -->
+      <div class="settings-group">
+        <div class="card">
+          <div class="group-head">
+            <span class="group-icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg></span>
+            <div><h3>回收站与历史版本</h3><div class="group-desc">定时维护任务按以下策略执行；系统不内置数据库备份功能</div></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">回收站保留天数</div>
+            <div class="row-control range-inline"><input class="input" value="30" style="width:100px"><span class="text-sm text-muted">天，到期后每日任务物理删除</span></div>
+          </div>
+          <div class="settings-row">
+            <div class="row-label">每篇历史版本数</div>
+            <div class="row-control range-inline"><input class="input" value="50" style="width:100px"><span class="text-sm text-muted">个，超出在保存时即时裁剪最旧版本</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-actions">
+        <button class="btn">放弃修改</button>
+        <button class="btn btn-primary" data-toast="站点设置已保存并即时生效（已写入审计日志）">保存全部设置</button>
+      </div>
+    </section>
+
+    <!-- 审计日志 -->
+    <section class="admin-view" data-view="audit" data-view-group="admin">
+      <div class="page-head">
+        <h1>审计日志</h1>
+        <p>只追加、不可修改或删除。敏感值（口令、令牌、SMTP 密码）不出现在详情中。</p>
+      </div>
+      <div class="table-filters">
+        <input class="input" style="max-width:200px" placeholder="操作人邮箱">
+        <select class="select" style="width:180px" aria-label="动作类型">
+          <option>全部动作</option><option>登录成功/失败</option><option>站点设置变更</option>
+          <option>用户禁用/启用</option><option>分享相关</option><option>令牌重放</option>
+        </select>
+        <input class="input" type="date" style="max-width:160px" aria-label="开始日期">
+        <span class="text-muted">至</span>
+        <input class="input" type="date" style="max-width:160px" aria-label="结束日期">
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>目标</th><th>IP</th><th>详情</th></tr></thead>
+          <tbody>
+            <tr><td class="text-sm text-muted">10-30 14:40:12</td><td class="text-sm">admin</td><td><span class="badge badge-primary">admin_setting_update</span></td><td class="text-sm">mail.password</td><td class="text-sm text-muted">192.168.2.10</td><td class="text-sm text-muted">敏感字段已更新（值不记录）</td></tr>
+            <tr><td class="text-sm text-muted">10-30 14:38:55</td><td class="text-sm">admin</td><td><span class="badge badge-primary">mail_test</span></td><td class="text-sm">SMTP</td><td class="text-sm text-muted">192.168.2.10</td><td class="text-sm" style="color:var(--c-success)">测试邮件发送成功</td></tr>
+            <tr><td class="text-sm text-muted">10-30 14:35:02</td><td class="text-sm">admin</td><td><span class="badge badge-primary">admin_setting_update</span></td><td class="text-sm">account.allow_register</td><td class="text-sm text-muted">192.168.2.10</td><td class="text-sm text-muted">true → false</td></tr>
+            <tr><td class="text-sm text-muted">10-30 11:02:41</td><td class="text-sm">alice</td><td><span class="badge badge-success">login_success</span></td><td class="text-sm">—</td><td class="text-sm text-muted">10.0.0.24</td><td class="text-sm text-muted">Chrome / macOS</td></tr>
+            <tr><td class="text-sm text-muted">10-30 11:01:09</td><td class="text-sm">alice</td><td><span class="badge badge-danger">login_fail</span></td><td class="text-sm">—</td><td class="text-sm text-muted">10.0.0.24</td><td class="text-sm text-muted">密码错误（第 3 次）</td></tr>
+            <tr><td class="text-sm text-muted">10-30 09:12:30</td><td class="text-sm">admin</td><td><span class="badge badge-warning">admin_user_disable</span></td><td class="text-sm">carol@example.com</td><td class="text-sm text-muted">192.168.2.10</td><td class="text-sm text-muted">已同步吊销该用户全部 4 个会话</td></tr>
+            <tr><td class="text-sm text-muted">10-29 23:04:17</td><td class="text-sm text-muted">未知（令牌已吊销链）</td><td><span class="badge badge-danger">token_replay</span></td><td class="text-sm">device 8f31…</td><td class="text-sm text-muted">45.xx.xx.xx</td><td class="text-sm text-muted">检测到已轮换 refresh 重放，设备链已吊销</td></tr>
+            <tr><td class="text-sm text-muted">10-29 18:20:00</td><td class="text-sm">alice</td><td><span class="badge">share_revoke</span></td><td class="text-sm">note 01HX…</td><td class="text-sm text-muted">10.0.0.24</td><td class="text-sm text-muted">链接分享已吊销</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

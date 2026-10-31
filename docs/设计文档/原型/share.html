@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>分享的笔记 · Leonote</title>
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+
+<!-- 状态一：正常阅读（默认显示） -->
+<div data-share-view="ok">
+  <div class="share-topbar">
+    <div class="brand" style="font-size:15px">
+      <span class="brand-mark" style="width:26px;height:26px">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px"><path d="M4 4h11l5 5v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M15 4v5h5"/></svg>
+      </span>
+      Leonote
+    </div>
+    <span style="flex:1"></span>
+    <span class="badge badge-primary">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:13px;height:13px"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      链接分享 · 只读
+    </span>
+    <button class="btn btn-sm" onclick="window.print()">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:15px;height:15px"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+      打印 / 另存 PDF
+    </button>
+  </div>
+
+  <article class="share-wrap">
+    <header class="share-head">
+      <h1>同步协议设计评审记录</h1>
+      <div class="share-meta">
+        <span class="avatar" style="width:24px;height:24px;font-size:11px">阿</span>
+        <span>Alice 分享</span>
+        <span>·</span><span>更新于 2026-10-30 14:32</span>
+        <span>·</span><span class="chip">架构</span><span class="chip">Go</span>
+      </div>
+    </header>
+    <div class="prose">
+      <h2>一、结论</h2>
+      <p>同步协议采用<strong>瘦事件（thin event）</strong>模型：事件流只携带 <code>seq</code>、对象类型、<code>public_id</code> 与变更类型；客户端拉到事件后，再按对象端点获取快照。这样权限在快照拉取时自然收敛，删除的对象也不会在事件里残留正文。</p>
+      <blockquote>每用户 seq 单调递增，取号与业务变更放在同一事务：<code>UPDATE users SET sync_seq = sync_seq + 1</code> 后写 sync_events。</blockquote>
+      <h2>二、冲突语义</h2>
+      <ul>
+        <li>push 采用<strong>逐项结果</strong>：一个对象版本冲突（409）不连坐整批；</li>
+        <li>客户端保留服务端版本形成冲突副本，服务端绝不静默覆盖；</li>
+        <li>新设备走 <code>/sync/bootstrap</code> 全量初始化，不重放历史事件。</li>
+      </ul>
+      <h2>三、待办</h2>
+      <table>
+        <thead><tr><th>事项</th><th>负责人</th><th>状态</th></tr></thead>
+        <tbody>
+          <tr><td>fan-out 写放大评估</td><td>Alice</td><td>进行中</td></tr>
+          <tr><td>事件保留期确认（暂定 180 天）</td><td>Bob</td><td>待评审</td></tr>
+        </tbody>
+      </table>
+      <p class="text-muted" style="margin-top:32px;font-size:13px">— 分享内容结束 · 你以访客身份只读访问，登录后可创建自己的笔记 —</p>
+    </div>
+  </article>
+</div>
+
+<!-- 状态二：密码门 -->
+<div data-share-view="password" style="display:none">
+  <div class="share-gate">
+    <form class="card" onsubmit="return false">
+      <div class="lock">
+        <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:24px;height:24px"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      </div>
+      <h2 style="font-size:19px">访问受保护的笔记</h2>
+      <p class="text-muted text-sm" style="margin:8px 0 20px">分享者为该链接设置了访问密码，请输入后查看。</p>
+      <div class="field" style="text-align:left">
+        <label class="label" for="share-pwd">访问密码</label>
+        <input class="input" id="share-pwd" type="password" placeholder="请输入访问密码">
+        <p class="error-text" id="pwd-error" style="display:none">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:13px;height:13px"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+          密码错误，请重试
+        </p>
+      </div>
+      <button class="btn btn-primary btn-block" onclick="document.getElementById('pwd-error').style.display='flex'">验证并查看</button>
+    </form>
+  </div>
+</div>
+
+<!-- 状态三：链接失效 -->
+<div data-share-view="invalid" style="display:none">
+  <div class="share-gate share-invalid">
+    <div class="card">
+      <div class="lock">
+        <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="width:24px;height:24px"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></svg>
+      </div>
+      <h2 style="font-size:19px">链接已失效</h2>
+      <p class="text-muted text-sm" style="margin:10px 0 22px">该分享链接可能已过期或被分享者收回。错误、过期与吊销统一显示此页面，不透露具体原因。</p>
+      <a class="btn btn-primary btn-block" href="index.html">返回原型索引</a>
+    </div>
+  </div>
+</div>
+
+<!-- 仅原型用：三态切换 -->
+<div class="state-switcher" role="group" aria-label="原型状态切换">
+  <span class="switch-label">原型演示：</span>
+  <button class="btn is-active" data-share-state="ok">正常</button>
+  <button class="btn" data-share-state="password">需密码</button>
+  <button class="btn" data-share-state="invalid">已失效</button>
+  <button class="icon-btn" data-theme-set="light" aria-label="浅色主题" style="width:28px;height:28px"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2"/></svg></button>
+  <button class="icon-btn" data-theme-set="dark" aria-label="深色主题" style="width:28px;height:28px"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg></button>
+</div>
+
+<script src="assets/app.js"></script>
+<script>
+  // 状态按钮激活态
+  document.querySelectorAll('.state-switcher [data-share-state]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('.state-switcher [data-share-state]').forEach(function (x) {
+        x.classList.toggle('btn-primary', x === b);
+      });
+    });
+  });
+</script>
+</body>
+</html>
