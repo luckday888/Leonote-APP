@@ -1,0 +1,81 @@
+// 应用级共享状态：API 客户端、认证管理器、本地数据库连接
+// 由 lib.rs 在 setup 阶段构建并注册为 Tauri managed state，commands 通过 State 注入读取
+//
+// 依赖方向：commands → api/auth/db/config（单向，commands 不写业务逻辑）
+
+use std::sync::Arc;
+
+use rusqlite::Connection;
+use tokio::sync::Mutex;
+
+use crate::api::{ApiClient, TokenSlot};
+use crate::auth::AuthManager;
+
+/// 应用共享状态
+pub struct AppState {
+    /// API 客户端（唯一网络出口）
+    pub api: ApiClient,
+    /// 认证管理器（令牌存 keyring）
+    pub auth: Arc<AuthManager>,
+    /// 本地数据库连接（SQLite 单连接，命令层按需串行化）
+    pub db: Arc<Mutex<Connection>>,
+}
+
+impl AppState {
+    /// 构造应用状态：按配置中的服务器地址初始化 API 客户端、认证管理器与本地库
+    pub fn new(
+        base_url: String,
+        db_path: &std::path::Path,
+    ) -> Result<Self, crate::error::ClientError> {
+        let tokens = Arc::new(TokenSlot::default());
+        let server_host = host_of(&base_url);
+        let auth = Arc::new(AuthManager::new(server_host, tokens.clone()));
+        let api = ApiClient::new(base_url, tokens);
+
+        // 本地库文件所在目录需先创建
+        if let Some(parent) = db_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| crate::error::ClientError::Storage(e.to_string()))?;
+        }
+        let conn = Connection::open(db_path)
+            .map_err(|e| crate::error::ClientError::Storage(e.to_string()))?;
+        crate::db::migrate(&conn)?;
+
+        Ok(Self {
+            api,
+            auth,
+            db: Arc::new(Mutex::new(conn)),
+        })
+    }
+}
+
+/// 从服务器地址提取 host 部分（用于 keyring 账号区分与钥匙串条目）
+/// 解析失败时回退为原字符串，避免因地址格式问题导致条目错乱
+pub fn host_of(base_url: &str) -> String {
+    let trimmed = base_url.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    // 去掉路径部分与末尾斜杠
+    let host = without_scheme.split('/').next().unwrap_or(without_scheme);
+    host.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_of_extracts_host_from_url() {
+        assert_eq!(host_of("https://notes.example.com"), "notes.example.com");
+        assert_eq!(host_of("https://notes.example.com/"), "notes.example.com");
+        assert_eq!(host_of("http://192.168.1.10:8080"), "192.168.1.10:8080");
+        assert_eq!(
+            host_of("https://notes.example.com/some/path"),
+            "notes.example.com"
+        );
+        // 无 scheme 时按原样取 host 部分
+        assert_eq!(host_of("notes.example.com"), "notes.example.com");
+    }
+}
