@@ -41,7 +41,8 @@ impl TokenSlot {
 #[derive(Clone)]
 pub struct ApiClient {
     inner: Client,
-    base_url: String,
+    /// 服务器基地址（首启配置后更新，故用 RwLock）
+    base_url: Arc<RwLock<String>>,
     tokens: Arc<TokenSlot>,
 }
 
@@ -55,14 +56,24 @@ impl ApiClient {
             .expect("reqwest 客户端构建失败");
         Self {
             inner,
-            base_url: base_url.trim_end_matches('/').to_string(),
+            base_url: Arc::new(RwLock::new(base_url.trim_end_matches('/').to_string())),
             tokens,
         }
     }
 
+    /// 更新服务器基地址（首启向导配置服务器后调用）
+    pub async fn set_base_url(&self, base_url: &str) {
+        *self.base_url.write().await = base_url.trim_end_matches('/').to_string();
+    }
+
+    /// 当前服务器基地址
+    pub async fn base_url(&self) -> String {
+        self.base_url.read().await.clone()
+    }
+
     /// 拼接完整 API URL：base + /api/v1 + 路径
-    fn api_url(&self, path: &str) -> String {
-        format!("{}/api/v1{}", self.base_url, path)
+    async fn api_url(&self, path: &str) -> String {
+        format!("{}/api/v1{}", self.base_url.read().await, path)
     }
 
     /// 获取当前 access token（未登录为 None）
@@ -127,6 +138,106 @@ impl ApiClient {
         self.parse_json(resp).await
     }
 
+    // -----------------------------------------------------------------------
+    // 公开端点：登录前调用，不携带 Authorization 头
+    // -----------------------------------------------------------------------
+
+    /// 公开 POST：不带 Bearer，用于登录/注册/找回密码等未认证端点
+    pub async fn post_public<T, B>(&self, path: &str, body: &B) -> Result<T, ClientError>
+    where
+        T: serde::de::DeserializeOwned,
+        B: serde::Serialize,
+    {
+        let resp = self
+            .request_public(
+                Method::POST,
+                path,
+                Some(
+                    serde_json::to_string(body)
+                        .map_err(|e| ClientError::Storage(format!("序列化请求体失败：{e}")))?,
+                ),
+            )
+            .await?;
+        self.parse_json(resp).await
+    }
+
+    /// 公开 GET：不带 Bearer，用于验证码图片等未认证端点
+    pub async fn get_public_bytes(&self, path: &str) -> Result<Vec<u8>, ClientError> {
+        Ok(self.get_public_bytes_with_headers(path).await?.0)
+    }
+
+    /// 公开 GET 并同时取回响应头（验证码接口需从响应头取 captcha_id）
+    pub async fn get_public_bytes_with_headers(
+        &self,
+        path: &str,
+    ) -> Result<(Vec<u8>, reqwest::header::HeaderMap), ClientError> {
+        let url = self.api_url(path).await;
+        let resp = self
+            .inner
+            .get(&url)
+            .header("Accept", "image/*,application/json")
+            .send()
+            .await
+            .map_err(ClientError::Network)?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(ClientError::Server {
+                code: "INTERNAL".to_string(),
+                message: format!("服务器返回错误（{status}）"),
+                fields: None,
+                request_id: None,
+            });
+        }
+        let headers = resp.headers().clone();
+        let bytes = resp
+            .bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(ClientError::Network)?;
+        Ok((bytes, headers))
+    }
+
+    /// 健康检查：/readyz（不在 /api/v1 前缀下）
+    pub async fn readyz(&self) -> Result<(), ClientError> {
+        let url = format!("{}/readyz", self.base_url.read().await);
+        let resp = self
+            .inner
+            .get(&url)
+            .send()
+            .await
+            .map_err(ClientError::Network)?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            Err(ClientError::Server {
+                code: "INTERNAL".to_string(),
+                message: "服务器尚未就绪".to_string(),
+                fields: None,
+                request_id: None,
+            })
+        }
+    }
+
+    /// 执行公开原始请求（不注入 Bearer）
+    async fn request_public(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<String>,
+    ) -> Result<Response, ClientError> {
+        let url = self.api_url(path).await;
+        let mut req = self
+            .inner
+            .request(method, &url)
+            .header("Accept", "application/json");
+        if let Some(b) = body {
+            req = req.header("Content-Type", "application/json");
+            req = req.body(b);
+        }
+        let resp = req.send().await.map_err(ClientError::Network)?;
+        Ok(resp)
+    }
+
     /// 执行原始请求：注入 Bearer、处理 429 退避、把网络错误映射为 ClientError
     /// auth 层的 401 刷新钩子通过 refresh_hook 注入（C1-4 接入）
     async fn request(
@@ -135,7 +246,7 @@ impl ApiClient {
         path: &str,
         body: Option<String>,
     ) -> Result<Response, ClientError> {
-        let url = self.api_url(path);
+        let url = self.api_url(path).await;
         let mut req = self
             .inner
             .request(method, &url)
@@ -202,6 +313,86 @@ impl ApiClient {
             }
         }
     }
+
+    // -----------------------------------------------------------------------
+    // 文件上传与下载
+    // -----------------------------------------------------------------------
+
+    /// multipart 上传：字段名固定为 file，附带 note_pid 等文本字段
+    pub async fn upload_multipart<T>(
+        &self,
+        path: &str,
+        file_field: &str,
+        file_name: &str,
+        file_bytes: Vec<u8>,
+        mime: &str,
+        extra_fields: &[(String, String)],
+    ) -> Result<T, ClientError>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        let url = self.api_url(path).await;
+        let part = reqwest::multipart::Part::bytes(file_bytes)
+            .file_name(file_name.to_string())
+            .mime_str(mime)
+            .map_err(|e| ClientError::Storage(format!("构造上传请求失败：{e}")))?;
+        let mut form = reqwest::multipart::Form::new().part(file_field.to_string(), part);
+        for (k, v) in extra_fields {
+            form = form.text(k.clone(), v.clone());
+        }
+
+        let mut req = self.inner.post(&url).multipart(form);
+        if let Some(bearer) = self.bearer().await {
+            req = req.header("Authorization", bearer);
+        }
+        let resp = req.send().await.map_err(ClientError::Network)?;
+        self.parse_json(resp).await
+    }
+
+    /// 流式下载：把响应体写入指定路径（导出 zip 等大文件）
+    /// 返回写入的字节数；文件名由调用方从 Content-Disposition 解析
+    pub async fn download_to_file(
+        &self,
+        path: &str,
+        dest: &std::path::Path,
+    ) -> Result<u64, ClientError> {
+        let url = self.api_url(path).await;
+        let mut req = self.inner.get(&url);
+        if let Some(bearer) = self.bearer().await {
+            req = req.header("Authorization", bearer);
+        }
+        let resp = req.send().await.map_err(ClientError::Network)?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(ClientError::Server {
+                code: "INTERNAL".to_string(),
+                message: format!("下载失败（{status}）"),
+                fields: None,
+                request_id: None,
+            });
+        }
+
+        // 先写临时文件，成功后改名，避免半截文件被当成完整产物
+        let tmp = dest.with_extension("part");
+        if let Some(parent) = tmp.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| ClientError::Storage(e.to_string()))?;
+        }
+        let mut file =
+            std::fs::File::create(&tmp).map_err(|e| ClientError::Storage(e.to_string()))?;
+        let mut total: u64 = 0;
+        let mut stream = resp.bytes_stream();
+        use futures_util::StreamExt;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(ClientError::Network)?;
+            use std::io::Write;
+            file.write_all(&chunk)
+                .map_err(|e| ClientError::Storage(e.to_string()))?;
+            total += chunk.len() as u64;
+        }
+        drop(file);
+        std::fs::rename(&tmp, dest).map_err(|e| ClientError::Storage(e.to_string()))?;
+        Ok(total)
+    }
 }
 
 /// 统一响应包装：`{ "data": ... }`，仅用于成功分支解包
@@ -225,15 +416,28 @@ pub const SERVER_URL_META_KEY: &str = "server_base_url";
 mod tests {
     use super::*;
 
-    #[test]
-    fn api_url_joins_base_and_path() {
+    #[tokio::test]
+    async fn api_url_joins_base_and_path() {
         let client = ApiClient::new(
             "https://notes.example.com/".to_string(),
             Arc::new(TokenSlot::default()),
         );
         assert_eq!(
-            client.api_url("/auth/login"),
+            client.api_url("/auth/login").await,
             "https://notes.example.com/api/v1/auth/login"
+        );
+    }
+
+    #[tokio::test]
+    async fn set_base_url_updates_target() {
+        let client = ApiClient::new(
+            "https://old.example.com".to_string(),
+            Arc::new(TokenSlot::default()),
+        );
+        client.set_base_url("https://new.example.com/").await;
+        assert_eq!(
+            client.api_url("/auth/login").await,
+            "https://new.example.com/api/v1/auth/login"
         );
     }
 }

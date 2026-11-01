@@ -43,6 +43,9 @@ headers = "0.4"
 # 异步运行时
 tokio = { version = "1", features = ["full"] }
 
+# 流式下载（响应体分块读取）
+futures-util = "0.3"
+
 # 校验邮箱格式（注册/登录预校验）
 regex = "1"
 
