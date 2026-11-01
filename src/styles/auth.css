@@ -29,3 +29,92 @@
 .server-config-form input {
   width: 100%;
 }
+
+/* ---- C1-5 登录页 ---- */
+
+.auth-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-5);
+}
+
+.auth-card h1 {
+  font-size: 26px;
+  letter-spacing: -0.5px;
+  margin: 0 0 var(--space-2);
+}
+
+/* Tab 栏 */
+.auth-tabs {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-4) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.auth-tab {
+  appearance: none;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.auth-tab:hover {
+  color: var(--text);
+}
+
+.auth-tab.active {
+  color: var(--c-primary);
+  border-bottom-color: var(--c-primary);
+  font-weight: 500;
+}
+
+/* 字段 */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.field-label {
+  font-size: 13px;
+  color: var(--text-subtle);
+}
+
+.field-error {
+  color: var(--c-danger);
+  font-size: 13px;
+  min-height: 1em;
+}
+
+.status {
+  color: var(--c-success);
+  font-size: 13px;
+  min-height: 1em;
+}
+
+/* 验证码行 */
+.captcha-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.captcha-row img {
+  height: 40px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.captcha-row input {
+  flex: 1;
+}

@@ -2,7 +2,7 @@
 // 视图：登录（未登录）、工作台（登录），后续里程碑增加 trash/tags/search/settings/admin/share
 
 import type { SessionInfo } from './ipc/session';
-import { renderServerConfig } from './views/server-config';
+import { renderLogin } from './views/login';
 
 /** 路由表：hash 路径 → 渲染函数 */
 type RouteHandler = () => void;
@@ -38,9 +38,9 @@ function render(): void {
 export function initRouter(session: SessionInfo): void {
   currentSession = session;
 
-  // 未登录只有一个入口：服务器配置页（后续里程碑接入登录页）
+  // 未登录唯一入口：登录页（内含服务器配置向导，未配置时先显示向导）
   register('/', () => {
-    renderServerConfig(root, currentSession);
+    renderLogin(root, currentSession);
   });
 
   // 监听 hash 变化
