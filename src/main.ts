@@ -5,10 +5,12 @@ import { initRouter } from './router';
 import { appInit } from './ipc/session';
 import { applyTheme } from './core/theme';
 
-// 全局样式（tokens → base → auth）
+// 全局样式（tokens → base → components → auth → workspace）
 import './styles/tokens.css';
 import './styles/base.css';
+import './styles/components.css';
 import './styles/auth.css';
+import './styles/workspace.css';
 
 // 主题防闪烁：在首帧渲染前根据偏好/系统设置 data-theme
 applyTheme();

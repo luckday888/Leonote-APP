@@ -3,6 +3,7 @@
 
 import type { SessionInfo } from '../ipc/session';
 import { configureServer } from '../ipc/session';
+import { setSession } from '../router';
 import {
   login,
   register,
@@ -69,12 +70,12 @@ export function renderLogin(root: HTMLElement, session: SessionInfo): void {
     panel.appendChild(renderPanel());
   };
 
-  tabLogin.addEventListener('click', () => switchTab(tabLogin, () => loginForm(root)));
-  tabRegister.addEventListener('click', () => switchTab(tabRegister, () => registerForm(root)));
-  tabForgot.addEventListener('click', () => switchTab(tabForgot, () => forgotForm(root)));
+  tabLogin.addEventListener('click', () => switchTab(tabLogin, () => loginForm()));
+  tabRegister.addEventListener('click', () => switchTab(tabRegister, () => registerForm()));
+  tabForgot.addEventListener('click', () => switchTab(tabForgot, () => forgotForm()));
 
   // 默认渲染登录面板
-  panel.appendChild(loginForm(root));
+  panel.appendChild(loginForm());
 
   card.appendChild(box);
   root.appendChild(card);
@@ -126,7 +127,7 @@ function renderServerSetup(root: HTMLElement): HTMLElement {
 }
 
 /** 登录表单 */
-function loginForm(root: HTMLElement): HTMLElement {
+function loginForm(): HTMLElement {
   const form = el('form', { class: 'auth-form' });
 
   const email = inputEl('email', '邮箱');
@@ -165,9 +166,8 @@ function loginForm(root: HTMLElement): HTMLElement {
         captcha_id: captchaData?.captcha_id,
         captcha_code: captchaInput.value.trim() || undefined,
       });
-      // 登录成功：进入工作台（C2 接入工作台视图，暂以占位提示）
-      clear(root);
-      root.appendChild(el('div', { class: 'auth' }, `已登录：${session.user?.username ?? ''}（工作台在 C2 提供）`));
+      // 登录成功：更新会话并进入工作台
+      setSession(session);
     } catch (ex) {
       const e2 = ex as { code: string; message: string };
       err.textContent = errorText(e2);
@@ -190,7 +190,7 @@ function loginForm(root: HTMLElement): HTMLElement {
 }
 
 /** 注册表单 */
-function registerForm(root: HTMLElement): HTMLElement {
+function registerForm(): HTMLElement {
   const form = el('form', { class: 'auth-form' });
 
   const email = inputEl('email', '邮箱');
@@ -213,8 +213,7 @@ function registerForm(root: HTMLElement): HTMLElement {
         username: username.value.trim(),
         password: password.value,
       });
-      clear(root);
-      root.appendChild(el('div', { class: 'auth' }, `已登录：${session.user?.username ?? ''}（工作台在 C2 提供）`));
+      setSession(session);
     } catch (ex) {
       err.textContent = errorText(ex as { code: string; message: string });
     } finally {
@@ -233,7 +232,7 @@ function registerForm(root: HTMLElement): HTMLElement {
 }
 
 /** 找回密码表单 */
-function forgotForm(_root: HTMLElement): HTMLElement {
+function forgotForm(): HTMLElement {
   const form = el('form', { class: 'auth-form' });
 
   const email = inputEl('email', '注册邮箱');

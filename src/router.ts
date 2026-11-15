@@ -3,6 +3,7 @@
 
 import type { SessionInfo } from './ipc/session';
 import { renderLogin } from './views/login';
+import { renderWorkspace } from './views/workspace';
 
 /** 路由表：hash 路径 → 渲染函数 */
 type RouteHandler = () => void;
@@ -38,9 +39,13 @@ function render(): void {
 export function initRouter(session: SessionInfo): void {
   currentSession = session;
 
-  // 未登录唯一入口：登录页（内含服务器配置向导，未配置时先显示向导）
+  // 首页按登录态分流：已登录工作台，未登录登录页
   register('/', () => {
-    renderLogin(root, currentSession);
+    if (currentSession.logged_in) {
+      renderWorkspace(root, currentSession);
+    } else {
+      renderLogin(root, currentSession);
+    }
   });
 
   // 监听 hash 变化
