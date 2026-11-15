@@ -1,24 +1,32 @@
 // 认证与令牌管理：登录态、access/refresh 刷新（单飞）、keyring 存取
 // 令牌仅存 OS 钥匙串，绝不落明文配置、SQLite、日志或 IPC 返回
 //
-// 说明：C1 阶段完成令牌存取、会话状态、刷新单飞原语；实际的 /auth/refresh
-// HTTP 调用由 api 模块在联调时接入（后端未就绪，此处只保留注入点）。
+// 401 自动刷新链路：AuthManager 持有 ApiClient，refresh() 用 refresh token 调
+// /auth/refresh（公开端点，不带 access）换新令牌对；api 层注入的 refresh 钩子
+// 捕获本管理器，命中 401 时回调 refresh() 取得新 access token。
 
 use std::sync::Arc;
 
 use keyring::Entry;
 use tokio::sync::RwLock;
 
-use crate::api::TokenSlot;
+use crate::api::{ApiClient, TokenSlot};
 
 /// keyring 服务名（跨平台统一，账号字段区分服务器 host）
 pub const KEYRING_SERVICE: &str = "Leonote";
 
-/// 令牌对（登录/刷新成功后取得）
+/// 令牌对（登录/刷新成功后取得，客户端内部命名）
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TokenPair {
     pub access: String,
     pub refresh: String,
+}
+
+/// 服务端 /auth/refresh 响应体（字段名 access_token/refresh_token，与登录响应一致）
+#[derive(Debug, serde::Deserialize)]
+struct RefreshResponse {
+    access_token: String,
+    refresh_token: String,
 }
 
 /// 令牌持久化抽象：真实实现用系统钥匙串，测试用内存实现
@@ -106,18 +114,21 @@ pub struct AuthManager {
     refresh_token: Arc<RwLock<Option<String>>>,
     /// 刷新单飞标记：true 表示一次刷新正在进行，并发请求共享之
     refresh_inflight: Arc<tokio::sync::Mutex<bool>>,
+    /// api 客户端（仅用于发起 /auth/refresh 公开请求）
+    api: ApiClient,
 }
 
 impl AuthManager {
     /// 构造认证管理器（使用系统钥匙串存储）
-    pub fn new(server_host: String, tokens: Arc<TokenSlot>) -> Self {
-        Self::with_store(server_host, tokens, Arc::new(KeyringTokenStore))
+    pub fn new(server_host: String, tokens: Arc<TokenSlot>, api: ApiClient) -> Self {
+        Self::with_store(server_host, tokens, api, Arc::new(KeyringTokenStore))
     }
 
     /// 构造认证管理器并注入自定义 token 存储（测试用）
     pub fn with_store(
         server_host: String,
         tokens: Arc<TokenSlot>,
+        api: ApiClient,
         store: Arc<dyn TokenStore>,
     ) -> Self {
         Self {
@@ -126,6 +137,7 @@ impl AuthManager {
             store,
             refresh_token: Arc::new(RwLock::new(None)),
             refresh_inflight: Arc::new(tokio::sync::Mutex::new(false)),
+            api,
         }
     }
 
@@ -211,6 +223,31 @@ impl AuthManager {
             }
         }
     }
+
+    /// 用当前 refresh token 调 /auth/refresh 换新令牌对（公开端点，不带 access）
+    /// 成功后持久化并更新内存态；失败清空会话。
+    pub async fn refresh(&self) -> Result<TokenPair, crate::error::ClientError> {
+        let r = match self.refresh_token().await {
+            Some(r) => r,
+            None => {
+                return Err(crate::error::ClientError::Auth(
+                    "无刷新令牌".to_string(),
+                ))
+            }
+        };
+
+        let resp: RefreshResponse = self
+            .api
+            .post_public("/auth/refresh", &serde_json::json!({ "refresh_token": r }))
+            .await?;
+        let pair = TokenPair {
+            access: resp.access_token,
+            refresh: resp.refresh_token,
+        };
+        // 刷新成功：单次轮换，持久化并更新内存态
+        self.login(pair.clone()).await?;
+        Ok(pair)
+    }
 }
 
 #[cfg(test)]
@@ -258,7 +295,8 @@ mod tests {
     fn mem_manager() -> (Arc<TokenSlot>, AuthManager) {
         let tokens = Arc::new(TokenSlot::default());
         let store = Arc::new(MemTokenStore::default());
-        let mgr = AuthManager::with_store("notes.example.com".to_string(), tokens.clone(), store);
+        let api = ApiClient::new("https://notes.example.com".to_string(), tokens.clone());
+        let mgr = AuthManager::with_store("notes.example.com".to_string(), tokens.clone(), api, store);
         (tokens, mgr)
     }
 
@@ -297,7 +335,8 @@ mod tests {
             .unwrap();
 
         let tokens = Arc::new(TokenSlot::default());
-        let mgr = AuthManager::with_store("notes.example.com".to_string(), tokens.clone(), store);
+        let api = ApiClient::new("https://notes.example.com".to_string(), tokens.clone());
+        let mgr = AuthManager::with_store("notes.example.com".to_string(), tokens.clone(), api, store);
 
         assert!(mgr.restore().await.unwrap());
         assert_eq!(tokens.get().await, Some("seed-acc".to_string()));

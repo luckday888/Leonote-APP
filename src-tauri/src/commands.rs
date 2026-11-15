@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::error::ClientError;
+use crate::error::{ClientError, SerializableError};
 use crate::state::AppState;
 
 /// 会话状态 DTO（暴露给前端的最小会话信息，绝不含令牌）
@@ -34,10 +34,22 @@ pub struct ConfigureServerRequest {
 /// 登录请求 DTO
 #[derive(Debug, Clone, Deserialize)]
 pub struct LoginRequest {
+    /// 登录标识：邮箱或用户名
     pub email: String,
     pub password: String,
+    #[serde(default)]
     pub captcha_id: Option<String>,
+    #[serde(default)]
     pub captcha_code: Option<String>,
+    /// 6 位 TOTP 动态码（与 recovery_code 二选一）
+    #[serde(default)]
+    pub totp_code: Option<String>,
+    /// 一次性恢复码（与 totp_code 二选一）
+    #[serde(default)]
+    pub recovery_code: Option<String>,
+    /// 客户端稳定设备标识（缺省由服务端生成）
+    #[serde(default)]
+    pub device_id: Option<String>,
 }
 
 /// 注册请求 DTO
@@ -54,6 +66,13 @@ pub struct ForgotPasswordRequest {
     pub email: String,
 }
 
+/// 重置密码请求 DTO（找回密码第二步：携带邮件里的 token 与新密码）
+#[derive(Debug, Clone, Deserialize)]
+pub struct ResetPasswordRequest {
+    pub token: String,
+    pub password: String,
+}
+
 /// 登录响应中服务端返回的用户资料
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AuthUser {
@@ -62,15 +81,48 @@ pub struct AuthUser {
     pub username: String,
     #[serde(default)]
     pub is_admin: bool,
+    #[serde(default)]
+    pub email_verified: bool,
 }
 
 /// 服务端登录/注册响应结构：{ data: { access_token, refresh_token, expires_in, user } }
+/// refresh_token 在 TOTP 受限态为空字符串（totp_required=true，需先绑定 2FA）
 #[derive(Debug, Clone, Deserialize)]
 pub struct AuthResponse {
     pub access_token: String,
+    #[serde(default)]
     pub refresh_token: String,
+    #[serde(default)]
     pub expires_in: i64,
-    pub user: AuthUser,
+    #[serde(default)]
+    pub token_type: String,
+    #[serde(default)]
+    pub device_id: Option<String>,
+    #[serde(default)]
+    pub totp_required: bool,
+    #[serde(default)]
+    pub user: Option<AuthUser>,
+}
+
+/// TOTP 探测请求 DTO（登录前按账号探测是否需要动态码）
+#[derive(Debug, Clone, Deserialize)]
+pub struct TotpProbeRequest {
+    pub email: String,
+}
+
+/// TOTP 确认请求 DTO
+#[derive(Debug, Clone, Deserialize)]
+pub struct TotpConfirmRequest {
+    pub totp_code: String,
+}
+
+/// TOTP 禁用请求 DTO（密码或动态码二选一）
+#[derive(Debug, Clone, Deserialize)]
+pub struct TotpDisableRequest {
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub totp_code: Option<String>,
 }
 
 /// 验证码 DTO：图片 base64 与 captcha_id
@@ -79,6 +131,35 @@ pub struct CaptchaData {
     pub captcha_id: String,
     /// PNG 字节的 base64 编码（data URI 前缀由前端拼接）
     pub image_base64: String,
+}
+
+/// TOTP 状态 DTO（来自 GET /me/totp/status）
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TotpStatus {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub configured: bool,
+    #[serde(default)]
+    pub recovery_remaining: i64,
+}
+
+/// TOTP 启用响应（POST /me/totp/enable）：密钥与 otpauth URI
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TotpEnableResult {
+    pub secret: String,
+    pub otpauth_uri: String,
+}
+
+/// TOTP 确认响应（POST /me/totp/confirm）：恢复码仅本次返回
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TotpConfirmResult {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub recovery_codes: Vec<String>,
+    #[serde(default)]
+    pub relogin_required: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -90,22 +171,41 @@ pub struct CaptchaData {
 pub async fn app_init(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-) -> Result<SessionInfo, String> {
+) -> Result<SessionInfo, SerializableError> {
     let config = crate::config::load(&app);
     let server_url = config.server.map(|s| s.base_url).unwrap_or_default();
 
-    // 尝试从 keyring 恢复会话（令牌不回传前端，只回传登录态与用户资料）
+    // 尝试从 keyring 恢复会话；成功后调 /me 取用户资料（重启免登录后左上角正常显示用户名）
     let mut logged_in = false;
+    let mut user: Option<UserBrief> = None;
     if !server_url.is_empty() && state.auth.restore().await.unwrap_or(false) {
         logged_in = true;
-        // C1 阶段无 /me 联调，user 资料在 C2 联调后填充
+        // /me 失败（令牌已失效/网络不通）不阻断启动，用户资料后续登录时再填
+        if let Ok(me) = state.api.get::<MeProfile>("/me").await {
+            user = Some(UserBrief {
+                pid: me.pid,
+                username: me.username,
+                email: me.email,
+                is_admin: me.is_admin,
+            });
+        }
     }
 
     Ok(SessionInfo {
         logged_in,
         server_url,
-        user: None,
+        user,
     })
+}
+
+/// /me 端点返回的用户资料（仅取恢复会话所需的字段，其余忽略）
+#[derive(Debug, Clone, Deserialize)]
+struct MeProfile {
+    pid: String,
+    username: String,
+    email: String,
+    #[serde(default)]
+    is_admin: bool,
 }
 
 /// 配置服务器地址：写入本地配置并更新 API 客户端基址
@@ -115,14 +215,14 @@ pub async fn configure_server(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     req: ConfigureServerRequest,
-) -> Result<SessionInfo, String> {
-    let base_url = validate_server_url(&req.base_url).map_err(|e| e.to_serializable().message)?;
+) -> Result<SessionInfo, SerializableError> {
+    let base_url = validate_server_url(&req.base_url).map_err(|e| e.to_serializable())?;
 
     let mut config = crate::config::load(&app);
     config.server = Some(crate::config::ServerConfig {
         base_url: base_url.clone(),
     });
-    crate::config::save(&app, &config).map_err(|e| e.to_serializable().message)?;
+    crate::config::save(&app, &config).map_err(|e| e.to_serializable())?;
 
     // 更新 API 客户端与认证管理器的服务器地址
     state.api.set_base_url(&base_url).await;
@@ -139,13 +239,13 @@ pub async fn configure_server(
 // ---------------------------------------------------------------------------
 /// 检查服务器连通性：调 /readyz，成功返回服务器可达
 #[tauri::command]
-pub async fn check_server(state: State<'_, AppState>) -> Result<bool, String> {
+pub async fn check_server(state: State<'_, AppState>) -> Result<bool, SerializableError> {
     state
         .api
         .readyz()
         .await
         .map(|_| true)
-        .map_err(|e| e.to_serializable().message)
+        .map_err(|e| e.to_serializable())
 }
 
 // ---------------------------------------------------------------------------
@@ -153,28 +253,48 @@ pub async fn check_server(state: State<'_, AppState>) -> Result<bool, String> {
 // ---------------------------------------------------------------------------
 
 /// 登录：调 /auth/login，成功后令牌入 keyring（绝不回传前端）
+/// 登录标识支持邮箱或用户名；已启用 TOTP 且未携带动态码/恢复码时返回 TOTP_REQUIRED
+/// （由服务端返回对应错误码，前端据此展开动态码输入）。
 #[tauri::command]
-pub async fn login(state: State<'_, AppState>, req: LoginRequest) -> Result<SessionInfo, String> {
-    let email = req.email.trim().to_string();
-    if email.is_empty() {
-        return Err("邮箱不能为空".to_string());
+pub async fn login(state: State<'_, AppState>, req: LoginRequest) -> Result<SessionInfo, SerializableError> {
+    let ident = req.email.trim().to_string();
+    if ident.is_empty() {
+        return Err(SerializableError::new("VALIDATION_FAILED", "邮箱或用户名不能为空"));
     }
     if req.password.is_empty() {
-        return Err("密码不能为空".to_string());
+        return Err(SerializableError::new("VALIDATION_FAILED", "密码不能为空"));
     }
 
     let body = serde_json::json!({
-        "email": email,
+        "email": ident,
         "password": req.password,
         "captcha_id": req.captcha_id,
         "captcha_code": req.captcha_code,
+        "totp_code": req.totp_code,
+        "recovery_code": req.recovery_code,
+        "device_id": req.device_id,
     });
 
     let resp: AuthResponse = state
         .api
         .post_public("/auth/login", &body)
         .await
-        .map_err(err_to_string)?;
+        .map_err(err_to_serializable)?;
+
+    // TOTP 受限态：totp_required=true 且 refresh_token 为空，未建立正式会话
+    // 该状态由服务端判定；正常登录不受影响（totp_required 默认 false）
+    // 受限态返回 TOTP_REQUIRED 错误码，前端据此展开动态码输入（管理员强制 2FA 引导场景）
+    if resp.totp_required {
+        return Err(SerializableError::new(
+            "TOTP_REQUIRED",
+            "需要输入双重验证动态码",
+        ));
+    }
+
+    let user = resp
+        .user
+        .clone()
+        .ok_or_else(|| SerializableError::new("INTERNAL", "登录响应缺少用户资料"))?;
 
     // 令牌入 keyring 与内存槽；前端只拿到会话信息
     state
@@ -184,16 +304,16 @@ pub async fn login(state: State<'_, AppState>, req: LoginRequest) -> Result<Sess
             refresh: resp.refresh_token,
         })
         .await
-        .map_err(err_to_string)?;
+        .map_err(err_to_serializable)?;
 
     Ok(SessionInfo {
         logged_in: true,
         server_url: state.api.base_url().await,
         user: Some(UserBrief {
-            pid: resp.user.pid,
-            username: resp.user.username,
-            email: resp.user.email,
-            is_admin: resp.user.is_admin,
+            pid: user.pid,
+            username: user.username,
+            email: user.email,
+            is_admin: user.is_admin,
         }),
     })
 }
@@ -203,17 +323,17 @@ pub async fn login(state: State<'_, AppState>, req: LoginRequest) -> Result<Sess
 pub async fn register(
     state: State<'_, AppState>,
     req: RegisterRequest,
-) -> Result<SessionInfo, String> {
+) -> Result<SessionInfo, SerializableError> {
     let email = req.email.trim().to_string();
     let username = req.username.trim().to_string();
     if email.is_empty() {
-        return Err("邮箱不能为空".to_string());
+        return Err(SerializableError::new("VALIDATION_FAILED", "邮箱不能为空"));
     }
     if username.is_empty() {
-        return Err("用户名不能为空".to_string());
+        return Err(SerializableError::new("VALIDATION_FAILED", "用户名不能为空"));
     }
     if req.password.len() < 8 {
-        return Err("密码至少 8 位".to_string());
+        return Err(SerializableError::new("VALIDATION_FAILED", "密码至少 8 位"));
     }
 
     let body = serde_json::json!({
@@ -227,7 +347,12 @@ pub async fn register(
         .api
         .post_public("/auth/register?grant_type=token", &body)
         .await
-        .map_err(err_to_string)?;
+        .map_err(err_to_serializable)?;
+
+    let user = resp
+        .user
+        .clone()
+        .ok_or_else(|| SerializableError::new("INTERNAL", "注册响应缺少用户资料"))?;
 
     state
         .auth
@@ -236,29 +361,29 @@ pub async fn register(
             refresh: resp.refresh_token,
         })
         .await
-        .map_err(err_to_string)?;
+        .map_err(err_to_serializable)?;
 
     Ok(SessionInfo {
         logged_in: true,
         server_url: state.api.base_url().await,
         user: Some(UserBrief {
-            pid: resp.user.pid,
-            username: resp.user.username,
-            email: resp.user.email,
-            is_admin: resp.user.is_admin,
+            pid: user.pid,
+            username: user.username,
+            email: user.email,
+            is_admin: user.is_admin,
         }),
     })
 }
 
 /// 登出：吊销当前设备令牌并清空本地会话
 #[tauri::command]
-pub async fn logout(state: State<'_, AppState>) -> Result<SessionInfo, String> {
+pub async fn logout(state: State<'_, AppState>) -> Result<SessionInfo, SerializableError> {
     // 尽力通知服务端吊销（网络失败不阻断本地登出）
     let _ = state
         .api
         .post::<serde_json::Value, _>("/auth/logout", &serde_json::json!({}))
         .await;
-    state.auth.logout().await.map_err(err_to_string)?;
+    state.auth.logout().await.map_err(err_to_serializable)?;
 
     Ok(SessionInfo {
         logged_in: false,
@@ -272,10 +397,10 @@ pub async fn logout(state: State<'_, AppState>) -> Result<SessionInfo, String> {
 pub async fn forgot_password(
     state: State<'_, AppState>,
     req: ForgotPasswordRequest,
-) -> Result<(), String> {
+) -> Result<(), SerializableError> {
     let email = req.email.trim().to_string();
     if email.is_empty() {
-        return Err("邮箱不能为空".to_string());
+        return Err(SerializableError::new("VALIDATION_FAILED", "邮箱不能为空"));
     }
 
     state
@@ -285,18 +410,127 @@ pub async fn forgot_password(
             &serde_json::json!({ "email": email }),
         )
         .await
-        .map_err(err_to_string)?;
+        .map_err(err_to_serializable)?;
     Ok(())
+}
+
+/// 重置密码（找回密码第二步）：调 /auth/reset-password，携带邮件令牌与新密码
+#[tauri::command]
+pub async fn reset_password(
+    state: State<'_, AppState>,
+    req: ResetPasswordRequest,
+) -> Result<(), SerializableError> {
+    let token = req.token.trim().to_string();
+    if token.is_empty() {
+        return Err(SerializableError::new("VALIDATION_FAILED", "重置令牌不能为空"));
+    }
+    if req.password.len() < 8 {
+        return Err(SerializableError::new("VALIDATION_FAILED", "密码至少 8 位"));
+    }
+
+    state
+        .api
+        .post_public::<serde_json::Value, _>(
+            "/auth/reset-password",
+            &serde_json::json!({ "token": token, "password": req.password }),
+        )
+        .await
+        .map_err(err_to_serializable)?;
+    Ok(())
+}
+
+/// TOTP 探测：登录前按账号探测是否需要动态码（不泄露账号存在性）
+#[tauri::command]
+pub async fn totp_probe(
+    state: State<'_, AppState>,
+    req: TotpProbeRequest,
+) -> Result<bool, SerializableError> {
+    let ident = req.email.trim().to_string();
+    if ident.is_empty() {
+        return Ok(false);
+    }
+    #[derive(Deserialize)]
+    struct ProbeResp {
+        totp_required: bool,
+    }
+    let resp: ProbeResp = state
+        .api
+        .post_public("/auth/totp-probe", &serde_json::json!({ "email": ident }))
+        .await
+        .map_err(err_to_serializable)?;
+    Ok(resp.totp_required)
+}
+
+/// 查询当前用户 TOTP 状态（需登录）
+#[tauri::command]
+pub async fn totp_status(state: State<'_, AppState>) -> Result<TotpStatus, SerializableError> {
+    state
+        .api
+        .get::<TotpStatus>("/me/totp/status")
+        .await
+        .map_err(err_to_serializable)
+}
+
+/// 启用 TOTP：生成待确认密钥与 otpauth URI（需登录）
+#[tauri::command]
+pub async fn totp_enable(state: State<'_, AppState>) -> Result<TotpEnableResult, SerializableError> {
+    state
+        .api
+        .post::<TotpEnableResult, _>("/me/totp/enable", &serde_json::json!({}))
+        .await
+        .map_err(err_to_serializable)
+}
+
+/// 确认 TOTP：录入动态码验证通过后启用，一次性返回恢复码（需登录）
+#[tauri::command]
+pub async fn totp_confirm(
+    state: State<'_, AppState>,
+    req: TotpConfirmRequest,
+) -> Result<TotpConfirmResult, SerializableError> {
+    let code = req.totp_code.trim().to_string();
+    if code.is_empty() {
+        return Err(SerializableError::new("VALIDATION_FAILED", "动态码不能为空"));
+    }
+    state
+        .api
+        .post::<TotpConfirmResult, _>(
+            "/me/totp/confirm",
+            &serde_json::json!({ "totp_code": code }),
+        )
+        .await
+        .map_err(err_to_serializable)
+}
+
+/// 禁用 TOTP：密码或动态码二选一（需登录）
+#[tauri::command]
+pub async fn totp_disable(
+    state: State<'_, AppState>,
+    req: TotpDisableRequest,
+) -> Result<serde_json::Value, SerializableError> {
+    if req.password.is_none() && req.totp_code.is_none() {
+        return Err(SerializableError::new("VALIDATION_FAILED", "请提供当前密码或动态码"));
+    }
+    state
+        .api
+        .post::<serde_json::Value, _>(
+            "/me/totp/disable",
+            &serde_json::json!({
+                "password": req.password,
+                "totp_code": req.totp_code,
+            }),
+        )
+        .await
+        .map_err(err_to_serializable)
 }
 
 /// 获取图形验证码：透传图片字节（base64）与 captcha_id；UI 只显示不存储
 #[tauri::command]
-pub async fn get_captcha(state: State<'_, AppState>) -> Result<CaptchaData, String> {
+pub async fn get_captcha(state: State<'_, AppState>) -> Result<CaptchaData, SerializableError> {
     let (bytes, headers) = state
         .api
         .get_public_bytes_with_headers("/auth/captcha")
         .await
-        .map_err(err_to_string)?;
+        .map_err(err_to_serializable)?;
 
     // captcha_id 约定在响应头 X-Captcha-Id；若服务端放在 JSON 中则联调时调整
     let captcha_id = headers
@@ -360,9 +594,9 @@ fn is_private_ipv4(host: &str) -> bool {
     }
 }
 
-/// 错误转字符串（IPC 边界统一序列化文案）
-fn err_to_string(e: ClientError) -> String {
-    e.to_serializable().message
+/// 错误转可序列化错误（IPC 边界统一返回 { code, message, fields, retry_after }）
+fn err_to_serializable(e: ClientError) -> SerializableError {
+    e.to_serializable()
 }
 
 /// 极简 base64 标准编码（验证码图片转 data URI 用；避免为此引入额外依赖）

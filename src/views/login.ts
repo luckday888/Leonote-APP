@@ -1,5 +1,5 @@
-// 登录视图：登录 / 注册 / 找回密码 三 Tab 切换，含图形验证码
-// 字段级错误内联展示；CAPTCHA_REQUIRED 时加载验证码图片；不存储令牌
+// 登录视图：登录 / 注册 / 找回密码 三 Tab 切换，含图形验证码与 TOTP 双重验证
+// 字段级错误内联展示；CAPTCHA_REQUIRED 时加载验证码图片；TOTP 按账号预探测展开动态码输入；不存储令牌
 
 import type { SessionInfo } from '../ipc/session';
 import { configureServer } from '../ipc/session';
@@ -8,8 +8,10 @@ import {
   login,
   register,
   forgotPassword,
+  resetPassword,
   getCaptcha,
   checkServer,
+  totpProbe,
   type CaptchaData,
 } from '../ipc/auth';
 import { errorText } from '../core/messages';
@@ -72,7 +74,7 @@ export function renderLogin(root: HTMLElement, session: SessionInfo): void {
 
   tabLogin.addEventListener('click', () => switchTab(tabLogin, () => loginForm()));
   tabRegister.addEventListener('click', () => switchTab(tabRegister, () => registerForm()));
-  tabForgot.addEventListener('click', () => switchTab(tabForgot, () => forgotForm()));
+  tabForgot.addEventListener('click', () => switchTab(tabForgot, () => forgotForm(() => tabLogin.click())));
 
   // 默认渲染登录面板
   panel.appendChild(loginForm());
@@ -130,7 +132,7 @@ function renderServerSetup(root: HTMLElement): HTMLElement {
 function loginForm(): HTMLElement {
   const form = el('form', { class: 'auth-form' });
 
-  const email = inputEl('email', '邮箱');
+  const email = inputEl('text', '邮箱或用户名');
   const password = inputEl('password', '密码');
   const err = fieldError();
 
@@ -140,7 +142,14 @@ function loginForm(): HTMLElement {
   const captchaInput = inputEl('text', '验证码');
   captchaRow.append(captchaImg, captchaInput);
 
+  // TOTP 区（账号预探测需要 2FA 或服务端返回 TOTP_REQUIRED 后展示）
+  const totpRow = el('div', { class: 'field', hidden: 'true' });
+  const totpInput = inputEl('text', '双重验证动态码（或恢复码）');
+  totpRow.append(el('label', { class: 'field-label' }, '双重验证'), totpInput);
+
   let captchaData: CaptchaData | null = null;
+  // 记录最后一次探测的登录标识，避免用户改账号后仍误用旧的 TOTP 展示状态
+  let probedIdent = '';
 
   const loadCaptcha = async (): Promise<void> => {
     try {
@@ -154,17 +163,38 @@ function loginForm(): HTMLElement {
     }
   };
 
+  // 账号失焦时预探测是否需要 TOTP（不泄露账号存在性，仅影响是否显示输入框）
+  email.addEventListener('blur', async () => {
+    const ident = email.value.trim();
+    if (!ident || ident === probedIdent) return;
+    probedIdent = ident;
+    try {
+      const need = await totpProbe(ident);
+      if (need) totpRow.removeAttribute('hidden');
+      else totpRow.setAttribute('hidden', 'true');
+    } catch {
+      // 探测失败不阻断，提交时由服务端返回 TOTP_REQUIRED 兜底
+    }
+  });
+
   const submitBtn = el('button', { type: 'submit', class: 'primary' }, '登录');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.textContent = '';
     submitBtn.disabled = true;
+
+    // 动态码与恢复码二选一：输入内容非空时按动态码优先，识别到含连字符的恢复码形态则走恢复码
+    const twoFactor = totpInput.value.trim();
+    const usesRecoveryCode = twoFactor.includes('-');
+
     try {
       const session = await login({
         email: email.value.trim(),
         password: password.value,
         captcha_id: captchaData?.captcha_id,
         captcha_code: captchaInput.value.trim() || undefined,
+        totp_code: twoFactor && !usesRecoveryCode ? twoFactor : undefined,
+        recovery_code: usesRecoveryCode ? twoFactor : undefined,
       });
       // 登录成功：更新会话并进入工作台
       setSession(session);
@@ -174,14 +204,19 @@ function loginForm(): HTMLElement {
       if (e2.code === 'CAPTCHA_REQUIRED' || e2.code === 'RATE_LIMITED') {
         await loadCaptcha();
       }
+      if (e2.code === 'TOTP_REQUIRED') {
+        totpRow.removeAttribute('hidden');
+        totpInput.focus();
+      }
     } finally {
       submitBtn.disabled = false;
     }
   });
 
   form.append(
-    field('邮箱', email),
+    field('账号', email),
     field('密码', password),
+    totpRow,
     captchaRow,
     err,
     submitBtn,
@@ -231,24 +266,55 @@ function registerForm(): HTMLElement {
   return form;
 }
 
-/** 找回密码表单 */
-function forgotForm(): HTMLElement {
+/** 找回密码表单（两步：发重置链接 → 填令牌与新密码） */
+function forgotForm(backToLogin: () => void): HTMLElement {
   const form = el('form', { class: 'auth-form' });
 
   const email = inputEl('email', '注册邮箱');
   const err = fieldError();
   const ok = el('div', { class: 'status' });
 
+  // 第二步：重置令牌 + 新密码（发送链接成功后展示）
+  const step2 = el('div', { hidden: 'true' });
+  const token = inputEl('text', '邮件中的重置令牌');
+  const newPwd = inputEl('password', '新密码（至少 8 位）');
+  step2.append(
+    field('重置令牌', token),
+    field('新密码', newPwd),
+  );
+
   const submitBtn = el('button', { type: 'submit', class: 'primary' }, '发送重置链接');
+
+  // 当前处于哪一步：false=发链接，true=交令牌
+  let isStep2 = false;
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.textContent = '';
     ok.textContent = '';
     submitBtn.disabled = true;
     try {
-      await forgotPassword(email.value.trim());
-      // 统一成功文案（不泄露账号是否存在）；MAIL_NOT_CONFIGURED 由错误码映射提示联系管理员
-      ok.textContent = '如果该邮箱已注册，重置链接已发送，请查收邮件';
+      if (!isStep2) {
+        // 第一步：发送重置链接（统一文案，不泄露账号是否存在）
+        await forgotPassword(email.value.trim());
+        ok.textContent = '如果该邮箱已注册，重置链接已发送，请查收邮件并填写令牌与新密码';
+        isStep2 = true;
+        step2.removeAttribute('hidden');
+        submitBtn.textContent = '重置密码';
+      } else {
+        // 第二步：提交令牌与新密码
+        if (newPwd.value.length < 8) {
+          err.textContent = '新密码至少 8 位';
+          return;
+        }
+        await resetPassword(token.value.trim(), newPwd.value);
+        ok.textContent = '密码已重置，请使用新密码登录';
+        // 重置完成回到登录 tab，重置表单状态
+        isStep2 = false;
+        step2.setAttribute('hidden', 'true');
+        submitBtn.textContent = '发送重置链接';
+        backToLogin();
+      }
     } catch (ex) {
       err.textContent = errorText(ex as { code: string; message: string });
     } finally {
@@ -256,6 +322,6 @@ function forgotForm(): HTMLElement {
     }
   });
 
-  form.append(field('邮箱', email), err, ok, submitBtn);
+  form.append(field('邮箱', email), step2, err, ok, submitBtn);
   return form;
 }

@@ -28,9 +28,22 @@ impl AppState {
         db_path: &std::path::Path,
     ) -> Result<Self, crate::error::ClientError> {
         let tokens = Arc::new(TokenSlot::default());
+        // 先建 api（持有 tokens），再建 auth（持有 api 用于 /auth/refresh）
+        let api = ApiClient::new(base_url.clone(), tokens.clone());
         let server_host = host_of(&base_url);
-        let auth = Arc::new(AuthManager::new(server_host, tokens.clone()));
-        let api = ApiClient::new(base_url, tokens);
+        let auth = Arc::new(AuthManager::new(server_host, tokens.clone(), api.clone()));
+
+        // 把 auth 的刷新钩子注入 api：命中 401 时回调 auth.refresh() 取新 access
+        let auth_for_hook = auth.clone();
+        api.set_refresh_hook(Arc::new(move || {
+            let auth = auth_for_hook.clone();
+            Box::pin(async move {
+                match auth.refresh().await {
+                    Ok(pair) => Some(pair.access),
+                    Err(_) => None,
+                }
+            })
+        }));
 
         // 本地库文件所在目录需先创建
         if let Some(parent) = db_path.parent() {

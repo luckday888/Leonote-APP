@@ -13,6 +13,11 @@ use tokio::sync::RwLock;
 
 use crate::error::{ClientError, ServerErrorBody};
 
+/// 401 刷新钩子：命中 401 时由 api 层调用，成功后返回新的 access token；
+/// 返回 None 表示刷新失败（会话已失效，调用方应中止请求并返回 401）。
+/// 由 auth 模块注入，避免 api 反向依赖 auth 造成循环。
+pub type RefreshHook = Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> + Send + Sync>;
+
 /// 认证令牌槽：由 auth 模块维护，api 模块只读
 /// 使用 RwLock 保证并发请求都能拿到最新令牌；None 表示未登录
 #[derive(Debug, Default)]
@@ -44,6 +49,8 @@ pub struct ApiClient {
     /// 服务器基地址（首启配置后更新，故用 RwLock）
     base_url: Arc<RwLock<String>>,
     tokens: Arc<TokenSlot>,
+    /// 401 刷新钩子（由 auth 模块注入；None 表示未接入刷新，401 直接失败）
+    refresh_hook: Arc<RwLock<Option<RefreshHook>>>,
 }
 
 impl ApiClient {
@@ -58,7 +65,13 @@ impl ApiClient {
             inner,
             base_url: Arc::new(RwLock::new(base_url.trim_end_matches('/').to_string())),
             tokens,
+            refresh_hook: Arc::new(RwLock::new(None)),
         }
+    }
+
+    /// 注入 401 刷新钩子（auth 模块在初始化时调用，同步；初始化阶段无并发）
+    pub fn set_refresh_hook(&self, hook: RefreshHook) {
+        *self.refresh_hook.try_write().expect("刷新钩子在初始化阶段写入，无并发竞争") = Some(hook);
     }
 
     /// 更新服务器基地址（首启向导配置服务器后调用）
@@ -238,8 +251,9 @@ impl ApiClient {
         Ok(resp)
     }
 
-    /// 执行原始请求：注入 Bearer、处理 429 退避、把网络错误映射为 ClientError
-    /// auth 层的 401 刷新钩子通过 refresh_hook 注入（C1-4 接入）
+    /// 执行原始请求：注入 Bearer、命中 401 时触发刷新钩子并重试一次、429 退避交给 parse_json
+    /// 401 自动刷新：首次收到 401 且已注入刷新钩子时，调用钩子取新 access token 后重试一次；
+    /// 刷新失败或重试仍 401 则直接返回 401 响应，由上层判定会话失效。
     async fn request(
         &self,
         method: Method,
@@ -249,19 +263,47 @@ impl ApiClient {
         let url = self.api_url(path).await;
         let mut req = self
             .inner
-            .request(method, &url)
+            .request(method.clone(), &url)
             .header("Accept", "application/json");
 
         if let Some(bearer) = self.bearer().await {
             req = req.header("Authorization", bearer);
         }
 
-        if let Some(b) = body {
+        if let Some(b) = body.as_ref() {
             req = req.header("Content-Type", "application/json");
-            req = req.body(b);
+            req = req.body(b.clone());
         }
 
         let resp = req.send().await.map_err(ClientError::Network)?;
+
+        // 非 401 或未接入刷新钩子：直接返回
+        if resp.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Ok(resp);
+        }
+        let hook = self.refresh_hook.read().await.clone();
+        let Some(hook) = hook else {
+            return Ok(resp);
+        };
+
+        // 触发刷新（单飞在钩子内部保证），得新 token 后重建请求重试一次
+        let Some(new_access) = hook().await else {
+            return Ok(resp);
+        };
+        self.tokens.set(new_access).await;
+
+        let mut retry = self
+            .inner
+            .request(method, &url)
+            .header("Accept", "application/json");
+        if let Some(bearer) = self.bearer().await {
+            retry = retry.header("Authorization", bearer);
+        }
+        if let Some(b) = body {
+            retry = retry.header("Content-Type", "application/json");
+            retry = retry.body(b);
+        }
+        let resp = retry.send().await.map_err(ClientError::Network)?;
         Ok(resp)
     }
 

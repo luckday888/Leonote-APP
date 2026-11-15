@@ -118,6 +118,18 @@ impl ClientError {
     }
 }
 
+/// 便捷构造：带错误码的序列化错误（用于 commands 层手写的本地校验错误）
+impl SerializableError {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            fields: None,
+            retry_after: None,
+        }
+    }
+}
+
 /// 从 reqwest 网络错误转客户端错误
 impl From<reqwest::Error> for ClientError {
     fn from(err: reqwest::Error) -> Self {

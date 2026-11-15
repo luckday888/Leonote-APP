@@ -31,7 +31,13 @@ pub fn run() {
             commands::register,
             commands::logout,
             commands::forgot_password,
+            commands::reset_password,
             commands::get_captcha,
+            commands::totp_probe,
+            commands::totp_status,
+            commands::totp_enable,
+            commands::totp_confirm,
+            commands::totp_disable,
         ])
         .setup(|app| {
             // 按已保存配置构建共享状态（API 客户端 + 认证 + 本地库）
