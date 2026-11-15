@@ -114,7 +114,7 @@ pub async fn app_init(
 pub async fn configure_server(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    req: TauriConfigureServerRequest,
+    req: ConfigureServerRequest,
 ) -> Result<SessionInfo, String> {
     let base_url = validate_server_url(&req.base_url).map_err(|e| e.to_serializable().message)?;
 
@@ -134,20 +134,9 @@ pub async fn configure_server(
     })
 }
 
-/// 服务器配置请求 DTO（避免与 state 模块命名冲突的内部别名）
-#[derive(Debug, Clone, Deserialize)]
-pub struct TauriConfigureServerRequest {
-    pub base_url: weird_alias::BaseUrl,
-}
-
-mod weird_alias {
-    pub type BaseUrl = String;
-}
-
 // ---------------------------------------------------------------------------
 // 服务器连通性检查
 // ---------------------------------------------------------------------------
-
 /// 检查服务器连通性：调 /readyz，成功返回服务器可达
 #[tauri::command]
 pub async fn check_server(state: State<'_, AppState>) -> Result<bool, String> {
