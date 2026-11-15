@@ -81,7 +81,7 @@
               <td><div class="flex gap-8 center"><div class="usage-bar"><span style="width:46%"></span></div><span class="text-sm text-muted">2.3 / 5 GiB</span></div></td>
               <td class="text-sm text-muted">2026-10-18</td>
               <td><div class="row-actions">
-                <button class="btn btn-sm" data-toast="已生成一次性临时密码（真实系统仅本次响应返回）">重置密码</button>
+                <button class="btn btn-sm" data-toast="已保存新密码，该用户全部会话已失效">重置密码</button>
                 <button class="btn btn-sm">配额</button>
                 <button class="icon-btn" title="禁用账号（立即吊销全部令牌）" aria-label="禁用账号"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg></button>
               </div></td>
@@ -243,8 +243,8 @@
             <div class="row-control range-inline"><input class="input" value="30" style="width:90px"><span class="text-sm text-muted">天（1–180）</span></div>
           </div>
           <div class="settings-row">
-            <div class="row-label">注销账号冷静期</div>
-            <div class="row-control range-inline"><input class="input" value="30" style="width:90px"><span class="text-sm text-muted">天，到期物理删除全部数据</span></div>
+            <div class="row-label">TOTP 强制启用</div>
+            <div class="row-control"><label class="switch"><input type="checkbox" checked><span></span></label><span class="text-sm text-muted">开启后未启用用户登录后须先绑定双重验证</span></div>
           </div>
           <div class="settings-row">
             <div class="row-label">已删除附件物理保留</div>

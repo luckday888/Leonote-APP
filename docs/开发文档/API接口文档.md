@@ -1,8 +1,8 @@
 # 云笔记系统 · API 接口文档
 
-> 版本：v1.0　日期：2026-10-30
-> 依据：《云笔记系统初始方案》v1.2
-> 适用：Web 端与桌面/移动端共用同一套接口。
+> 版本：v1.1　日期：2026-11-15
+> 依据：《云笔记系统初始方案》v1.3（服务端 11-13 核定）
+> 适用：Web 端与桌面/移动端共用同一套接口。v1.1 依据服务端最终核定方案订正：注销改为立即物理删除、管理员重置密码与创建/删除用户语义、补 TOTP 与跨属主标签管理端点。
 
 ---
 
@@ -144,8 +144,16 @@
 
 ### 2.10 注销账号
 
-- `DELETE /me`：请求体 `{ "password": "当前密码" }`。进入注销冷静期（站点设置，默认 30 天）：立即停用、吊销全部令牌；冷静期内用原账号密码登录即为恢复（接口返回账号状态，前端给出「恢复账号」确认）。
-- 冷静期到期由定时任务物理删除全部数据；该接口本身不立即删除数据。
+- `DELETE /me`：请求体 `{ "password": "当前密码" }`。校验通过后**立即物理删除**该用户全部数据（笔记/正文/历史、文件物理文件、标签、分享授权、偏好、令牌），不可恢复、无冷静期；邮箱 / 用户名立即释放可重新注册，该用户分享给他人的内容同步失效。
+
+### 2.11 TOTP 双重验证
+
+- `GET /auth/totp-status`：返回当前用户 TOTP 启用状态（不返回密钥密文）。
+- `POST /auth/totp-probe`：登录前按登录标识预探该账号是否需要二次验证；对账号不存在 / 已停用 / 未启用一律返回 `totp_required=false`，不泄露账号存在性，按来源 IP 限速（每分钟 30 次）。
+- `POST /auth/totp/setup`：已登录用户发起启用，生成 secret，返回 Base32 密钥与 otpauth URI（用于前端生成二维码）。
+- `POST /auth/totp/confirm`：`{ "code": "123456" }`，录入动态码验证通过后启用，一次性返回 8 个恢复码（`ABCD-EFGH` 形态，仅此一次）。
+- `POST /auth/totp/disable`：禁用（需二次验证当前密码或动态码）。
+- 登录 `POST /auth/login` 在密码通过后若需 TOTP，返回 `totp_required`，客户端携 `totp_code` / `recovery_code` 完成登录；管理员强制模式下未启用用户密码通过仅获 15 分钟 `totp_setup` 受限令牌，普通业务端点拒绝，仅放行 TOTP 状态/启用/确认。
 
 ---
 
@@ -383,11 +391,12 @@ JSON 接口（均在 `/api/v1` 前缀下，匿名可访问；唯一写操作 `ve
 |---|---|---|
 | GET | /admin/users | 分页、按邮箱/用户名搜索 |
 | GET | /admin/users/{pid} | 详情、用量、状态 |
-| POST | /admin/users | 管理员创建用户 |
+| POST | /admin/users | 管理员创建用户：`{ email, username, password, is_admin?, storage_quota? }`，用户建完即可用该密码登录 |
 | POST | /admin/users/{pid}/disable · /enable | 禁用即时吊销全部令牌 |
-| POST | /admin/users/{pid}/reset-password | 重置：默认按 SMTP 状态自动选择——已启用 SMTP 发重置邮件；未启用时生成一次性临时密码（仅本次响应返回，首登强制改密）。请求体可传 `{"mode":"temp_password"|"email"}` 手动指定 |
+| POST | /admin/users/{pid}/reset-password | 重置：管理员直接为目标用户设置新密码 `{ password }`，保存后该用户全部登录会话立即失效 |
 | PUT | /admin/users/{pid}/quota | `{ "storage_quota": 字节 }`（受系统上下限校验） |
 | PUT | /admin/users/{pid}/role | `{ "is_admin": true|false }`；禁止取消最后一个管理员 |
+| DELETE | /admin/users/{pid} | 物理删除用户：立即永久清除其全部数据与分享授权，不可恢复；前端需输入用户邮箱二次确认；禁止删除自己与最后一个启用中的管理员 |
 
 ### 13.2 站点设置
 
@@ -395,7 +404,7 @@ JSON 接口（均在 `/api/v1` 前缀下，匿名可访问；唯一写操作 `ve
 ```json
 { "data": {
   "site": { "url": "https://notes.example.com" },
-  "account": { "allow_register": true, "deletion_grace_days": 30 },
+  "account": { "allow_register": true },
   "mail": { "enabled": false, "host": "smtp.x.com", "port": 587, "username": "n",
             "from": "n@x.com", "encryption": "STARTTLS", "has_password": true,
             "test_per_hour": 5 },
@@ -435,6 +444,15 @@ JSON 接口（均在 `/api/v1` 前缀下，匿名可访问；唯一写操作 `ve
               "target": "account.allow_register", "ip": "1.2.3.4",
               "detail": "true -> false", "created_at": "..." } ] }
 ```
+
+### 13.5 跨属主标签管理
+
+- `GET /admin/tags?name=&user_pid=&limit=&cursor=`：跨属主标签列表，返回标签名、所属用户邮箱/用户名、使用次数（关联未删除笔记数）、创建时间。
+- `POST /admin/tags`：为指定用户新增标签 `{ name, user_pid }`。
+- `PUT /admin/tags/{pid}`：重命名 `{ name }`。
+- `DELETE /admin/tags/{pid}`：删除单个标签（物理删除，笔记不受影响）。
+- `POST /admin/tags/batch-delete`：批量删除 `{ tag_pids: [...] }`。
+- 全部写操作写审计（`admin_tag_create` / `admin_tag_rename` / `admin_tag_delete`）；普通用户访问返回 403、匿名 401。
 
 ---
 

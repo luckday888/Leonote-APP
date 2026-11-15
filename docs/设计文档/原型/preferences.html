@@ -149,7 +149,7 @@
       <div class="settings-row" style="grid-template-columns:1fr auto">
         <div>
           <div class="row-label" style="padding-top:0">注销账号</div>
-          <p class="hint">提交后账号立即停用并退出全部设备；30 天冷静期内登录可恢复，到期后你的笔记、文件、分享授权将被永久删除且不可恢复。</p>
+          <p class="hint">提交后你的账号、笔记、文件、分享授权将被立即永久删除，不可恢复；邮箱与用户名将立刻释放可重新注册。</p>
         </div>
         <button class="btn btn-danger" data-modal-open="delete-modal">注销账号</button>
       </div>
@@ -164,7 +164,7 @@
       <button class="icon-btn" data-modal-close="delete-modal" aria-label="关闭"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="modal-body">
-      <p class="text-sm text-muted" style="margin-bottom:14px">该操作进入 30 天冷静期。请输入当前密码确认：</p>
+      <p class="text-sm text-muted" style="margin-bottom:14px">该操作将立即永久删除账号与全部数据，不可恢复。请输入当前密码确认：</p>
       <div class="field">
         <label class="label" for="del-pwd">当前密码</label>
         <input class="input" id="del-pwd" type="password" placeholder="请输入当前密码">
@@ -172,7 +172,7 @@
     </div>
     <div class="modal-foot">
       <button class="btn" data-modal-close="delete-modal">取消</button>
-      <button class="btn btn-danger-solid" data-modal-close="delete-modal" data-toast="账号已注销，30 天内登录可恢复">确认注销</button>
+      <button class="btn btn-danger-solid" data-modal-close="delete-modal" data-toast="账号已注销，数据已永久删除">确认注销</button>
     </div>
   </div>
 </div>
