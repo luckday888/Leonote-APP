@@ -1,0 +1,95 @@
+# Leonote 桌面客户端 Linux 构建与测试基础镜像
+# 基线保持 Ubuntu 22.04，避免不必要地提高 glibc 运行要求。
+FROM ubuntu:22.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG NODE_VERSION=22.23.1
+
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    NODE_HOME=/opt/leonote/node \
+    CARGO_HOME=/opt/leonote/cargo \
+    RUSTUP_HOME=/opt/leonote/rustup \
+    RUSTUP_DIST_SERVER=https://rsproxy.cn \
+    RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup \
+    CARGO_NET_GIT_FETCH_WITH_CLI=true \
+    CARGO_HTTP_MULTIPLEXING=false \
+    CARGO_HTTP_TIMEOUT=120 \
+    CARGO_NET_RETRY=10 \
+    NPM_CONFIG_REGISTRY=https://registry.npmmirror.com
+
+# 使用国内 Ubuntu 镜像，安装 Tauri、WebKitGTK、钥匙串及 Xvfb 测试依赖。
+RUN printf 'Acquire::Retries "5";\n' > /etc/apt/apt.conf.d/80-retries \
+    && sed -i 's|http://archive.ubuntu.com/ubuntu|http://mirrors.aliyun.com/ubuntu|g; s|http://security.ubuntu.com/ubuntu|http://mirrors.aliyun.com/ubuntu|g' /etc/apt/sources.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+       build-essential \
+       ca-certificates \
+       curl \
+       dbus-x11 \
+       desktop-file-utils \
+       file \
+       fonts-noto-cjk \
+       git \
+       gnome-keyring \
+       imagemagick \
+       libayatana-appindicator3-dev \
+       libdbus-1-dev \
+       libglib2.0-dev \
+       libgtk-3-dev \
+       libjavascriptcoregtk-4.1-dev \
+       librsvg2-dev \
+       libsecret-1-dev \
+       libsoup-3.0-dev \
+       libssl-dev \
+       libwebkit2gtk-4.1-dev \
+       libxcb-shape0-dev \
+       libxcb-xfixes0-dev \
+       libxdo-dev \
+       patchelf \
+       pkg-config \
+       xauth \
+       xdotool \
+       xvfb \
+       xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# Node 使用 npmmirror 的二进制镜像，npm 包默认走同一镜像站。
+RUN mkdir -p "${NODE_HOME}" \
+    && curl --fail --location --retry 5 \
+       "https://registry.npmmirror.com/-/binary/node/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+       --output /tmp/leonote-node.tar.xz \
+    && tar -xJf /tmp/leonote-node.tar.xz -C "${NODE_HOME}" --strip-components=1 \
+    && rm /tmp/leonote-node.tar.xz
+
+ENV PATH=${NODE_HOME}/bin:${CARGO_HOME}/bin:${PATH}
+
+# Rustup 与 crates 使用 rsproxy；配置写入镜像内独立 CARGO_HOME。
+RUN curl --fail --location --retry 5 https://rsproxy.cn/rustup-init.sh --output /tmp/leonote-rustup-init.sh \
+    && sh /tmp/leonote-rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain stable \
+    && rm /tmp/leonote-rustup-init.sh \
+    && mkdir -p "${CARGO_HOME}" \
+    && printf '%s\n' \
+       '[source.crates-io]' \
+       'replace-with = "rsproxy-sparse"' \
+       '' \
+       '[source.rsproxy]' \
+       'registry = "https://rsproxy.cn/crates.io-index"' \
+       '' \
+       '[source.rsproxy-sparse]' \
+       'registry = "sparse+https://rsproxy.cn/index/"' \
+       '' \
+       '[net]' \
+       'git-fetch-with-cli = true' \
+       > "${CARGO_HOME}/config.toml" \
+    && rustup component add rustfmt clippy
+
+RUN node --version \
+    && npm --version \
+    && rustc --version \
+    && cargo --version \
+    && pkg-config --modversion glib-2.0 \
+    && pkg-config --modversion webkit2gtk-4.1
+
+WORKDIR /workspace
+CMD ["bash"]

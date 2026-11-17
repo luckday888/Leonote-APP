@@ -1,0 +1,23 @@
+# Leonote Ubuntu 22.04 测试容器：源码与依赖缓存均持久化
+services:
+  client:
+    image: leonote-dev
+    container_name: leonote-ubuntu
+    command: ["sleep", "infinity"]
+    working_dir: /workspace
+    environment:
+      CARGO_TARGET_DIR: /workspace/tmp/target-ubuntu
+      NPM_CONFIG_CACHE: /opt/leonote/npm-cache
+    volumes:
+      - ../..:/workspace
+      - cargo-registry:/opt/leonote/cargo/registry
+      - cargo-git:/opt/leonote/cargo/git
+      - npm-cache:/opt/leonote/npm-cache
+
+volumes:
+  cargo-registry:
+    name: leonote-cargo-registry
+  cargo-git:
+    name: leonote-cargo-git
+  npm-cache:
+    name: leonote-npm-cache
