@@ -1,0 +1,186 @@
+// 笔记列表：置顶分组、游标增量渲染、空状态与滚动加载
+
+import { el, clear } from '../core/dom';
+import { toRelativeTime } from '../core/time';
+import type { Note } from '../ipc/notes';
+
+export interface NoteListActions {
+  onSelect(note: Note): void;
+  onCreate(): void;
+  onLoadMore(): Promise<void>;
+}
+
+/** 笔记列表组件，数据请求由工作台视图完成 */
+export class NoteListView {
+  private notes: Note[] = [];
+  private selectedPid: string | null = null;
+  private hasMore = false;
+  private loading = false;
+  private observer: IntersectionObserver;
+  private sentinel: HTMLElement | null = null;
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly actions: NoteListActions,
+  ) {
+    this.observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        this.startLoadMore();
+      }
+    }, { root: container, rootMargin: '160px' });
+  }
+
+  setLoading(): void {
+    this.loading = true;
+    this.render();
+  }
+
+  reset(notes: Note[], hasMore: boolean): void {
+    this.notes = deduplicate(notes);
+    this.hasMore = hasMore;
+    this.loading = false;
+    this.container.scrollTop = 0;
+    this.render();
+  }
+
+  append(notes: Note[], hasMore: boolean): void {
+    this.notes = deduplicate([...this.notes, ...notes]);
+    this.hasMore = hasMore;
+    this.loading = false;
+    this.render();
+  }
+
+  setSelected(pid: string | null): void {
+    this.selectedPid = pid;
+    for (const card of this.container.querySelectorAll<HTMLElement>('[data-note-pid]')) {
+      const selected = card.dataset.notePid === pid;
+      card.classList.toggle('is-selected', selected);
+      card.setAttribute('aria-selected', String(selected));
+    }
+  }
+
+  destroy(): void {
+    this.observer.disconnect();
+    clear(this.container);
+  }
+
+  private startLoadMore(): void {
+    if (this.loading || !this.hasMore) return;
+    this.loading = true;
+    this.render();
+    void this.actions.onLoadMore().finally(() => {
+      this.loading = false;
+      this.render();
+    });
+  }
+
+  private render(): void {
+    if (this.sentinel) this.observer.unobserve(this.sentinel);
+    const scrollTop = this.container.scrollTop;
+    clear(this.container);
+
+    if (this.notes.length === 0 && !this.loading) {
+      const empty = el('div', { class: 'note-list-empty' });
+      empty.append(
+        el('p', {}, '当前范围暂无笔记'),
+        el('button', { class: 'primary' }, '新建第一篇'),
+      );
+      empty.querySelector('button')?.addEventListener('click', () => this.actions.onCreate());
+      this.container.appendChild(empty);
+      return;
+    }
+
+    let pinnedRendered = false;
+    let regularRendered = false;
+    for (const note of this.notes) {
+      if (note.is_pinned && !pinnedRendered) {
+        this.container.appendChild(el('div', { class: 'note-list-section' }, '置顶'));
+        pinnedRendered = true;
+      }
+      if (!note.is_pinned && !regularRendered) {
+        this.container.appendChild(
+          el('div', { class: 'note-list-section' }, pinnedRendered ? '其他' : '笔记'),
+        );
+        regularRendered = true;
+      }
+      this.container.appendChild(this.renderNote(note));
+    }
+
+    if (this.loading) {
+      this.container.appendChild(el('div', { class: 'note-list-loading' }, '加载中…'));
+    }
+    if (this.hasMore) {
+      this.sentinel = el('div', { class: 'note-list-sentinel', 'aria-hidden': 'true' });
+      this.container.appendChild(this.sentinel);
+      this.observer.observe(this.sentinel);
+    } else {
+      this.sentinel = null;
+    }
+    this.container.scrollTop = scrollTop;
+  }
+
+  private renderNote(note: Note): HTMLElement {
+    const card = el('article', {
+      class: `note-card${note.pid === this.selectedPid ? ' is-selected' : ''}`,
+      role: 'option',
+      tabindex: '0',
+      'aria-selected': String(note.pid === this.selectedPid),
+    });
+    card.dataset.notePid = note.pid;
+    const top = el('div', { class: 'note-card-top' });
+    if (note.is_pinned) top.appendChild(el('span', { class: 'note-pin', title: '置顶' }, '◆'));
+    top.appendChild(el('span', { class: 'note-card-title' }, note.title.trim() || '无标题'));
+    const summary = el('p', { class: 'note-card-summary' });
+    if (note.search_snippet !== undefined) {
+      appendSafeSnippet(summary, note.search_snippet);
+    } else {
+      summary.textContent = note.summary || '暂无内容';
+    }
+    const foot = el('div', { class: 'note-card-foot' });
+    foot.append(
+      el('time', { datetime: note.updated_at }, toRelativeTime(note.updated_at)),
+      el('span', { class: 'note-type' }, note.content_type === 'markdown' ? 'MD' : '富文本'),
+    );
+    card.append(top, summary, foot);
+    const select = (): void => this.actions.onSelect(note);
+    card.addEventListener('click', select);
+    card.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        select();
+      }
+    });
+    return card;
+  }
+}
+
+/** 仅保留服务端搜索片段中的文本和 mark 元素，其他标签与属性全部丢弃 */
+function appendSafeSnippet(container: HTMLElement, snippet: string): void {
+  const document = new DOMParser().parseFromString(snippet, 'text/html');
+  const appendNodes = (source: Node, target: HTMLElement): void => {
+    for (const child of source.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        target.appendChild(window.document.createTextNode(child.textContent ?? ''));
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        const element = child as HTMLElement;
+        if (element.tagName === 'MARK') {
+          const mark = window.document.createElement('mark');
+          appendNodes(element, mark);
+          target.appendChild(mark);
+        } else {
+          appendNodes(element, target);
+        }
+      }
+    }
+  };
+  appendNodes(document.body, container);
+}
+
+function deduplicate(notes: Note[]): Note[] {
+  const seen = new Set<string>();
+  return notes.filter((note) => {
+    if (seen.has(note.pid)) return false;
+    seen.add(note.pid);
+    return true;
+  });
+}
