@@ -23,6 +23,32 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
+        .register_uri_scheme_protocol("leonote-file", |ctx, request| {
+            let uri = request.uri();
+            let raw_path = uri.path();
+            let pid = raw_path.strip_prefix('/').unwrap_or(raw_path);
+            let result = if uri.query().is_some() || pid.contains('/') {
+                Err(crate::error::ClientError::Server {
+                    code: "VALIDATION_FAILED".to_string(),
+                    message: "文件协议地址无效".to_string(),
+                    fields: None,
+                    request_id: None,
+                })
+            } else {
+                tauri::async_runtime::block_on(crate::files::resolve_file(ctx.app_handle(), pid))
+            };
+            match result {
+                Ok(file) => tauri::http::Response::builder()
+                    .header(tauri::http::header::CONTENT_TYPE, file.mime)
+                    .header(tauri::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                    .body(file.bytes)
+                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
+                Err(_) => tauri::http::Response::builder()
+                    .status(tauri::http::StatusCode::NOT_FOUND)
+                    .body(Vec::new())
+                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::app_init,
             commands::configure_server,
@@ -60,6 +86,23 @@ pub fn run() {
             commands::trash::trash_purge,
             commands::trash::trash_empty,
             commands::search::search_online,
+            commands::files::file_url,
+            commands::files::upload_image,
+            commands::files::upload_attachment,
+            commands::files::upload_avatar,
+            commands::files::download_file,
+            commands::history::history_list,
+            commands::history::history_get,
+            commands::history::history_rollback,
+            commands::shares::shares_list,
+            commands::shares::shares_received,
+            commands::shares::share_create,
+            commands::shares::share_update,
+            commands::shares::share_revoke,
+            commands::export::export_notes,
+            commands::export::export_batch_start,
+            commands::export::export_tasks_get,
+            commands::export::export_tasks_download,
         ])
         .setup(|app| {
             // 按已保存配置构建共享状态（API 客户端 + 认证 + 本地库）

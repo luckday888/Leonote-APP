@@ -2,7 +2,7 @@
 
 import { el } from '../core/dom';
 
-export type SaveState = 'clean' | 'dirty' | 'saving' | 'saved' | 'offline' | 'conflict' | 'error';
+export type SaveState = 'clean' | 'dirty' | 'saving' | 'saved' | 'offline' | 'conflict' | 'error' | 'uploading';
 
 /** 保存状态小组件 */
 export class SaveStatus {
@@ -22,6 +22,7 @@ export class SaveStatus {
       offline: '离线，等待同步',
       conflict: '保存冲突',
       error: '保存失败',
+      uploading: '图片上传中…',
     };
     this.element.dataset.state = state;
     this.element.textContent = labels[state];

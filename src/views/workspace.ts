@@ -13,6 +13,24 @@ import {
 import type { ClientError } from '../ipc/client';
 import { searchOnline, type SearchScope, type SearchResult } from '../ipc/search';
 import { tagsList, tagCreate, tagRename, tagDelete, type Tag } from '../ipc/tags';
+import { uploadImage, uploadAttachment, downloadFile, fileUrl } from '../ipc/files';
+import { historyList, historyGet, historyRollback } from '../ipc/history';
+import { openHistoryPanel } from '../components/history-panel';
+import {
+  sharesList,
+  shareCreate,
+  shareUpdate,
+  shareRevoke,
+  type ShareTargetType,
+} from '../ipc/shares';
+import { openShareDialog } from '../components/share-dialog';
+import {
+  exportNote,
+  exportBatch,
+  exportTaskGet,
+  exportTaskDownload,
+  type ExportFormat,
+} from '../ipc/export';
 import {
   trashList,
   trashRestore,
@@ -107,10 +125,12 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     placeholder: '搜索标题与正文（Ctrl/⌘K）',
   });
   const newNoteButton = el('button', { class: 'primary' }, '新建笔记');
+  const exportBatchButton = el('button', {}, '导出');
   topbar.append(
     logo,
     search,
     newNoteButton,
+    exportBatchButton,
     themeMenu(),
     userMenu(session, async () => !activeEditor || activeEditor.flush()),
   );
@@ -174,6 +194,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   let trashKind: TrashKind | undefined;
   let searchQuery = '';
   let searchScope: SearchScope = 'all';
+  let exportPoll: number | undefined;
   let refreshSequence = 0;
   let listSequence = 0;
   let editorSequence = 0;
@@ -637,6 +658,23 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       const editor = await NoteEditor.create(editorPane, content, {
         onSave: (input) => noteSaveContent(input),
         onConflict: (local) => handleConflict(note, local),
+        onUploadImage: canManage ? async (file) => {
+          const uploaded = await uploadImage(file, note.pid);
+          return fileUrl(uploaded.pid);
+        } : undefined,
+        onUploadAttachment: canManage ? async (file) => uploadAttachment(file, note.pid) : undefined,
+        onDownloadAttachment: (file) => {
+          void downloadFile(file.pid, file.original_name).then((result) => {
+            if (result) toast('附件已下载', 'success');
+          }).catch(showError);
+        },
+        onHistory: () => openHistory(note),
+        onShare: canManage ? () => openShare('note', note.pid, note.title) : undefined,
+        onExport: canManage ? (format) => {
+          void exportNote(note.pid, note.title, format).then((result) => {
+            if (result) toast('导出文件已保存', 'success');
+          }).catch(showError);
+        } : undefined,
         tags: canManage ? tags : [],
         selectedTagPids: note.tag_pids,
         onCreateTag: async (name) => {
@@ -676,6 +714,98 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
         showError(err);
       }
     }
+  };
+
+  const startBatchExport = async (format: ExportFormat): Promise<void> => {
+    if (!selectedPid) {
+      toast('请先选择要导出的笔记本', 'error');
+      return;
+    }
+    try {
+      const started = await exportBatch({ notebookPid: selectedPid, format });
+      if (!started) return;
+      if (started.result.kind === 'file') {
+        toast('批量导出已保存', 'success');
+        return;
+      }
+      const task = started.result.task;
+      if (!task) return;
+      toast('PDF 批量导出任务已创建', 'success');
+      let attempts = 0;
+      window.clearInterval(exportPoll);
+      exportPoll = window.setInterval(() => {
+        void (async () => {
+          try {
+            const current = await exportTaskGet(task.task_id);
+            if (current.status === 'completed') {
+              window.clearInterval(exportPoll);
+              await exportTaskDownload(task.task_id, started.destination);
+              toast('PDF 批量导出已保存', 'success');
+            } else if (current.status === 'failed') {
+              window.clearInterval(exportPoll);
+              toast(current.error_msg || 'PDF 导出失败', 'error');
+            } else if (++attempts > 450) {
+              window.clearInterval(exportPoll);
+              toast('导出任务等待超时，请稍后重试', 'error');
+            }
+          } catch (err) {
+            window.clearInterval(exportPoll);
+            showError(err);
+          }
+        })();
+      }, 2000);
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const openShare = (targetType: ShareTargetType, targetPid: string, targetTitle: string): void => {
+    void (async () => {
+      try {
+        const shares = (await sharesList()).filter(
+          (share) => share.target_type === targetType && share.target_pid === targetPid,
+        );
+        openShareDialog({
+          targetType,
+          targetPid,
+          targetTitle,
+          shares,
+          onCreate: (input) => shareCreate(input),
+          onUpdate: (input) => shareUpdate(input),
+          onRevoke: async (pid) => {
+            await shareRevoke(pid);
+          },
+          onError: showError,
+        });
+      } catch (err) {
+        showError(err);
+      }
+    })();
+  };
+
+  const openHistory = (note: Note): void => {
+    void (async () => {
+      try {
+        const summaries = await historyList(note.pid);
+        openHistoryPanel({
+          summaries,
+          onGet: (version) => historyGet(note.pid, version),
+          onRollback: async (version) => {
+            if (activeEditor && !(await activeEditor.flush())) {
+              throw { code: 'CONFLICT', message: '请先处理当前笔记的保存状态' } as ClientError;
+            }
+            await historyRollback(note.pid, version);
+            const content = await noteContentGet(note.pid);
+            activeEditor?.replaceWithServer(content);
+            await loadNotes();
+            toast('已回滚并生成新版本', 'success');
+          },
+          onError: showError,
+        });
+      } catch (err) {
+        showError(err);
+      }
+    })();
   };
 
   const handleConflict = (
@@ -907,6 +1037,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     onRename: renameNotebook,
     onMove: moveNotebook,
     onDelete: deleteNotebook,
+    onShare: (notebook) => openShare('notebook', notebook.pid, notebook.title),
   });
   newNotebookButton.addEventListener('click', () => createNotebook(null));
   trashEntry.addEventListener('click', () => {
@@ -932,6 +1063,11 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       search.select();
     }
   });
+  const exportDropdown = attachDropdown(exportBatchButton, () => [
+    { key: 'markdown', label: '当前笔记本导出 Markdown ZIP', onSelect: () => void startBatchExport('markdown') },
+    { key: 'html', label: '当前笔记本导出 HTML ZIP', onSelect: () => void startBatchExport('html') },
+    { key: 'pdf', label: '当前笔记本导出 PDF ZIP', onSelect: () => void startBatchExport('pdf') },
+  ]);
   const sortDropdown = attachDropdown(sortButton, () => {
     const item = (key: NotesSort, label: string) => ({
       key,
@@ -981,7 +1117,9 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     for (const dropdown of tagDropdowns) dropdown.destroy();
     treeResizer.destroy();
     listResizer.destroy();
+    exportDropdown.destroy();
     sortDropdown.destroy();
+    window.clearInterval(exportPoll);
     if (activeEditor) void activeEditor.destroy();
   };
 }

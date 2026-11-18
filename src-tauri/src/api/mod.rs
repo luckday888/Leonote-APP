@@ -13,9 +13,12 @@ use tokio::sync::RwLock;
 
 use crate::error::{ClientError, ServerErrorBody};
 
+pub mod export;
+pub mod history;
 pub mod notebooks;
 pub mod notes;
 pub mod search;
+pub mod shares;
 pub mod tags;
 pub mod trash;
 
@@ -228,6 +231,32 @@ impl ApiClient {
             .bytes()
             .await
             .map(|b| b.to_vec())
+            .map_err(ClientError::Network)?;
+        Ok((bytes, headers))
+    }
+
+    /// 鉴权 GET 并返回原始字节与响应头，供文件缓存使用
+    pub async fn get_bytes_with_headers(
+        &self,
+        path: &str,
+    ) -> Result<(Vec<u8>, reqwest::header::HeaderMap), ClientError> {
+        let resp = self.request(Method::GET, path, None).await?;
+        if !resp.status().is_success() {
+            return match self.parse_json::<serde_json::Value>(resp).await {
+                Err(err) => Err(err),
+                Ok(_) => Err(ClientError::Server {
+                    code: "INTERNAL".to_string(),
+                    message: "文件响应格式无效".to_string(),
+                    fields: None,
+                    request_id: None,
+                }),
+            };
+        }
+        let headers = resp.headers().clone();
+        let bytes = resp
+            .bytes()
+            .await
+            .map(|body| body.to_vec())
             .map_err(ClientError::Network)?;
         Ok((bytes, headers))
     }

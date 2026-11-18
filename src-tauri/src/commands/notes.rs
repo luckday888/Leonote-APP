@@ -160,11 +160,13 @@ pub async fn note_content_get(
     req: NotePidRequest,
 ) -> Result<NoteContent, SerializableError> {
     validate_pid(&req.pid)?;
-    state
+    let mut content = state
         .api
         .note_content_get(&req.pid)
         .await
-        .map_err(|e| e.to_serializable())
+        .map_err(|e| e.to_serializable())?;
+    content.content = crate::files::files_to_local(&content.content, &state.api.base_url().await);
+    Ok(content)
 }
 
 /// 保存笔记标题与正文，对应 PUT /notes/{pid}/content
@@ -192,7 +194,7 @@ pub async fn note_save_content(
             &req.pid,
             req.base_version,
             &req.title,
-            &req.content,
+            &crate::files::files_to_server(&req.content),
             &req.content_type,
         )
         .await
