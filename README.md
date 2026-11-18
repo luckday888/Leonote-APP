@@ -53,6 +53,16 @@ npm install
 npm run tauri dev
 ```
 
+## Linux 安装包
+
+Ubuntu 22.04+ 可运行 deb 与轻量 AppImage。两者均复用系统 WebKitGTK，不重复捆绑浏览器内核；轻量 AppImage 启动时会检查缺失的动态库。
+
+```bash
+sudo apt install libfuse2 libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1
+```
+
+在项目的 Ubuntu 22.04 构建容器中执行 `bash deploy/docker/package-linux.sh`，产物与 SHA256 校验文件输出到 `tmp/linux-packages/`。Tauri 原始自包含 AppImage 保留在 `tmp/target-ubuntu/release/bundle/appimage/`，不作为默认交付包。
+
 ## 文档
 
 - 产品需求：[docs/开发文档/产品需求文档.md](docs/开发文档/产品需求文档.md)
