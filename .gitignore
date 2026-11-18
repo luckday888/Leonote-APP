@@ -26,3 +26,4 @@ tmp/
 # 本地环境
 .env
 .env.*
+.claude/
