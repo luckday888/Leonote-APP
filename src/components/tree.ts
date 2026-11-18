@@ -13,6 +13,7 @@ export interface NotebookTreeActions {
   onRename(notebook: Notebook): void;
   onMove(notebook: Notebook): void;
   onDelete(notebook: Notebook): void;
+  onShare(notebook: Notebook): void;
 }
 
 /** 笔记本树组件，数据加载与写操作由工作台视图注入 */
@@ -204,6 +205,11 @@ export class NotebookTreeView {
           key: 'move',
           label: WORKSPACE_TEXT.moveNotebook,
           onSelect: () => this.actions.onMove(notebook),
+        },
+        {
+          key: 'share',
+          label: '分享笔记本',
+          onSelect: () => this.actions.onShare(notebook),
         },
         {
           key: 'delete',
