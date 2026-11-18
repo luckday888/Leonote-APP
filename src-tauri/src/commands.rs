@@ -8,6 +8,12 @@ use tauri::State;
 use crate::error::{ClientError, SerializableError};
 use crate::state::AppState;
 
+pub mod notebooks;
+pub mod notes;
+pub mod search;
+pub mod tags;
+pub mod trash;
+
 /// 会话状态 DTO（暴露给前端的最小会话信息，绝不含令牌）
 #[derive(Debug, Clone, Serialize)]
 pub struct SessionInfo {
@@ -256,10 +262,16 @@ pub async fn check_server(state: State<'_, AppState>) -> Result<bool, Serializab
 /// 登录标识支持邮箱或用户名；已启用 TOTP 且未携带动态码/恢复码时返回 TOTP_REQUIRED
 /// （由服务端返回对应错误码，前端据此展开动态码输入）。
 #[tauri::command]
-pub async fn login(state: State<'_, AppState>, req: LoginRequest) -> Result<SessionInfo, SerializableError> {
+pub async fn login(
+    state: State<'_, AppState>,
+    req: LoginRequest,
+) -> Result<SessionInfo, SerializableError> {
     let ident = req.email.trim().to_string();
     if ident.is_empty() {
-        return Err(SerializableError::new("VALIDATION_FAILED", "邮箱或用户名不能为空"));
+        return Err(SerializableError::new(
+            "VALIDATION_FAILED",
+            "邮箱或用户名不能为空",
+        ));
     }
     if req.password.is_empty() {
         return Err(SerializableError::new("VALIDATION_FAILED", "密码不能为空"));
@@ -330,7 +342,10 @@ pub async fn register(
         return Err(SerializableError::new("VALIDATION_FAILED", "邮箱不能为空"));
     }
     if username.is_empty() {
-        return Err(SerializableError::new("VALIDATION_FAILED", "用户名不能为空"));
+        return Err(SerializableError::new(
+            "VALIDATION_FAILED",
+            "用户名不能为空",
+        ));
     }
     if req.password.len() < 8 {
         return Err(SerializableError::new("VALIDATION_FAILED", "密码至少 8 位"));
@@ -422,7 +437,10 @@ pub async fn reset_password(
 ) -> Result<(), SerializableError> {
     let token = req.token.trim().to_string();
     if token.is_empty() {
-        return Err(SerializableError::new("VALIDATION_FAILED", "重置令牌不能为空"));
+        return Err(SerializableError::new(
+            "VALIDATION_FAILED",
+            "重置令牌不能为空",
+        ));
     }
     if req.password.len() < 8 {
         return Err(SerializableError::new("VALIDATION_FAILED", "密码至少 8 位"));
@@ -473,7 +491,9 @@ pub async fn totp_status(state: State<'_, AppState>) -> Result<TotpStatus, Seria
 
 /// 启用 TOTP：生成待确认密钥与 otpauth URI（需登录）
 #[tauri::command]
-pub async fn totp_enable(state: State<'_, AppState>) -> Result<TotpEnableResult, SerializableError> {
+pub async fn totp_enable(
+    state: State<'_, AppState>,
+) -> Result<TotpEnableResult, SerializableError> {
     state
         .api
         .post::<TotpEnableResult, _>("/me/totp/enable", &serde_json::json!({}))
@@ -489,7 +509,10 @@ pub async fn totp_confirm(
 ) -> Result<TotpConfirmResult, SerializableError> {
     let code = req.totp_code.trim().to_string();
     if code.is_empty() {
-        return Err(SerializableError::new("VALIDATION_FAILED", "动态码不能为空"));
+        return Err(SerializableError::new(
+            "VALIDATION_FAILED",
+            "动态码不能为空",
+        ));
     }
     state
         .api
@@ -508,7 +531,10 @@ pub async fn totp_disable(
     req: TotpDisableRequest,
 ) -> Result<serde_json::Value, SerializableError> {
     if req.password.is_none() && req.totp_code.is_none() {
-        return Err(SerializableError::new("VALIDATION_FAILED", "请提供当前密码或动态码"));
+        return Err(SerializableError::new(
+            "VALIDATION_FAILED",
+            "请提供当前密码或动态码",
+        ));
     }
     state
         .api

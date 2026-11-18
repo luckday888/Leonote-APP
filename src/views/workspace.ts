@@ -1,11 +1,49 @@
-// 工作台三栏骨架：笔记本树 | 笔记列表 | 编辑器区
-// C1 阶段为空壳：结构、样式与登录态接入；数据加载在 C2 接入
+// 联网工作台：C2-1 接入笔记本树、层级管理和共享权限展示
 
 import type { SessionInfo } from '../ipc/session';
 import { logout } from '../ipc/auth';
+import {
+  notebookTree,
+  notebookCreate,
+  notebookRename,
+  notebookMove,
+  notebookDelete,
+  type Notebook,
+} from '../ipc/notebooks';
+import type { ClientError } from '../ipc/client';
+import { searchOnline, type SearchScope, type SearchResult } from '../ipc/search';
+import { tagsList, tagCreate, tagRename, tagDelete, type Tag } from '../ipc/tags';
+import {
+  trashList,
+  trashRestore,
+  trashPurge,
+  trashEmpty,
+  type TrashItem,
+  type TrashKind,
+} from '../ipc/trash';
+import {
+  notesList,
+  noteCreate,
+  noteContentGet,
+  noteSaveContent,
+  noteMove,
+  notePin,
+  noteTrash,
+  noteSetTags,
+  type Note,
+  type NoteContentType,
+  type NotesSort,
+} from '../ipc/notes';
 import { setSession } from '../router';
 import { el, clear } from '../core/dom';
+import { errorText, WORKSPACE_TEXT } from '../core/messages';
 import { attachDropdown, type Dropdown } from '../components/dropdown';
+import { openModal, openConfirm } from '../components/modal';
+import { NotebookTreeView } from '../components/tree';
+import { NoteListView } from '../components/note-list';
+import { NoteEditor } from '../components/note-editor';
+import { openConflictDialog } from '../components/conflict-dialog';
+import { attachPaneResizer } from '../components/pane-resizer';
 import { toast } from '../components/toast';
 import { getStoredTheme, setTheme, type Theme } from '../core/theme';
 
@@ -17,7 +55,7 @@ function themeMenu(): HTMLElement {
   let dd: Dropdown | null = null;
   dd = attachDropdown(btn, () => {
     const current = getStoredTheme();
-    const mark = (t: Theme) => (t === current ? ' ✓' : '');
+    const mark = (t: Theme): string => (t === current ? ' ✓' : '');
     return [
       { key: 'light', label: `浅色${mark('light')}`, onSelect: () => setTheme('light') },
       { key: 'dark', label: `深色${mark('dark')}`, onSelect: () => setTheme('dark') },
@@ -25,71 +63,96 @@ function themeMenu(): HTMLElement {
     ];
   });
 
-  // 组件销毁纪律：视图重渲染时移除菜单监听
   void dd;
   return btn;
 }
 
-/** 三栏顶栏高度内的用户菜单（登出入口） */
-function userMenu(session: SessionInfo): HTMLElement {
+/** 顶栏用户菜单 */
+function userMenu(session: SessionInfo, beforeLogout: () => Promise<boolean>): HTMLElement {
   const btn = el('button', { class: 'user-menu-btn', 'aria-label': '用户菜单' });
-  const name = session.user?.username || '未登录';
-  btn.textContent = name;
+  btn.textContent = session.user?.username || '未登录';
 
-  let dd: Dropdown | null = null;
-  dd = attachDropdown(btn, () => [
+  const dd = attachDropdown(btn, () => [
     {
       key: 'logout',
       label: '退出登录',
       danger: true,
       onSelect: () => {
-        void logout().then((s) => {
-          setSession(s);
+        void (async () => {
+          if (!(await beforeLogout())) {
+            toast('当前笔记尚未安全保存，已取消退出', 'error');
+            return;
+          }
+          const next = await logout();
+          setSession(next);
           toast('已退出登录', 'success');
-        });
+        })();
       },
     },
   ]);
-
-  // 组件销毁纪律：视图重渲染时移除监听（工作台整体重建时 GC 即可，菜单随 DOM 移除）
   void dd;
   return btn;
 }
 
-/** 渲染空工作台到 root */
-export function renderWorkspace(root: HTMLElement, session: SessionInfo): void {
+/** 渲染工作台并接入笔记本树 */
+export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => void {
   clear(root);
 
   const page = el('div', { class: 'workspace' });
-
-  // 顶栏：Logo | 搜索框（占位）| 新建笔记（占位）| 用户菜单
   const topbar = el('div', { class: 'topbar' });
   const logo = el('div', { class: 'topbar-logo' }, 'Leonote');
-
   const search = el('input', {
     class: 'topbar-search',
     type: 'text',
-    placeholder: '搜索（C2 提供）',
-    disabled: 'true',
+    placeholder: '搜索标题与正文（Ctrl/⌘K）',
   });
-
-  const newBtn = el('button', { class: 'primary', disabled: 'true' }, '新建笔记');
-
-  topbar.append(logo, search, newBtn, themeMenu(), userMenu(session));
+  const newNoteButton = el('button', { class: 'primary' }, '新建笔记');
+  topbar.append(
+    logo,
+    search,
+    newNoteButton,
+    themeMenu(),
+    userMenu(session, async () => !activeEditor || activeEditor.flush()),
+  );
   page.appendChild(topbar);
 
-  // 三栏主体
   const main = el('div', { class: 'workspace-main' });
+  const treePane = el('aside', { class: 'pane pane-tree' });
+  const treeHead = el('div', { class: 'pane-head' });
+  const newNotebookButton = el('button', {
+    class: 'pane-add-button',
+    'aria-label': WORKSPACE_TEXT.newNotebook,
+    title: WORKSPACE_TEXT.newNotebook,
+  }, '+');
+  treeHead.append(
+    el('span', { class: 'pane-title' }, WORKSPACE_TEXT.notebooks),
+    newNotebookButton,
+  );
+  const treeBody = el('div', { class: 'tree-body' });
+  const tagsSection = el('section', { class: 'workspace-tags' });
+  const trashEntry = el('button', { class: 'trash-entry' }, '回收站');
+  treePane.append(treeHead, treeBody, tagsSection, trashEntry);
 
-  const treePane = el('div', { class: 'pane pane-tree' });
-  treePane.appendChild(el('div', { class: 'pane-title' }, '笔记本'));
-  treePane.appendChild(el('div', { class: 'empty-hint' }, '登录后同步笔记本（C2 提供）'));
+  const listPane = el('section', { class: 'pane pane-list' });
+  const listHead = el('div', { class: 'pane-head' });
+  const listTitle = el('span', { class: 'pane-title' }, WORKSPACE_TEXT.allNotes);
+  const sortButton = el('button', {
+    class: 'pane-add-button',
+    'aria-label': '笔记排序',
+    title: '笔记排序',
+  }, '↕');
+  const searchScopeSelect = el('select', { class: 'select search-scope', 'aria-label': '搜索范围' });
+  searchScopeSelect.append(
+    el('option', { value: 'all' }, '全部'),
+    el('option', { value: 'notebook' }, '当前笔记本'),
+    el('option', { value: 'tag' }, '当前标签'),
+  );
+  searchScopeSelect.hidden = true;
+  listHead.append(listTitle, searchScopeSelect, sortButton);
+  const listBody = el('div', { class: 'list-body', role: 'listbox' });
+  listPane.append(listHead, listBody);
 
-  const listPane = el('div', { class: 'pane pane-list' });
-  listPane.appendChild(el('div', { class: 'pane-title' }, '笔记'));
-  listPane.appendChild(el('div', { class: 'empty-hint' }, '选择左侧笔记本查看笔记'));
-
-  const editorPane = el('div', { class: 'pane pane-editor' });
+  const editorPane = el('section', { class: 'pane pane-editor' });
   const welcome = el('div', { class: 'editor-welcome' });
   welcome.append(
     el('h2', {}, '欢迎使用 Leonote'),
@@ -97,11 +160,997 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): void {
   );
   editorPane.appendChild(welcome);
 
-  // 分隔条（可拖拽调宽在 C2 接入；本阶段静态占位）
-  const sep1 = el('div', { class: 'pane-separator', role: 'separator' });
-  const sep2 = el('div', { class: 'pane-separator', role: 'separator' });
-
-  main.append(treePane, sep1, listPane, sep2, editorPane);
+  const treeSeparator = el('div', { class: 'pane-separator' });
+  const listSeparator = el('div', { class: 'pane-separator' });
+  main.append(treePane, treeSeparator, listPane, listSeparator, editorPane);
   page.appendChild(main);
   root.appendChild(page);
+
+  let notebooks: Notebook[] = [];
+  let tags: Tag[] = [];
+  let selectedPid: string | null = null;
+  let selectedTagPid: string | null = null;
+  let trashMode = false;
+  let trashKind: TrashKind | undefined;
+  let searchQuery = '';
+  let searchScope: SearchScope = 'all';
+  let refreshSequence = 0;
+  let listSequence = 0;
+  let editorSequence = 0;
+  let activeEditor: NoteEditor | null = null;
+  let activeNotePid: string | null = null;
+  let nextCursor: string | undefined;
+  let notesSort = readNotesSort();
+  const pageSize = readPageSize();
+
+  const tagDropdowns: Dropdown[] = [];
+  const noteList = new NoteListView(listBody, {
+    onSelect: (note) => selectNote(note),
+    onCreate: () => createNote(),
+    onLoadMore: () => loadNextPage(),
+  });
+
+  function exitTrashMode(): void {
+    trashMode = false;
+    newNoteButton.disabled = false;
+    sortButton.disabled = false;
+    trashEntry.classList.remove('is-active');
+  }
+
+  function clearSearchMode(): void {
+    searchQuery = '';
+    search.value = '';
+    searchScopeSelect.hidden = true;
+    sortButton.disabled = false;
+  }
+
+  const updateListTitle = (): void => {
+    const selected = notebooks.find((item) => item.pid === selectedPid);
+    const tag = tags.find((item) => item.pid === selectedTagPid);
+    listTitle.textContent = tag ? `# ${tag.name}` : (selected?.title ?? WORKSPACE_TEXT.allNotes);
+  };
+
+  const selectNotebook = (pid: string | null): void => {
+    void switchNotebook(pid);
+  };
+
+  const switchNotebook = async (pid: string | null): Promise<void> => {
+    if (pid === selectedPid) return;
+    editorSequence += 1;
+    if (activeEditor) {
+      const destroyed = await activeEditor.destroy();
+      if (!destroyed) {
+        tree.setSelected(selectedPid);
+        noteList.setSelected(activeNotePid);
+        toast('当前笔记尚未安全保存，请先处理保存状态', 'error');
+        return;
+      }
+      activeEditor = null;
+      activeNotePid = null;
+    }
+    selectedPid = pid;
+    selectedTagPid = null;
+    exitTrashMode();
+    clearSearchMode();
+    renderTags();
+    tree.setSelected(pid);
+    updateListTitle();
+    void loadNotes();
+  };
+
+  const refreshTree = async (preferredPid?: string | null): Promise<void> => {
+    const sequence = ++refreshSequence;
+    try {
+      const result = await notebookTree();
+      if (sequence !== refreshSequence) return;
+      notebooks = result.notebooks;
+      if (preferredPid !== undefined) {
+        selectedPid = preferredPid;
+        selectedTagPid = null;
+        exitTrashMode();
+        clearSearchMode();
+        renderTags();
+      }
+      if (selectedPid && !notebooks.some((item) => item.pid === selectedPid)) {
+        selectedPid = null;
+      }
+      tree.setNotebooks(notebooks);
+      tree.setSelected(selectedPid);
+      updateListTitle();
+      void loadNotes();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const openTrash = async (): Promise<void> => {
+    if (activeEditor && !(await activeEditor.destroy())) {
+      toast('请先处理当前笔记的保存状态', 'error');
+      return;
+    }
+    activeEditor = null;
+    activeNotePid = null;
+    selectedPid = null;
+    selectedTagPid = null;
+    trashMode = true;
+    clearSearchMode();
+    listSequence += 1;
+    tree.setSelected(null);
+    renderTags();
+    renderEditorPlaceholder();
+    newNoteButton.disabled = true;
+    sortButton.disabled = true;
+    trashEntry.classList.add('is-active');
+    listTitle.textContent = '回收站';
+    await renderTrashList();
+  };
+
+  const renderTrashList = async (): Promise<void> => {
+    noteList.reset([], false);
+    clear(listBody);
+    const controls = el('div', { class: 'trash-controls' });
+    const filter = el('select', { class: 'select', 'aria-label': '回收站类型' });
+    const options: Array<[string, string]> = [
+      ['', '全部类型'],
+      ['note', '笔记'],
+      ['notebook', '笔记本'],
+    ];
+    for (const [value, label] of options) {
+      const option = el('option', { value }, label);
+      option.selected = (trashKind ?? '') === value;
+      filter.appendChild(option);
+    }
+    filter.addEventListener('change', () => {
+      trashKind = (filter.value || undefined) as TrashKind | undefined;
+      void renderTrashList();
+    });
+    const emptyButton = el('button', { class: 'danger-outline' }, '清空回收站');
+    emptyButton.addEventListener('click', () => emptyTrash());
+    controls.append(filter, emptyButton);
+    listBody.appendChild(controls);
+    const content = el('div', { class: 'trash-list' }, '加载中…');
+    listBody.appendChild(content);
+    try {
+      const items = await trashList(trashKind);
+      clear(content);
+      if (items.length === 0) {
+        content.appendChild(el('div', { class: 'note-list-empty' }, '回收站为空'));
+        emptyButton.disabled = true;
+        return;
+      }
+      for (const item of items) content.appendChild(renderTrashItem(item));
+    } catch (err) {
+      clear(content);
+      content.appendChild(el('div', { class: 'empty-hint' }, '回收站加载失败'));
+      showError(err);
+    }
+  };
+
+  const renderTrashItem = (item: TrashItem): HTMLElement => {
+    const card = el('article', { class: 'trash-card' });
+    const days = Math.max(0, Math.ceil((Date.parse(item.expires_at) - Date.now()) / 86400000));
+    const info = el('div', { class: 'trash-info' });
+    info.append(
+      el('strong', {}, item.title || '无标题'),
+      el('p', {}, `${trashTypeLabel(item.type)} · 剩余 ${days} 天`),
+    );
+    const actions = el('div', { class: 'trash-actions' });
+    const restore = el('button', {}, '还原');
+    restore.addEventListener('click', () => restoreTrashItem(item));
+    const purge = el('button', { class: 'danger-outline' }, '彻底删除');
+    purge.addEventListener('click', () => {
+      openConfirm({
+        title: '彻底删除',
+        message: `“${item.title || '无标题'}”将被永久删除，无法恢复。`,
+        confirmText: '彻底删除',
+        danger: true,
+        onConfirm: () => {
+          void (async () => {
+            try {
+              await trashPurge(item.type, item.pid);
+              await renderTrashList();
+              await refreshTree();
+              toast('对象已彻底删除', 'success');
+            } catch (err) {
+              showError(err);
+            }
+          })();
+        },
+      });
+    });
+    actions.append(restore, purge);
+    card.append(info, actions);
+    return card;
+  };
+
+  const restoreTrashItem = (item: TrashItem, targetNotebookPid?: string): void => {
+    void (async () => {
+      try {
+        await trashRestore(item.type, item.pid, targetNotebookPid);
+        await renderTrashList();
+        await refreshTree();
+        toast('对象已还原', 'success');
+      } catch (err) {
+        const clientError = err as ClientError;
+        if (item.type === 'note' && clientError.fields && 'target_notebook_pid' in clientError.fields) {
+          openTargetNotebookDialog(item.title || '无标题', notebooks.filter((nb) => nb.shared_role === 'none'), (pid) => {
+            restoreTrashItem(item, pid);
+          });
+        } else {
+          showError(err);
+        }
+      }
+    })();
+  };
+
+  const emptyTrash = (): void => {
+    openConfirm({
+      title: '清空回收站',
+      message: '回收站内可删除的对象将被永久清除，此操作无法撤销。非空笔记本可能按服务端规则跳过。',
+      confirmText: '清空回收站',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          try {
+            const result = await trashEmpty();
+            await renderTrashList();
+            await refreshTree();
+            const skipped = result.notebooks_skipped > 0 ? `，跳过 ${result.notebooks_skipped} 个非空笔记本` : '';
+            toast(`回收站已清空${skipped}`, 'success');
+          } catch (err) {
+            showError(err);
+          }
+        })();
+      },
+    });
+  };
+
+  function renderTags(): void {
+    for (const dropdown of tagDropdowns) dropdown.destroy();
+    tagDropdowns.length = 0;
+    clear(tagsSection);
+    tagsSection.appendChild(el('h3', { class: 'workspace-tags-title' }, '标签'));
+    if (tags.length === 0) {
+      tagsSection.appendChild(el('p', { class: 'notebook-empty' }, '暂无标签'));
+      return;
+    }
+    for (const tag of tags) {
+      const row = el('div', {
+        class: `workspace-tag-row${selectedTagPid === tag.pid ? ' is-selected' : ''}`,
+      });
+      const select = el('button', { class: 'workspace-tag-select' }, `# ${tag.name}`);
+      select.addEventListener('click', () => {
+        void selectTag(tag.pid);
+      });
+      const count = el('span', { class: 'notebook-count' }, String(tag.usage_count));
+      const more = el('button', { class: 'notebook-more', 'aria-label': `标签操作 ${tag.name}` }, '⋯');
+      tagDropdowns.push(attachDropdown(more, () => [
+        { key: 'rename', label: '重命名标签', onSelect: () => renameTag(tag) },
+        { key: 'delete', label: '删除标签', danger: true, onSelect: () => deleteTag(tag) },
+      ]));
+      row.append(select, count, more);
+      tagsSection.appendChild(row);
+    }
+  }
+
+  const selectTag = async (pid: string): Promise<void> => {
+    if (pid === selectedTagPid) return;
+    if (activeEditor && !(await activeEditor.destroy())) {
+      toast('请先处理当前笔记的保存状态', 'error');
+      return;
+    }
+    activeEditor = null;
+    activeNotePid = null;
+    exitTrashMode();
+    clearSearchMode();
+    selectedPid = null;
+    selectedTagPid = pid;
+    tree.setSelected(null);
+    renderTags();
+    updateListTitle();
+    await loadNotes();
+  };
+
+  const renameTag = (tag: Tag): void => {
+    openTagNameDialog(tag.name, (name) => {
+      void (async () => {
+        try {
+          await tagRename(tag.pid, name);
+          await loadTags();
+          toast('标签已重命名', 'success');
+        } catch (err) {
+          showError(err);
+        }
+      })();
+    });
+  };
+
+  const deleteTag = (tag: Tag): void => {
+    openConfirm({
+      title: '删除标签',
+      message: `删除“${tag.name}”只会解除笔记关联，不会删除笔记。`,
+      confirmText: '删除标签',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          try {
+            await tagDelete(tag.pid);
+            if (selectedTagPid === tag.pid) selectedTagPid = null;
+            await loadTags();
+            await loadNotes();
+            toast('标签已删除', 'success');
+          } catch (err) {
+            showError(err);
+          }
+        })();
+      },
+    });
+  };
+
+  const loadTags = async (): Promise<void> => {
+    try {
+      tags = await tagsList();
+      renderTags();
+      updateListTitle();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const runSearch = async (): Promise<void> => {
+    const query = search.value.trim();
+    if (!query) {
+      clearSearchMode();
+      await loadNotes();
+      return;
+    }
+    if (searchScope === 'notebook' && !selectedPid) {
+      toast('请先选择要搜索的笔记本', 'error');
+      return;
+    }
+    if (searchScope === 'tag' && !selectedTagPid) {
+      toast('请先选择要搜索的标签', 'error');
+      return;
+    }
+    trashMode = false;
+    searchQuery = query;
+    searchScopeSelect.hidden = false;
+    sortButton.disabled = true;
+    listTitle.textContent = `搜索：${query}`;
+    await loadSearchResults();
+  };
+
+  const loadSearchResults = async (): Promise<void> => {
+    const sequence = ++listSequence;
+    nextCursor = undefined;
+    noteList.setLoading();
+    try {
+      const result = await searchOnline({
+        query: searchQuery,
+        scope: searchScope,
+        notebookPid: searchScope === 'notebook' ? (selectedPid ?? undefined) : undefined,
+        tagPid: searchScope === 'tag' ? (selectedTagPid ?? undefined) : undefined,
+      });
+      if (sequence !== listSequence) return;
+      nextCursor = result.next_cursor || undefined;
+      noteList.reset(result.results.map(toSearchNote), result.has_more && Boolean(nextCursor));
+      noteList.setSelected(activeNotePid);
+    } catch (err) {
+      if (sequence === listSequence) {
+        noteList.reset([], false);
+        showError(err);
+      }
+    }
+  };
+
+  const loadNotes = async (): Promise<void> => {
+    if (trashMode) return;
+    if (searchQuery) {
+      await loadSearchResults();
+      return;
+    }
+    const sequence = ++listSequence;
+    nextCursor = undefined;
+    noteList.setLoading();
+    try {
+      const result = await notesList({
+        notebookPid: selectedPid ?? undefined,
+        tagPid: selectedTagPid ?? undefined,
+        limit: pageSize,
+        sort: notesSort,
+        includeSub: true,
+      });
+      if (sequence !== listSequence) return;
+      nextCursor = result.next_cursor || undefined;
+      noteList.reset(result.notes, result.has_more);
+      noteList.setSelected(activeNotePid);
+    } catch (err) {
+      if (sequence === listSequence) {
+        noteList.reset([], false);
+        showError(err);
+      }
+    }
+  };
+
+  const loadNextPage = async (): Promise<void> => {
+    if (!nextCursor) return;
+    const sequence = listSequence;
+    const cursor = nextCursor;
+    try {
+      if (searchQuery) {
+        const result = await searchOnline({
+          query: searchQuery,
+          scope: searchScope,
+          notebookPid: searchScope === 'notebook' ? (selectedPid ?? undefined) : undefined,
+          tagPid: searchScope === 'tag' ? (selectedTagPid ?? undefined) : undefined,
+          cursor,
+        });
+        if (sequence !== listSequence) return;
+        nextCursor = result.next_cursor || undefined;
+        noteList.append(result.results.map(toSearchNote), result.has_more && Boolean(nextCursor));
+        return;
+      }
+      const result = await notesList({
+        notebookPid: selectedPid ?? undefined,
+        tagPid: selectedTagPid ?? undefined,
+        cursor,
+        limit: pageSize,
+        sort: notesSort,
+        includeSub: true,
+      });
+      if (sequence !== listSequence) return;
+      nextCursor = result.next_cursor || undefined;
+      noteList.append(result.notes, result.has_more);
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const selectNote = (note: Note): void => {
+    void openNote(note);
+  };
+
+  const openNote = async (note: Note): Promise<void> => {
+    if (activeNotePid === note.pid && activeEditor) return;
+    const sequence = ++editorSequence;
+    if (activeEditor) {
+      const destroyed = await activeEditor.destroy();
+      if (sequence !== editorSequence) return;
+      if (!destroyed) {
+        noteList.setSelected(activeNotePid);
+        toast('当前笔记尚未安全保存，请先处理保存状态', 'error');
+        return;
+      }
+      activeEditor = null;
+      activeNotePid = null;
+    }
+
+    clear(editorPane);
+    editorPane.appendChild(el('div', { class: 'empty-hint' }, '正文加载中…'));
+    try {
+      const content = await noteContentGet(note.pid);
+      if (sequence !== editorSequence) return;
+      await loadTags();
+      if (sequence !== editorSequence) return;
+      const canManage = notebooks.find((item) => item.pid === note.notebook_pid)?.shared_role !== 'read'
+        && notebooks.find((item) => item.pid === note.notebook_pid)?.shared_role === 'none';
+      const editor = await NoteEditor.create(editorPane, content, {
+        onSave: (input) => noteSaveContent(input),
+        onConflict: (local) => handleConflict(note, local),
+        tags: canManage ? tags : [],
+        selectedTagPids: note.tag_pids,
+        onCreateTag: async (name) => {
+          const created = await tagCreate(name);
+          tags.push(created);
+          return created;
+        },
+        onSetTags: canManage ? async (pids) => {
+          await noteSetTags(note.pid, pids);
+          note.tag_pids = pids;
+          await loadNotes();
+        } : undefined,
+        onMove: canManage ? () => moveNote(note) : undefined,
+        onPin: canManage ? () => {
+          void pinNote(note);
+        } : undefined,
+        onTrash: canManage ? () => trashNote(note) : undefined,
+        isPinned: note.is_pinned,
+        onError: (err) => {
+          if (err.code === 'CONFLICT_VERSION') {
+            toast('内容已被其他设备修改，当前草稿已保留', 'error');
+          } else {
+            showError(err);
+          }
+        },
+      });
+      if (sequence !== editorSequence) {
+        await editor.destroy();
+        return;
+      }
+      activeEditor = editor;
+      activeNotePid = note.pid;
+      noteList.setSelected(note.pid);
+    } catch (err) {
+      if (sequence === editorSequence) {
+        renderEditorPlaceholder();
+        showError(err);
+      }
+    }
+  };
+
+  const handleConflict = (
+    note: Note,
+    local: { title: string; content: string; baseVersion: number },
+  ): void => {
+    void (async () => {
+      try {
+        const server = await noteContentGet(note.pid);
+        openConflictDialog({
+          localTitle: local.title,
+          serverTitle: server.title,
+          localContent: local.content,
+          serverContent: server.content,
+          onDiscard: () => activeEditor?.replaceWithServer(server),
+          onSaveCopy: async () => {
+            const created = await noteCreate(note.notebook_pid, server.content_type);
+            await noteSaveContent({
+              pid: created.pid,
+              baseVersion: created.version,
+              title: `${local.title || '无标题'} 的冲突副本 ${new Date().toLocaleString('zh-CN')}`,
+              content: local.content,
+              contentType: server.content_type,
+            });
+            activeEditor?.replaceWithServer(server);
+            await loadNotes();
+            toast('本地内容已另存为冲突副本', 'success');
+          },
+          onCopyText: async () => {
+            await navigator.clipboard.writeText(local.content);
+            toast('本地内容已复制', 'success');
+          },
+          onError: showError,
+        });
+      } catch (err) {
+        showError(err);
+      }
+    })();
+  };
+
+  const moveNote = (note: Note): void => {
+    const targets = notebooks.filter(
+      (item) => item.shared_role === 'none' && item.pid !== note.notebook_pid,
+    );
+    openTargetNotebookDialog(note.title || '无标题', targets, (targetPid) => {
+      void (async () => {
+        if (activeEditor && !(await activeEditor.destroy())) {
+          toast('请先处理当前笔记的保存状态', 'error');
+          return;
+        }
+        try {
+          await noteMove(note.pid, targetPid);
+          activeEditor = null;
+          activeNotePid = null;
+          note.notebook_pid = targetPid;
+          await refreshTree(targetPid);
+          toast('笔记已移动', 'success');
+        } catch (err) {
+          showError(err);
+        }
+      })();
+    });
+  };
+
+  const pinNote = async (note: Note): Promise<void> => {
+    try {
+      const result = await notePin(note.pid, !note.is_pinned);
+      note.is_pinned = result.pinned;
+      await loadNotes();
+      toast(result.pinned ? '笔记已置顶' : '已取消置顶', 'success');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const trashNote = (note: Note): void => {
+    openConfirm({
+      title: '移入回收站',
+      message: `确定将“${note.title || '无标题'}”移入回收站吗？`,
+      confirmText: '移入回收站',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          if (activeEditor && !(await activeEditor.destroy())) {
+            toast('请先处理当前笔记的保存状态', 'error');
+            return;
+          }
+          try {
+            await noteTrash(note.pid);
+            activeEditor = null;
+            activeNotePid = null;
+            renderEditorPlaceholder();
+            await loadNotes();
+            toast('笔记已移入回收站', 'success');
+          } catch (err) {
+            showError(err);
+          }
+        })();
+      },
+    });
+  };
+
+  const createNote = async (): Promise<void> => {
+    if (!selectedPid) {
+      toast('请先选择一个笔记本', 'error');
+      return;
+    }
+    const notebook = notebooks.find((item) => item.pid === selectedPid);
+    if (notebook?.shared_role === 'read') {
+      toast('只读共享笔记本不能新建笔记', 'error');
+      return;
+    }
+    try {
+      const contentType = readDefaultEditor();
+      const created = await noteCreate(selectedPid, contentType);
+      await loadNotes();
+      selectNote(created);
+      toast('笔记已创建', 'success');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  function renderEditorPlaceholder(note?: Note): void {
+    clear(editorPane);
+    const welcome = el('div', { class: 'editor-welcome' });
+    if (note) {
+      welcome.append(
+        el('h2', {}, note.title.trim() || '无标题'),
+        el('p', { class: 'muted' }, `${note.content_type === 'markdown' ? 'Markdown' : '富文本'} · 编辑器将在 C2-3 接入`),
+      );
+    } else {
+      welcome.append(
+        el('h2', {}, '欢迎使用 Leonote'),
+        el('p', { class: 'muted' }, '从左侧选择或新建一篇笔记开始记录。'),
+      );
+    }
+    editorPane.appendChild(welcome);
+  }
+
+  const createNotebook = (parent: Notebook | null): void => {
+    openNotebookNameDialog({
+      title: parent ? WORKSPACE_TEXT.newChildNotebook : WORKSPACE_TEXT.newNotebook,
+      confirmText: WORKSPACE_TEXT.save,
+      onSubmit: (title) => {
+        void (async () => {
+          try {
+            const created = await notebookCreate(title, parent?.pid);
+            await refreshTree(created.pid);
+            toast(WORKSPACE_TEXT.notebookCreated, 'success');
+          } catch (err) {
+            showError(err);
+          }
+        })();
+      },
+    });
+  };
+
+  const renameNotebook = (notebook: Notebook): void => {
+    openNotebookNameDialog({
+      title: WORKSPACE_TEXT.renameNotebook,
+      initialValue: notebook.title,
+      confirmText: WORKSPACE_TEXT.save,
+      onSubmit: (title) => {
+        void (async () => {
+          try {
+            await notebookRename(notebook.pid, title);
+            await refreshTree(notebook.pid);
+            toast(WORKSPACE_TEXT.notebookRenamed, 'success');
+          } catch (err) {
+            showError(err);
+          }
+        })();
+      },
+    });
+  };
+
+  const moveNotebook = (notebook: Notebook): void => {
+    const excluded = new Set<string>([notebook.pid]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of notebooks) {
+        if (item.parent_pid && excluded.has(item.parent_pid) && !excluded.has(item.pid)) {
+          excluded.add(item.pid);
+          changed = true;
+        }
+      }
+    }
+    const targets = notebooks.filter(
+      (item) => item.shared_role === 'none' && !excluded.has(item.pid),
+    );
+    openNotebookMoveDialog(notebook, targets, (parentPid) => {
+      void (async () => {
+        try {
+          await notebookMove(notebook.pid, parentPid);
+          await refreshTree(notebook.pid);
+          toast(WORKSPACE_TEXT.notebookMoved, 'success');
+        } catch (err) {
+          showError(err);
+        }
+      })();
+    });
+  };
+
+  const deleteNotebook = (notebook: Notebook): void => {
+    openConfirm({
+      title: WORKSPACE_TEXT.deleteNotebook,
+      message: `${notebook.title}\n${WORKSPACE_TEXT.confirmDeleteNotebook}`,
+      confirmText: WORKSPACE_TEXT.deleteNotebook,
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          try {
+            await notebookDelete(notebook.pid);
+            await refreshTree(selectedPid === notebook.pid ? null : selectedPid);
+            toast(WORKSPACE_TEXT.notebookDeleted, 'success');
+          } catch (err) {
+            showError(err);
+          }
+        })();
+      },
+    });
+  };
+
+  const tree = new NotebookTreeView(treeBody, {
+    onSelect: selectNotebook,
+    onCreate: createNotebook,
+    onRename: renameNotebook,
+    onMove: moveNotebook,
+    onDelete: deleteNotebook,
+  });
+  newNotebookButton.addEventListener('click', () => createNotebook(null));
+  trashEntry.addEventListener('click', () => {
+    void openTrash();
+  });
+  newNoteButton.addEventListener('click', () => {
+    void createNote();
+  });
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void runSearch();
+    }
+  });
+  searchScopeSelect.addEventListener('change', () => {
+    searchScope = searchScopeSelect.value as SearchScope;
+    void runSearch();
+  });
+  page.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      search.focus();
+      search.select();
+    }
+  });
+  const sortDropdown = attachDropdown(sortButton, () => {
+    const item = (key: NotesSort, label: string) => ({
+      key,
+      label: `${label}${notesSort === key ? ' ✓' : ''}`,
+      onSelect: () => {
+        notesSort = key;
+        localStorage.setItem('leonote.notes.sort', key);
+        void loadNotes();
+      },
+    });
+    return [
+      item('updated_desc', '最近更新优先'),
+      item('updated_asc', '最早更新优先'),
+      item('created_desc', '最近创建优先'),
+      item('title_asc', '标题升序'),
+    ];
+  });
+  const treeResizer = attachPaneResizer(treeSeparator, treePane, {
+    min: 180,
+    max: 360,
+    storageKey: 'leonote.pane.tree-width',
+    ariaLabel: '调整笔记本栏宽度',
+  });
+  const listResizer = attachPaneResizer(listSeparator, listPane, {
+    min: 240,
+    max: 480,
+    storageKey: 'leonote.pane.list-width',
+    ariaLabel: '调整笔记列表栏宽度',
+  });
+  void loadTags();
+  void refreshTree();
+
+  const beforeUnload = (event: BeforeUnloadEvent): void => {
+    if (activeEditor?.hasUnsavedChanges()) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  };
+  window.addEventListener('beforeunload', beforeUnload);
+
+  return () => {
+    window.removeEventListener('beforeunload', beforeUnload);
+    editorSequence += 1;
+    listSequence += 1;
+    tree.destroy();
+    noteList.destroy();
+    for (const dropdown of tagDropdowns) dropdown.destroy();
+    treeResizer.destroy();
+    listResizer.destroy();
+    sortDropdown.destroy();
+    if (activeEditor) void activeEditor.destroy();
+  };
+}
+
+function openNotebookNameDialog(options: {
+  title: string;
+  initialValue?: string;
+  confirmText: string;
+  onSubmit(title: string): void;
+}): void {
+  const form = el('form', { class: 'notebook-form' });
+  const label = el('label', { class: 'form-label' }, WORKSPACE_TEXT.notebookName);
+  const input = el('input', {
+    class: 'input',
+    name: 'title',
+    maxlength: '200',
+    required: 'true',
+    autocomplete: 'off',
+  });
+  input.value = options.initialValue ?? '';
+  label.appendChild(input);
+  const actions = el('div', { class: 'modal-actions' });
+  const cancel = el('button', { type: 'button' }, WORKSPACE_TEXT.cancel);
+  const submit = el('button', { class: 'primary', type: 'submit' }, options.confirmText);
+  actions.append(cancel, submit);
+  form.append(label, actions);
+
+  const close = openModal({ title: options.title, content: form });
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const title = input.value.trim();
+    if (!title) {
+      input.focus();
+      return;
+    }
+    close();
+    options.onSubmit(title);
+  });
+  input.focus();
+  input.select();
+}
+
+function openNotebookMoveDialog(
+  notebook: Notebook,
+  targets: Notebook[],
+  onSubmit: (parentPid?: string) => void,
+): void {
+  const form = el('form', { class: 'notebook-form' });
+  const label = el('label', { class: 'form-label' }, WORKSPACE_TEXT.parentNotebook);
+  const select = el('select', { class: 'select', name: 'parent_pid' });
+  select.appendChild(el('option', { value: '' }, WORKSPACE_TEXT.topLevel));
+  for (const target of targets) {
+    const option = el('option', { value: target.pid }, target.title);
+    if (notebook.parent_pid === target.pid) option.selected = true;
+    select.appendChild(option);
+  }
+  label.appendChild(select);
+  const actions = el('div', { class: 'modal-actions' });
+  const cancel = el('button', { type: 'button' }, WORKSPACE_TEXT.cancel);
+  const submit = el('button', { class: 'primary', type: 'submit' }, WORKSPACE_TEXT.move);
+  actions.append(cancel, submit);
+  form.append(label, actions);
+
+  const close = openModal({ title: `${WORKSPACE_TEXT.moveNotebook}：${notebook.title}`, content: form });
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    close();
+    onSubmit(select.value || undefined);
+  });
+}
+
+function openTagNameDialog(initialValue: string, onSubmit: (name: string) => void): void {
+  const form = el('form', { class: 'notebook-form' });
+  const input = el('input', { class: 'input', maxlength: '64', required: 'true' });
+  input.value = initialValue;
+  const actions = el('div', { class: 'modal-actions' });
+  const cancel = el('button', { type: 'button' }, '取消');
+  const submit = el('button', { class: 'primary', type: 'submit' }, '保存');
+  actions.append(cancel, submit);
+  form.append(input, actions);
+  const close = openModal({ title: '重命名标签', content: form });
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!input.value.trim()) return;
+    close();
+    onSubmit(input.value.trim());
+  });
+  input.focus();
+  input.select();
+}
+
+function openTargetNotebookDialog(
+  noteTitle: string,
+  targets: Notebook[],
+  onSubmit: (notebookPid: string) => void,
+): void {
+  const form = el('form', { class: 'notebook-form' });
+  const label = el('label', { class: 'form-label' }, '目标笔记本');
+  const select = el('select', { class: 'select' });
+  for (const target of targets) {
+    select.appendChild(el('option', { value: target.pid }, target.title));
+  }
+  label.appendChild(select);
+  const actions = el('div', { class: 'modal-actions' });
+  const cancel = el('button', { type: 'button' }, '取消');
+  const submit = el('button', { class: 'primary', type: 'submit' }, '移动');
+  actions.append(cancel, submit);
+  form.append(label, actions);
+  const close = openModal({ title: `移动笔记：${noteTitle}`, content: form });
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!select.value) return;
+    close();
+    onSubmit(select.value);
+  });
+}
+
+function toSearchNote(result: SearchResult): Note {
+  return {
+    pid: result.pid,
+    notebook_pid: result.notebook_pid,
+    title: result.title,
+    summary: '',
+    content_type: 'html',
+    version: 0,
+    is_pinned: false,
+    tag_pids: [],
+    created_at: result.updated_at,
+    updated_at: result.updated_at,
+    search_snippet: result.snippet,
+  };
+}
+
+function trashTypeLabel(kind: TrashKind): string {
+  const labels: Record<TrashKind, string> = {
+    note: '笔记',
+    notebook: '笔记本',
+    todo: 'Todo',
+    folder: 'Todo 文件夹',
+    mindmap: '思维导图',
+    mindmap_folder: '导图文件夹',
+  };
+  return labels[kind];
+}
+
+function readNotesSort(): NotesSort {
+  const value = localStorage.getItem('leonote.notes.sort');
+  return value === 'updated_asc' || value === 'title_asc' || value === 'created_desc'
+    ? value
+    : 'updated_desc';
+}
+
+function readPageSize(): number {
+  const value = Number(localStorage.getItem('leonote.notes.page-size'));
+  return Number.isInteger(value) && value >= 10 && value <= 100 ? value : 50;
+}
+
+function readDefaultEditor(): NoteContentType {
+  return localStorage.getItem('leonote.editor.default') === 'markdown' ? 'markdown' : 'html';
+}
+
+function showError(err: unknown): void {
+  if (err && typeof err === 'object' && 'code' in err) {
+    toast(errorText(err as ClientError), 'error');
+    return;
+  }
+  toast('操作失败，请稍后重试', 'error');
 }

@@ -6,9 +6,10 @@ import { renderLogin } from './views/login';
 import { renderWorkspace } from './views/workspace';
 
 /** 路由表：hash 路径 → 渲染函数 */
-type RouteHandler = () => void;
+type RouteHandler = () => void | (() => void);
 
 const routes = new Map<string, RouteHandler>();
+let viewCleanup: (() => void) | undefined;
 
 /** 挂载根节点 */
 const root = document.getElementById('app')!;
@@ -32,7 +33,8 @@ function parseHash(): { path: string; query: URLSearchParams } {
 function render(): void {
   const { path } = parseHash();
   const handler = routes.get(path) ?? routes.get('/');
-  if (handler) handler();
+  viewCleanup?.();
+  viewCleanup = handler ? (handler() ?? undefined) : undefined;
 }
 
 /** 初始化路由并渲染初始视图 */

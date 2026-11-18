@@ -2168,6 +2168,7 @@ dependencies = [
  "getrandom 0.2.17",
  "headers",
  "keyring",
+ "log",
  "rand 0.8.8",
  "regex",
  "reqwest 0.12.28",

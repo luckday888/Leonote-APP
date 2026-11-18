@@ -13,10 +13,20 @@ use tokio::sync::RwLock;
 
 use crate::error::{ClientError, ServerErrorBody};
 
+pub mod notebooks;
+pub mod notes;
+pub mod search;
+pub mod tags;
+pub mod trash;
+
 /// 401 刷新钩子：命中 401 时由 api 层调用，成功后返回新的 access token；
 /// 返回 None 表示刷新失败（会话已失效，调用方应中止请求并返回 401）。
 /// 由 auth 模块注入，避免 api 反向依赖 auth 造成循环。
-pub type RefreshHook = Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> + Send + Sync>;
+pub type RefreshHook = Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>>
+        + Send
+        + Sync,
+>;
 
 /// 认证令牌槽：由 auth 模块维护，api 模块只读
 /// 使用 RwLock 保证并发请求都能拿到最新令牌；None 表示未登录
@@ -71,7 +81,10 @@ impl ApiClient {
 
     /// 注入 401 刷新钩子（auth 模块在初始化时调用，同步；初始化阶段无并发）
     pub fn set_refresh_hook(&self, hook: RefreshHook) {
-        *self.refresh_hook.try_write().expect("刷新钩子在初始化阶段写入，无并发竞争") = Some(hook);
+        *self
+            .refresh_hook
+            .try_write()
+            .expect("刷新钩子在初始化阶段写入，无并发竞争") = Some(hook);
     }
 
     /// 更新服务器基地址（首启向导配置服务器后调用）
@@ -101,7 +114,16 @@ impl ApiClient {
         T: serde::de::DeserializeOwned,
     {
         let resp = self.request(Method::GET, path, None).await?;
-        self.parse_json(resp).await
+        Ok(self.parse_json_envelope(resp).await?.data)
+    }
+
+    /// 执行 GET 并保留 data 同级的分页元数据
+    pub(crate) async fn get_page<T>(&self, path: &str) -> Result<JsonWrapper<T>, ClientError>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        let resp = self.request(Method::GET, path, None).await?;
+        self.parse_json_envelope(resp).await
     }
 
     /// 执行带 JSON 请求体的 POST 请求并解包响应
@@ -239,10 +261,13 @@ impl ApiClient {
         body: Option<String>,
     ) -> Result<Response, ClientError> {
         let url = self.api_url(path).await;
+        let origin = self.base_url().await;
         let mut req = self
             .inner
             .request(method, &url)
-            .header("Accept", "application/json");
+            .header("Accept", "application/json")
+            // 服务端公开写端点仍执行同源校验；原生客户端显式声明配置的服务器来源。
+            .header("Origin", origin);
         if let Some(b) = body {
             req = req.header("Content-Type", "application/json");
             req = req.body(b);
@@ -307,9 +332,17 @@ impl ApiClient {
         Ok(resp)
     }
 
-    /// 解包 JSON 响应：2xx 解析 data 字段；否则按统一错误格式转 ClientError::Server
-    /// 429 时读取 Retry-After 写入错误（供同步引擎退避）
+    /// 解包 JSON 响应并仅返回 data
     async fn parse_json<T>(&self, resp: Response) -> Result<T, ClientError>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        Ok(self.parse_json_envelope(resp).await?.data)
+    }
+
+    /// 解包 JSON 响应：2xx 保留完整包络；否则按统一错误格式转 ClientError::Server
+    /// 429 时读取 Retry-After 写入错误（供同步引擎退避）
+    async fn parse_json_envelope<T>(&self, resp: Response) -> Result<JsonWrapper<T>, ClientError>
     where
         T: serde::de::DeserializeOwned,
     {
@@ -321,13 +354,14 @@ impl ApiClient {
                 .json()
                 .await
                 .map_err(|e| ClientError::Network(e.without_url()))?;
-            return Ok(wrapper.data);
+            return Ok(wrapper);
         }
 
-        // 非 2xx：解析统一错误体
-        let body: Result<ServerErrorBody, _> = resp.json().await;
+        // 非 2xx：解析统一错误包络 {"error": { code, message, ... }}
+        let body: Result<ErrorWrapper, _> = resp.json().await;
         match body {
-            Ok(err) => {
+            Ok(wrapper) => {
+                let err = wrapper.error;
                 let mut ce = ClientError::Server {
                     code: err.code,
                     message: err.message,
@@ -439,8 +473,18 @@ impl ApiClient {
 
 /// 统一响应包装：`{ "data": ... }`，仅用于成功分支解包
 #[derive(serde::Deserialize)]
-struct JsonWrapper<T> {
-    data: T,
+pub(crate) struct JsonWrapper<T> {
+    pub data: T,
+    #[serde(default)]
+    pub has_more: Option<bool>,
+    #[serde(default)]
+    pub next_cursor: Option<String>,
+}
+
+/// 服务端统一错误包络，错误字段位于 error 对象内
+#[derive(serde::Deserialize)]
+struct ErrorWrapper {
+    error: ServerErrorBody,
 }
 
 /// 解析响应头 Retry-After（秒），用于 429 退避
@@ -453,6 +497,19 @@ fn parse_retry_after(resp: &Response) -> Option<u64> {
 
 /// 服务器基地址缓存键（存于 meta 表）
 pub const SERVER_URL_META_KEY: &str = "server_base_url";
+
+/// 将查询参数安全编码到 API 相对路径，游标等不透明值不得手工拼接。
+pub(crate) fn query_path(path: &str, params: &[(String, String)]) -> Result<String, ClientError> {
+    let mut url = reqwest::Url::parse("http://query.local")
+        .map_err(|e| ClientError::Auth(format!("请求地址构造失败：{e}")))?;
+    url.set_path(path);
+    url.query_pairs_mut()
+        .extend_pairs(params.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    Ok(match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_string(),
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -481,5 +538,22 @@ mod tests {
             client.api_url("/auth/login").await,
             "https://new.example.com/api/v1/auth/login"
         );
+    }
+
+    #[test]
+    fn error_envelope_preserves_server_code() {
+        let wrapper: ErrorWrapper = serde_json::from_str(
+            r#"{"error":{"code":"FORBIDDEN","message":"CSRF 校验失败","request_id":"01H"}}"#,
+        )
+        .unwrap();
+        assert_eq!(wrapper.error.code, "FORBIDDEN");
+        assert_eq!(wrapper.error.message, "CSRF 校验失败");
+    }
+
+    #[test]
+    fn query_path_encodes_opaque_cursor() {
+        let path =
+            query_path("/notes", &[("cursor".to_string(), "a+b/中文=".to_string())]).unwrap();
+        assert_eq!(path, "/notes?cursor=a%2Bb%2F%E4%B8%AD%E6%96%87%3D");
     }
 }

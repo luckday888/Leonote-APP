@@ -50,11 +50,18 @@ export function attachDropdown(trigger: HTMLElement, items: () => MenuItem[]): D
       });
       menu.appendChild(btn);
     }
-    // 定位到触发按钮下方
+    // 优先在触发按钮下方展开；空间不足时向上翻转，并限制在视口内。
     const rect = trigger.getBoundingClientRect();
-    menu.style.left = `${rect.left}px`;
-    menu.style.top = `${rect.bottom + 4}px`;
     document.body.appendChild(menu);
+    const menuWidth = menu.offsetWidth;
+    const menuHeight = menu.offsetHeight;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
+    const below = rect.bottom + 4;
+    const top = below + menuHeight <= window.innerHeight - 8
+      ? below
+      : Math.max(8, rect.top - menuHeight - 4);
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
     document.addEventListener('mousedown', onDocMousedown, true);
     document.addEventListener('keydown', onKeydown, true);
   }
@@ -69,10 +76,17 @@ export function attachDropdown(trigger: HTMLElement, items: () => MenuItem[]): D
     if (e.key === 'Escape') close();
   }
 
-  trigger.addEventListener('click', () => {
+  function onTriggerClick(): void {
     if (menu) close();
     else open();
-  });
+  }
 
-  return { destroy: close };
+  trigger.addEventListener('click', onTriggerClick);
+
+  return {
+    destroy: () => {
+      close();
+      trigger.removeEventListener('click', onTriggerClick);
+    },
+  };
 }

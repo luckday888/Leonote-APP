@@ -3,6 +3,38 @@
 
 import type { ClientError } from '../ipc/client';
 
+/** 工作台通用界面文案，避免组件内散落重复字符串 */
+export const WORKSPACE_TEXT = {
+  allNotes: '全部笔记',
+  notebooks: '笔记本',
+  myNotebooks: '我的笔记本',
+  sharedWithMe: '共享给我',
+  readOnly: '只读',
+  writable: '可编辑',
+  newNotebook: '新建笔记本',
+  newChildNotebook: '新建子笔记本',
+  renameNotebook: '重命名笔记本',
+  moveNotebook: '移动笔记本',
+  deleteNotebook: '删除笔记本',
+  notebookName: '笔记本名称',
+  parentNotebook: '目标父笔记本',
+  topLevel: '顶级笔记本',
+  cancel: '取消',
+  save: '保存',
+  move: '移动',
+  confirmDeleteNotebook: '删除后笔记本将进入回收站；如果其中仍有笔记或子笔记本，服务端会拒绝删除。',
+  notebookCreated: '笔记本已创建',
+  notebookRenamed: '笔记本已重命名',
+  notebookMoved: '笔记本已移动',
+  notebookDeleted: '笔记本已移入回收站',
+  emptyNotebooks: '暂无笔记本，点击右上角新建',
+  emptyShared: '暂无共享笔记本',
+  moreActions: '更多操作',
+  expand: '展开',
+  collapse: '折叠',
+  notesNextMilestone: '笔记列表将在 C2-2 接入',
+} as const;
+
 /** 服务端错误码 + 客户端本地错误码的统一文案映射 */
 export const ERROR_MESSAGES: Record<string, string> = {
   // 服务端错误码

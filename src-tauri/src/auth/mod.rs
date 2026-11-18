@@ -229,11 +229,7 @@ impl AuthManager {
     pub async fn refresh(&self) -> Result<TokenPair, crate::error::ClientError> {
         let r = match self.refresh_token().await {
             Some(r) => r,
-            None => {
-                return Err(crate::error::ClientError::Auth(
-                    "无刷新令牌".to_string(),
-                ))
-            }
+            None => return Err(crate::error::ClientError::Auth("无刷新令牌".to_string())),
         };
 
         let resp: RefreshResponse = self
@@ -296,7 +292,8 @@ mod tests {
         let tokens = Arc::new(TokenSlot::default());
         let store = Arc::new(MemTokenStore::default());
         let api = ApiClient::new("https://notes.example.com".to_string(), tokens.clone());
-        let mgr = AuthManager::with_store("notes.example.com".to_string(), tokens.clone(), api, store);
+        let mgr =
+            AuthManager::with_store("notes.example.com".to_string(), tokens.clone(), api, store);
         (tokens, mgr)
     }
 
@@ -336,7 +333,8 @@ mod tests {
 
         let tokens = Arc::new(TokenSlot::default());
         let api = ApiClient::new("https://notes.example.com".to_string(), tokens.clone());
-        let mgr = AuthManager::with_store("notes.example.com".to_string(), tokens.clone(), api, store);
+        let mgr =
+            AuthManager::with_store("notes.example.com".to_string(), tokens.clone(), api, store);
 
         assert!(mgr.restore().await.unwrap());
         assert_eq!(tokens.get().await, Some("seed-acc".to_string()));

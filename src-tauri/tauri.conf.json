@@ -34,11 +34,5 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
-  },
-  "plugins": {
-    "log": {
-      "targets": ["stdout", "logDir"],
-      "timezone_strategy": "utc"
-    }
   }
 }
