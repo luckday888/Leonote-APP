@@ -1,0 +1,234 @@
+// 管理后台 IPC 薄封装：所有命令在 Rust 侧实时校验 /me.is_admin
+
+import { call } from './client';
+
+export interface AdminActor {
+  pid: string;
+  username: string;
+  email: string;
+  is_admin: boolean;
+}
+
+export interface AdminUser {
+  pid: string;
+  email: string;
+  username: string;
+  is_admin: boolean;
+  is_active: boolean;
+  email_verified: boolean;
+  storage_quota: number;
+  storage_used: number;
+  last_login_at: string | null;
+  created_at: string;
+}
+
+export interface AdminUserPage {
+  users: AdminUser[];
+  has_more: boolean;
+  next_cursor: string;
+}
+
+export type AdminUserStatus = '' | 'active' | 'inactive';
+export type AdminUserRole = '' | 'admin' | 'user';
+
+export interface AdminUserListParams {
+  search?: string;
+  status?: AdminUserStatus;
+  role?: AdminUserRole;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface AdminUserCreateParams {
+  email: string;
+  username: string;
+  password: string;
+  is_admin: boolean;
+  storage_quota?: number;
+}
+
+export interface AdminUserUpdateParams {
+  is_active?: boolean;
+  is_admin?: boolean;
+  storage_quota?: number;
+}
+
+export interface AdminResetPasswordResult {
+  ok: boolean;
+  relogin_required: boolean;
+}
+
+export interface AdminDeleteResult {
+  deleted: boolean;
+}
+
+export type AdminSettingPrimitive = string | number | boolean;
+export type AdminSettingsGroup = Record<string, AdminSettingPrimitive>;
+export type AdminSettings = Record<string, AdminSettingsGroup>;
+export type AdminSettingsPatch = Record<string, AdminSettingsGroup>;
+
+export type AdminSettingFieldType = 'bool' | 'int' | 'int64' | 'string' | 'enum';
+
+export interface AdminSettingField {
+  key: string;
+  group: string;
+  label: string;
+  type: AdminSettingFieldType;
+  default: string;
+  sensitive: boolean;
+  has_range: boolean;
+  min: number;
+  max: number;
+  enum?: string[];
+  suggest_min: number;
+  suggest_max: number;
+}
+
+export interface AdminSettingsGroupSchema {
+  group: string;
+  title: string;
+  fields: AdminSettingField[];
+}
+
+export interface AdminSettingsUpdateResult {
+  settings: AdminSettings;
+  rejected_extensions: string[];
+}
+
+export interface AdminAuditLog {
+  pid: string;
+  user_pid: string;
+  action: string;
+  target: string;
+  ip: string;
+  detail: string;
+  created_at: string;
+}
+
+export interface AdminAuditPage {
+  logs: AdminAuditLog[];
+  has_more: boolean;
+  next_cursor: string;
+}
+
+export interface AdminAuditListParams {
+  user_pid?: string;
+  action?: string;
+  from?: string;
+  to?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface AdminTag {
+  pid: string;
+  name: string;
+  usage_count: number;
+  user_email: string;
+  username: string;
+  user_pid: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminTagPage {
+  tags: AdminTag[];
+  has_more: boolean;
+  next_cursor: string;
+}
+
+export interface AdminTagListParams {
+  search?: string;
+  user_pid?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface AdminDeleteTagsResult {
+  deleted: number;
+}
+
+export function adminSession(): Promise<AdminActor> {
+  return call<AdminActor>('admin_session');
+}
+
+export function adminUsersList(params: AdminUserListParams = {}): Promise<AdminUserPage> {
+  return call<AdminUserPage>('admin_users_list', {
+    req: {
+      search: params.search ?? '',
+      status: params.status ?? '',
+      role: params.role ?? '',
+      cursor: params.cursor ?? '',
+      limit: params.limit ?? 20,
+    },
+  });
+}
+
+export function adminUserCreate(params: AdminUserCreateParams): Promise<AdminUser> {
+  return call<AdminUser>('admin_user_create', { req: params });
+}
+
+export function adminUserUpdate(pid: string, patch: AdminUserUpdateParams): Promise<AdminUser> {
+  return call<AdminUser>('admin_user_update', { req: { pid, ...patch } });
+}
+
+export function adminUserResetPassword(
+  pid: string,
+  password: string,
+): Promise<AdminResetPasswordResult> {
+  return call<AdminResetPasswordResult>('admin_user_reset_password', { req: { pid, password } });
+}
+
+export function adminUserDelete(pid: string): Promise<AdminDeleteResult> {
+  return call<AdminDeleteResult>('admin_user_delete', { req: { pid } });
+}
+
+export function adminSettingsSchema(): Promise<AdminSettingsGroupSchema[]> {
+  return call<AdminSettingsGroupSchema[]>('admin_settings_schema');
+}
+
+export function adminSettingsGet(): Promise<AdminSettings> {
+  return call<AdminSettings>('admin_settings_get');
+}
+
+export function adminSettingsUpdate(
+  patch: AdminSettingsPatch,
+): Promise<AdminSettingsUpdateResult> {
+  return call<AdminSettingsUpdateResult>('admin_settings_update', { req: { patch } });
+}
+
+export function adminMailTest(to: string): Promise<{ sent: boolean }> {
+  return call<{ sent: boolean }>('admin_mail_test', { req: { to } });
+}
+
+export function adminAuditList(params: AdminAuditListParams = {}): Promise<AdminAuditPage> {
+  return call<AdminAuditPage>('admin_audit_list', {
+    req: {
+      user_pid: params.user_pid ?? '',
+      action: params.action ?? '',
+      from: params.from ?? '',
+      to: params.to ?? '',
+      cursor: params.cursor ?? '',
+      limit: params.limit ?? 20,
+    },
+  });
+}
+
+export function adminTagsList(params: AdminTagListParams = {}): Promise<AdminTagPage> {
+  return call<AdminTagPage>('admin_tags_list', {
+    req: {
+      search: params.search ?? '',
+      user_pid: params.user_pid ?? '',
+      cursor: params.cursor ?? '',
+      limit: params.limit ?? 20,
+    },
+  });
+}
+
+export function adminTagRename(pid: string, name: string): Promise<AdminTag> {
+  return call<AdminTag>('admin_tag_rename', { req: { pid, name } });
+}
+
+export function adminTagsDelete(pids: string[]): Promise<AdminDeleteTagsResult> {
+  return call<AdminDeleteTagsResult>('admin_tags_delete', { req: { pids } });
+}

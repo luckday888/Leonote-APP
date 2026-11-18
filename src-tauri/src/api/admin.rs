@@ -1,0 +1,399 @@
+// 管理后台 API：用户、站点设置、审计日志与跨属主标签
+// 所有路径均需管理员权限；权限校验位于 commands/admin.rs，本模块只负责 HTTP 契约
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{query_path, ApiClient};
+use crate::error::ClientError;
+
+/// 当前登录管理员资料（来自 GET /me）
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminActor {
+    pub pid: String,
+    pub username: String,
+    pub email: String,
+    #[serde(default)]
+    pub is_admin: bool,
+}
+
+/// 管理端用户 DTO，与服务端 UserView 一致
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminUser {
+    pub pid: String,
+    pub email: String,
+    pub username: String,
+    pub is_admin: bool,
+    pub is_active: bool,
+    #[serde(default)]
+    pub email_verified: bool,
+    pub storage_quota: i64,
+    #[serde(default)]
+    pub storage_used: i64,
+    #[serde(default)]
+    pub last_login_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminUserPage {
+    #[serde(default)]
+    pub users: Vec<AdminUser>,
+    #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
+    pub next_cursor: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminResetPasswordResult {
+    pub ok: bool,
+    #[serde(default)]
+    pub relogin_required: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminDeleteUserResult {
+    pub deleted: bool,
+}
+
+/// 设置保持服务端原始类型，不在客户端复制一份易漂移的键注册表
+pub type AdminSettingValue = Value;
+pub type AdminSettingsGroup = std::collections::BTreeMap<String, AdminSettingValue>;
+pub type AdminSettings = std::collections::BTreeMap<String, AdminSettingsGroup>;
+pub type AdminSettingsPatch = AdminSettings;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminSettingsUpdateResult {
+    pub settings: AdminSettings,
+    /// 服务端从上传白名单剔除的扩展名（由提交值与回读值差异还原）
+    pub rejected_extensions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminSettingField {
+    pub key: String,
+    pub group: String,
+    pub label: String,
+    #[serde(rename = "type")]
+    pub field_type: String,
+    #[serde(default)]
+    pub default: String,
+    #[serde(default)]
+    pub sensitive: bool,
+    #[serde(default)]
+    pub has_range: bool,
+    #[serde(default)]
+    pub min: i64,
+    #[serde(default)]
+    pub max: i64,
+    #[serde(default, rename = "enum")]
+    pub enum_values: Vec<String>,
+    #[serde(default)]
+    pub suggest_min: i64,
+    #[serde(default)]
+    pub suggest_max: i64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminSettingsGroupSchema {
+    pub group: String,
+    pub title: String,
+    #[serde(default)]
+    pub fields: Vec<AdminSettingField>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminMailTestResult {
+    pub sent: bool,
+}
+
+/// 审计日志 DTO；detail 在前端展示前还会再次脱敏
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminAuditLog {
+    pub pid: String,
+    #[serde(default)]
+    pub user_pid: String,
+    pub action: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub ip: String,
+    #[serde(default)]
+    pub detail: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminAuditPage {
+    #[serde(default)]
+    pub logs: Vec<AdminAuditLog>,
+    #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
+    pub next_cursor: String,
+}
+
+/// 跨属主标签 DTO
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminTag {
+    pub pid: String,
+    pub name: String,
+    #[serde(default)]
+    pub usage_count: i64,
+    #[serde(default)]
+    pub user_email: String,
+    #[serde(default)]
+    pub username: String,
+    pub user_pid: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminTagPage {
+    #[serde(default)]
+    pub tags: Vec<AdminTag>,
+    #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
+    pub next_cursor: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminDeleteTagsResult {
+    pub deleted: i64,
+}
+
+impl ApiClient {
+    pub async fn admin_me(&self) -> Result<AdminActor, ClientError> {
+        self.get("/me").await
+    }
+
+    pub async fn admin_users_list(
+        &self,
+        search: &str,
+        status: &str,
+        role: &str,
+        cursor: &str,
+        limit: u32,
+    ) -> Result<AdminUserPage, ClientError> {
+        let params = page_params(
+            &[("search", search), ("status", status), ("role", role)],
+            cursor,
+            limit,
+        );
+        self.get(&query_path("/admin/users", &params)?).await
+    }
+
+    pub async fn admin_user_create(
+        &self,
+        email: &str,
+        username: &str,
+        password: &str,
+        is_admin: bool,
+        storage_quota: Option<i64>,
+    ) -> Result<AdminUser, ClientError> {
+        let mut body = serde_json::json!({
+            "email": email,
+            "username": username,
+            "password": password,
+            "is_admin": is_admin,
+        });
+        if let Some(quota) = storage_quota {
+            body["storage_quota"] = Value::from(quota);
+        }
+        self.post("/admin/users", &body).await
+    }
+
+    pub async fn admin_user_update(
+        &self,
+        pid: &str,
+        is_active: Option<bool>,
+        is_admin: Option<bool>,
+        storage_quota: Option<i64>,
+    ) -> Result<AdminUser, ClientError> {
+        let mut body = serde_json::Map::new();
+        if let Some(value) = is_active {
+            body.insert("is_active".to_string(), Value::from(value));
+        }
+        if let Some(value) = is_admin {
+            body.insert("is_admin".to_string(), Value::from(value));
+        }
+        if let Some(value) = storage_quota {
+            body.insert("storage_quota".to_string(), Value::from(value));
+        }
+        self.patch(&format!("/admin/users/{pid}"), &body).await
+    }
+
+    pub async fn admin_user_reset_password(
+        &self,
+        pid: &str,
+        password: &str,
+    ) -> Result<AdminResetPasswordResult, ClientError> {
+        self.post(
+            &format!("/admin/users/{pid}/reset-password"),
+            &serde_json::json!({ "password": password }),
+        )
+        .await
+    }
+
+    pub async fn admin_user_delete(
+        &self,
+        pid: &str,
+    ) -> Result<AdminDeleteUserResult, ClientError> {
+        self.delete(&format!("/admin/users/{pid}")).await
+    }
+
+    pub async fn admin_settings_schema(
+        &self,
+    ) -> Result<Vec<AdminSettingsGroupSchema>, ClientError> {
+        self.get("/admin/settings/schema").await
+    }
+
+    pub async fn admin_settings_get(&self) -> Result<AdminSettings, ClientError> {
+        self.get("/admin/settings").await
+    }
+
+    pub async fn admin_settings_update(
+        &self,
+        patch: &AdminSettingsPatch,
+    ) -> Result<AdminSettingsUpdateResult, ClientError> {
+        // 共享 ApiClient 的 PUT 只解包 data；这里根据服务端回读值还原其兄弟字段
+        // rejected_extensions，避免为单个端点改动共享网络封装。
+        let settings: AdminSettings = self.put("/admin/settings", patch).await?;
+        let rejected_extensions = rejected_upload_extensions(patch, &settings);
+        Ok(AdminSettingsUpdateResult {
+            settings,
+            rejected_extensions,
+        })
+    }
+
+    pub async fn admin_mail_test(&self, to: &str) -> Result<AdminMailTestResult, ClientError> {
+        self.post("/admin/settings/mail/test", &serde_json::json!({ "to": to }))
+            .await
+    }
+
+    pub async fn admin_audit_list(
+        &self,
+        user_pid: &str,
+        action: &str,
+        from: &str,
+        to: &str,
+        cursor: &str,
+        limit: u32,
+    ) -> Result<AdminAuditPage, ClientError> {
+        let params = page_params(
+            &[
+                ("user_pid", user_pid),
+                ("action", action),
+                ("from", from),
+                ("to", to),
+            ],
+            cursor,
+            limit,
+        );
+        self.get(&query_path("/admin/audit-logs", &params)?).await
+    }
+
+    pub async fn admin_tags_list(
+        &self,
+        search: &str,
+        user_pid: &str,
+        cursor: &str,
+        limit: u32,
+    ) -> Result<AdminTagPage, ClientError> {
+        let params = page_params(
+            &[("search", search), ("user_pid", user_pid)],
+            cursor,
+            limit,
+        );
+        self.get(&query_path("/admin/tags", &params)?).await
+    }
+
+    pub async fn admin_tag_rename(&self, pid: &str, name: &str) -> Result<AdminTag, ClientError> {
+        self.patch(
+            &format!("/admin/tags/{pid}"),
+            &serde_json::json!({ "name": name }),
+        )
+        .await
+    }
+
+    pub async fn admin_tags_delete(
+        &self,
+        pids: &[String],
+    ) -> Result<AdminDeleteTagsResult, ClientError> {
+        self.post(
+            "/admin/tags/batch-delete",
+            &serde_json::json!({ "pids": pids }),
+        )
+        .await
+    }
+}
+
+fn page_params(
+    filters: &[(&str, &str)],
+    cursor: &str,
+    limit: u32,
+) -> Vec<(String, String)> {
+    let mut params = filters
+        .iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+        .collect::<Vec<_>>();
+    params.push(("limit".to_string(), limit.to_string()));
+    if !cursor.is_empty() {
+        params.push(("cursor".to_string(), cursor.to_string()));
+    }
+    params
+}
+
+/// 还原因硬黑名单或附件规则库不支持而被服务端剔除的白名单项
+fn rejected_upload_extensions(
+    submitted: &AdminSettingsPatch,
+    saved: &AdminSettings,
+) -> Vec<String> {
+    const KEYS: [&str; 2] = [
+        "upload.allowed_extensions",
+        "upload.allowed_attachment_types",
+    ];
+    let mut rejected = Vec::new();
+    let mut seen = BTreeSet::new();
+    let Some(group) = submitted.get("filesecurity") else {
+        return rejected;
+    };
+    for key in KEYS {
+        let Some(raw) = group.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        let saved_value = saved
+            .get("filesecurity")
+            .and_then(|values| values.get(key));
+        let kept = extension_set(saved_value);
+        for ext in raw.split(',').filter_map(normalize_extension) {
+            if !kept.contains(&ext) && seen.insert(ext.clone()) {
+                rejected.push(ext);
+            }
+        }
+    }
+    rejected
+}
+
+fn extension_set(value: Option<&Value>) -> BTreeSet<String> {
+    match value {
+        Some(Value::String(raw)) => raw.split(',').filter_map(normalize_extension).collect(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .filter_map(normalize_extension)
+            .collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
+fn normalize_extension(raw: &str) -> Option<String> {
+    let ext = raw.trim().trim_start_matches('.').to_lowercase();
+    if ext.is_empty() { None } else { Some(ext) }
+}
