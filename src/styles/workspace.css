@@ -486,6 +486,11 @@
   border: none;
 }
 
+.editor-rich-host .tox-tbtn svg {
+  width: var(--rich-icon-size, 12px);
+  height: var(--rich-icon-size, 12px);
+}
+
 .markdown-editor {
   height: 100%;
   display: flex;

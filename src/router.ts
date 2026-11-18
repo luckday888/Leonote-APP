@@ -5,6 +5,10 @@ import type { SessionInfo } from './ipc/session';
 import { renderLogin } from './views/login';
 import { renderWorkspace } from './views/workspace';
 import { renderAccount } from './views/account';
+import { renderPreferences } from './views/preferences';
+import { notebookTree } from './ipc/notebooks';
+import { setTheme } from './core/theme';
+import { clear, el } from './core/dom';
 
 /** 路由表：hash 路径 → 渲染函数 */
 type RouteHandler = () => void | (() => void);
@@ -75,6 +79,48 @@ export function initRouter(session: SessionInfo): void {
       },
       onError: () => undefined,
     });
+  });
+
+  register('/preferences', () => {
+    if (!currentSession.logged_in) {
+      renderLogin(root, currentSession);
+      return;
+    }
+    let cancelled = false;
+    let cleanup: (() => void) | undefined;
+    void (async () => {
+      const tree = await notebookTree();
+      const view = await renderPreferences(root, {
+        notebooks: tree.notebooks
+          .filter((notebook) => notebook.shared_role === 'none' && !notebook.deleted_at)
+          .map((notebook) => ({ pid: notebook.pid, title: notebook.title })),
+        refreshOnline: true,
+        onChange: (preferences) => setTheme(preferences.theme),
+        onError: () => undefined,
+      });
+      if (cancelled) {
+        view.destroy();
+        return;
+      }
+      cleanup = () => view.destroy();
+      const header = el('header', { class: 'settings-header' });
+      const back = el('button', { type: 'button' }, '← 返回工作台');
+      back.addEventListener('click', () => navigate('/'));
+      header.appendChild(back);
+      root.querySelector('.preferences-view')?.prepend(header);
+    })().catch((error: unknown) => {
+      if (cancelled) return;
+      clear(root);
+      const message = el('p', { class: 'error settings-error' },
+        error instanceof Error ? error.message : '个人偏好加载失败');
+      const back = el('button', { type: 'button' }, '返回工作台');
+      back.addEventListener('click', () => navigate('/'));
+      root.append(back, message);
+    });
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
   });
 
   // 监听 hash 变化

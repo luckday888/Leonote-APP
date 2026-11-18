@@ -68,9 +68,16 @@ import { onSyncEvent } from '../core/events';
 import { attachPaneResizer } from '../components/pane-resizer';
 import { toast } from '../components/toast';
 import { getStoredTheme, setTheme, type Theme } from '../core/theme';
+import {
+  preferencesGet,
+  preferencesRefresh,
+  preferencesSave,
+  type Preferences,
+  type SavePreferencesInput,
+} from '../ipc/preferences';
 
 /** 主题切换菜单（亮/暗/跟随系统） */
-function themeMenu(): HTMLElement {
+function themeMenu(onChanged?: (theme: Theme) => void): HTMLElement {
   const btn = el('button', { class: 'topbar-icon-btn', 'aria-label': '切换主题' });
   btn.textContent = '主题';
 
@@ -79,9 +86,9 @@ function themeMenu(): HTMLElement {
     const current = getStoredTheme();
     const mark = (t: Theme): string => (t === current ? ' ✓' : '');
     return [
-      { key: 'light', label: `浅色${mark('light')}`, onSelect: () => setTheme('light') },
-      { key: 'dark', label: `深色${mark('dark')}`, onSelect: () => setTheme('dark') },
-      { key: 'system', label: `跟随系统${mark('system')}`, onSelect: () => setTheme('system') },
+      { key: 'light', label: `浅色${mark('light')}`, onSelect: () => { setTheme('light'); onChanged?.('light'); } },
+      { key: 'dark', label: `深色${mark('dark')}`, onSelect: () => { setTheme('dark'); onChanged?.('dark'); } },
+      { key: 'system', label: `跟随系统${mark('system')}`, onSelect: () => { setTheme('system'); onChanged?.('system'); } },
     ];
   });
 
@@ -95,6 +102,11 @@ function userMenu(session: SessionInfo, beforeLogout: () => Promise<boolean>): H
   btn.textContent = session.user?.username || '未登录';
 
   const dd = attachDropdown(btn, () => [
+    {
+      key: 'preferences',
+      label: '个人偏好',
+      onSelect: () => navigate('/preferences'),
+    },
     {
       key: 'account',
       label: '账号与安全',
@@ -144,7 +156,12 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     exportBatchButton,
     conflictButton,
     syncHost,
-    themeMenu(),
+    themeMenu((theme) => {
+      if (workspacePreferences) {
+        workspacePreferences.theme = theme;
+        void saveWorkspacePreferences().catch(showError);
+      }
+    }),
     userMenu(session, async () => !activeEditor || activeEditor.flush()),
   );
   page.appendChild(topbar);
@@ -218,7 +235,8 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   let syncRefreshTimer: number | undefined;
   let nextCursor: string | undefined;
   let notesSort = readNotesSort();
-  const pageSize = readPageSize();
+  let pageSize = readPageSize();
+  let workspacePreferences: Preferences | null = null;
 
   const tagDropdowns: Dropdown[] = [];
   const noteList = new NoteListView(listBody, {
@@ -534,6 +552,32 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     }
   };
 
+  const applyWorkspacePreferences = (preferences: Preferences): void => {
+    workspacePreferences = preferences;
+    notesSort = preferences.notes_sort;
+    pageSize = preferences.page_size;
+    setTheme(preferences.theme);
+    localStorage.setItem('leonote.notes.sort', notesSort);
+    localStorage.setItem('leonote.notes.page-size', String(pageSize));
+    localStorage.setItem('leonote.editor.default', preferences.default_editor);
+    void loadNotes();
+  };
+
+  const saveWorkspacePreferences = async (): Promise<void> => {
+    if (!workspacePreferences) return;
+    const input: SavePreferencesInput = {
+      default_editor: workspacePreferences.default_editor,
+      theme: workspacePreferences.theme,
+      notes_sort: notesSort,
+      page_size: pageSize,
+      default_notebook_pid: workspacePreferences.default_notebook_pid,
+      markdown_live_preview: workspacePreferences.markdown_live_preview,
+      richtext_toolbar_icon_size: workspacePreferences.richtext_toolbar_icon_size,
+      richtext_toolbar_items: workspacePreferences.richtext_toolbar_items,
+    };
+    workspacePreferences = await preferencesSave(input);
+  };
+
   const runSearch = async (): Promise<void> => {
     const query = search.value.trim();
     if (!query) {
@@ -709,6 +753,9 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
         } : undefined,
         onTrash: canManage ? () => trashNote(note) : undefined,
         isPinned: note.is_pinned,
+        markdownLivePreview: workspacePreferences?.markdown_live_preview,
+        richTextToolbarItems: workspacePreferences?.richtext_toolbar_items,
+        richTextToolbarIconSize: workspacePreferences?.richtext_toolbar_icon_size,
         onError: (err) => {
           if (err.code === 'CONFLICT_VERSION') {
             toast('内容已被其他设备修改，当前草稿已保留', 'error');
@@ -925,18 +972,22 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   };
 
   const createNote = async (): Promise<void> => {
-    if (!selectedPid) {
+    const targetNotebookPid = selectedPid
+      ?? workspacePreferences?.default_notebook_pid
+      ?? workspacePreferences?.last_notebook_pid
+      ?? null;
+    if (!targetNotebookPid) {
       toast('请先选择一个笔记本', 'error');
       return;
     }
-    const notebook = notebooks.find((item) => item.pid === selectedPid);
+    const notebook = notebooks.find((item) => item.pid === targetNotebookPid);
     if (notebook?.shared_role === 'read') {
       toast('只读共享笔记本不能新建笔记', 'error');
       return;
     }
     try {
-      const contentType = readDefaultEditor();
-      const created = await noteCreate(selectedPid, contentType);
+      const contentType = workspacePreferences?.default_editor ?? readDefaultEditor();
+      const created = await noteCreate(targetNotebookPid, contentType);
       await loadNotes();
       selectNote(created);
       toast('笔记已创建', 'success');
@@ -1091,6 +1142,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       onSelect: () => {
         notesSort = key;
         localStorage.setItem('leonote.notes.sort', key);
+        void saveWorkspacePreferences().catch(showError);
         void loadNotes();
       },
     });
@@ -1148,13 +1200,23 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   });
   syncHost.appendChild(syncBadge.element);
   void syncStatus().then((status) => syncBadge?.update(status)).catch(showError);
-  const unsubscribeSync = onSyncEvent(() => {
+  const unsubscribeSync = onSyncEvent((event) => {
+    if (event.object_type === 'preference') {
+      void preferencesGet().then(applyWorkspacePreferences).catch(showError);
+    }
     window.clearTimeout(syncRefreshTimer);
     syncRefreshTimer = window.setTimeout(() => {
       void Promise.all([refreshTree(), loadTags()]);
     }, 300);
   }, showError);
 
+  void preferencesGet()
+    .then((preferences) => {
+      applyWorkspacePreferences(preferences);
+      return preferencesRefresh();
+    })
+    .then(applyWorkspacePreferences)
+    .catch(() => undefined);
   void loadTags();
   void refreshTree();
   void syncNow().then(() => refreshTree()).catch(showError);

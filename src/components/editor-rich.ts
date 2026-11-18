@@ -60,6 +60,8 @@ export interface RichTextEditorOptions {
   onSaveShortcut(): void;
   onUploadImage?(file: File): Promise<string>;
   onUploadError?(error: unknown): void;
+  toolbarItems?: string[];
+  toolbarIconSize?: number;
 }
 
 let loader: Promise<TinyMCEStatic> | null = null;
@@ -76,6 +78,8 @@ export class RichTextEditor {
     const textarea = el('textarea', { 'aria-label': '笔记正文编辑区' });
     textarea.value = options.initialContent;
     container.replaceChildren(textarea);
+    const iconSize = Math.min(24, Math.max(8, options.toolbarIconSize ?? 12));
+    container.style.setProperty('--rich-icon-size', `${iconSize}px`);
 
     const editors = await tinymce.init({
       target: textarea,
@@ -88,8 +92,8 @@ export class RichTextEditor {
       branding: false,
       promotion: false,
       resize: false,
-      plugins: 'lists advlist link table code',
-      toolbar: 'undo redo | blocks | bold italic underline strikethrough | blockquote code | bullist numlist | link table',
+      plugins: 'lists advlist link table code searchreplace charmap insertdatetime nonbreaking visualblocks preview fullscreen help',
+      toolbar: mapRichToolbarItems(options.toolbarItems),
       browser_spellcheck: true,
       convert_urls: false,
       allow_script_urls: false,
@@ -148,6 +152,26 @@ export class RichTextEditor {
     this.editor.off('input change undo redo');
     this.editor.remove();
   }
+}
+
+/** 将服务端工具名映射到桌面 TinyMCE 已明确支持的按钮 */
+export function mapRichToolbarItems(items?: string[]): string {
+  if (!items) {
+    return 'undo redo | blocks | bold italic underline strikethrough | blockquote code | bullist numlist | link table';
+  }
+  const supported = new Set([
+    'undo', 'redo', '|', 'blocks', 'fontfamily', 'fontsize', 'bold', 'italic',
+    'underline', 'strikethrough', 'superscript', 'subscript', 'forecolor', 'backcolor',
+    'removeformat', 'bullist', 'numlist', 'outdent', 'indent', 'hr', 'link', 'unlink',
+    'table', 'searchreplace', 'charmap', 'insertdatetime', 'nonbreaking', 'visualblocks',
+    'preview', 'fullscreen', 'help',
+  ]);
+  return items.flatMap((item) => {
+    if (item === 'lealign') return ['alignleft aligncenter alignright alignjustify'];
+    if (item === 'lequote') return ['blockquote'];
+    if (item === 'lecode') return ['code'];
+    return supported.has(item) ? [item] : [];
+  }).join(' ');
 }
 
 function tinyMCEBaseUrl(): string {

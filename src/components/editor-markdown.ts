@@ -23,6 +23,7 @@ export interface MarkdownEditorOptions {
   initialContent: string;
   onChange(content: string): void;
   onSaveShortcut(): void;
+  previewEnabled?: boolean;
 }
 
 /** Markdown 双栏编辑器实例 */
@@ -36,7 +37,8 @@ export class MarkdownEditor {
     private readonly toggle: HTMLButtonElement,
     private readonly options: MarkdownEditorOptions,
   ) {
-    this.previewEnabled = localStorage.getItem('leonote.markdown.preview') !== 'false';
+    this.previewEnabled = options.previewEnabled
+      ?? localStorage.getItem('leonote.markdown.preview') !== 'false';
     this.applyLayout();
     this.updatePreview();
   }

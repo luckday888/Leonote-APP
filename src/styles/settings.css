@@ -252,6 +252,99 @@
   white-space: nowrap;
 }
 
+/* 个人偏好 */
+.preferences-view {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: var(--space-5);
+}
+
+.preferences-heading {
+  margin-bottom: var(--space-4);
+}
+
+.preferences-heading h1 {
+  font-size: 22px;
+}
+
+.preferences-heading p {
+  margin: 0;
+}
+
+.preferences-form,
+.preferences-fields {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.preferences-fields {
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.preferences-field {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(240px, 1fr);
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.preferences-field-heading label {
+  font-weight: 600;
+}
+
+.preferences-field-heading p {
+  margin: var(--space-1) 0 0;
+  font-size: 12px;
+}
+
+.preferences-toolbar-settings {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.preferences-toolbar-settings h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.preferences-inline-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.preferences-inline-field input {
+  flex: 1;
+}
+
+.preferences-toolbar-items {
+  min-height: 120px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.preferences-toolbar-names code {
+  display: block;
+  margin-top: var(--space-2);
+  color: var(--text-muted);
+  white-space: normal;
+}
+
+.preferences-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
 @media (max-width: 720px) {
   .settings-page {
     padding: var(--space-3);
@@ -267,7 +360,8 @@
     flex-direction: column;
   }
 
-  .totp-recovery-grid {
+  .totp-recovery-grid,
+  .preferences-field {
     grid-template-columns: 1fr;
   }
 }

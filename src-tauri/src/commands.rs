@@ -14,6 +14,7 @@ pub mod files;
 pub mod history;
 pub mod notebooks;
 pub mod notes;
+pub mod preferences;
 pub mod search;
 pub mod shares;
 pub mod sync;

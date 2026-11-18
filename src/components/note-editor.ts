@@ -45,6 +45,9 @@ export interface NoteEditorCallbacks {
   onPin?(): void;
   onTrash?(): void;
   isPinned?: boolean;
+  markdownLivePreview?: boolean;
+  richTextToolbarItems?: string[];
+  richTextToolbarIconSize?: number;
 }
 
 /** 一篇笔记的完整编辑会话 */
@@ -115,6 +118,9 @@ export class NoteEditor {
         },
         onUploadImage: callbacks.onUploadImage ? (file: File) => instance.uploadImage(file) : undefined,
         onUploadError: callbacks.onError,
+        previewEnabled: callbacks.markdownLivePreview,
+        toolbarItems: callbacks.richTextToolbarItems,
+        toolbarIconSize: callbacks.richTextToolbarIconSize,
       };
       rich = content.content_type === 'markdown'
         ? await MarkdownEditor.create(richHost, editorOptions)
