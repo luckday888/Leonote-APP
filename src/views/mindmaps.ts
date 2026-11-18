@@ -1,0 +1,553 @@
+// 思维导图独立视图：文件夹树、导图列表与编辑器均直接消费本地优先 IPC
+// 供工作台或独立路由挂载；返回的清理函数负责退订事件并销毁当前编辑器。
+
+import { clear, el } from '../core/dom';
+import { onSyncEvent } from '../core/events';
+import { errorText } from '../core/messages';
+import type { ClientError } from '../ipc/client';
+import {
+  defaultMindmapData,
+  mindmapAttachmentDownload,
+  mindmapAttachmentUpload,
+  mindmapCreate,
+  mindmapDelete,
+  mindmapFolderCreate,
+  mindmapFolderDelete,
+  mindmapFolderGet,
+  mindmapFolderMove,
+  mindmapFolderTree,
+  mindmapFolderUpdate,
+  mindmapGet,
+  mindmapSave,
+  mindmapsList,
+  type Mindmap,
+  type MindmapDetail,
+  type MindmapFolder,
+} from '../ipc/mindmaps';
+import { MindmapEditor } from '../components/mindmap-editor';
+import { openConfirm, openModal } from '../components/modal';
+import { toast } from '../components/toast';
+
+export interface MindmapsViewOptions {
+  onError?(error: ClientError): void;
+  onExit?(): void;
+  vendorUrl?: string;
+  katexFontPath?: string;
+}
+
+/** 渲染思维导图模块；folderPid 的 undefined/空串分别对应全部/未分类。 */
+export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions = {}): () => void {
+  clear(root);
+  let destroyed = false;
+  let folders: MindmapFolder[] = [];
+  let mindmaps: Mindmap[] = [];
+  let selectedFolderPid: string | undefined;
+  let activeEditor: MindmapEditor | null = null;
+  let activeDetail: MindmapDetail | null = null;
+  let activePid: string | null = null;
+  let listSequence = 0;
+  let editorSequence = 0;
+  let syncTimer: number | undefined;
+
+  const page = el('section', { class: 'mindmaps-page' });
+  const style = el('style');
+  style.textContent = VIEW_STYLE;
+  const header = el('header', { class: 'mindmaps-header' });
+  const title = el('h1', {}, '思维导图');
+  const newFolder = el('button', { class: 'mm-button' }, '新建文件夹');
+  const newMap = el('button', { class: 'mm-button primary' }, '新建导图');
+  header.append(title, newFolder, newMap);
+  if (options.onExit) {
+    const exit = el('button', { class: 'mm-button' }, '返回工作台');
+    exit.addEventListener('click', () => options.onExit?.());
+    header.appendChild(exit);
+  }
+
+  const main = el('div', { class: 'mindmaps-main' });
+  const folderPane = el('aside', { class: 'mindmaps-folder-pane' });
+  const folderTitle = el('div', { class: 'mindmaps-pane-title' }, '文件夹');
+  const folderBody = el('div', { class: 'mindmaps-folder-tree' });
+  folderPane.append(folderTitle, folderBody);
+  const listPane = el('section', { class: 'mindmaps-list-pane' });
+  const listTitle = el('div', { class: 'mindmaps-pane-title' }, '全部导图');
+  const listBody = el('div', { class: 'mindmaps-list' });
+  listPane.append(listTitle, listBody);
+  const editorPane = el('section', { class: 'mindmaps-editor-pane' });
+  main.append(folderPane, listPane, editorPane);
+  page.append(style, header, main);
+  root.appendChild(page);
+
+  function showError(error: unknown): void {
+    const clientError = asClientError(error);
+    if (options.onError) options.onError(clientError);
+    else toast(errorText(clientError), 'error');
+  }
+
+  function currentFolderTitle(): string {
+    if (selectedFolderPid === undefined) return '全部导图';
+    if (selectedFolderPid === '') return '未分类';
+    return folders.find((folder) => folder.pid === selectedFolderPid)?.title ?? '全部导图';
+  }
+
+  function renderPlaceholder(): void {
+    clear(editorPane);
+    const placeholder = el('div', { class: 'mindmaps-placeholder' });
+    placeholder.append(
+      el('h2', {}, '选择或新建一张思维导图'),
+      el('p', {}, '内容优先保存到本地，联网后按顺序同步。附件上传需要联网。'),
+    );
+    editorPane.appendChild(placeholder);
+  }
+
+  async function refreshFolders(): Promise<void> {
+    try {
+      const result = await mindmapFolderTree();
+      if (destroyed) return;
+      folders = result.folders;
+      if (selectedFolderPid && !folders.some((folder) => folder.pid === selectedFolderPid)) {
+        try {
+          // 创建换绑后仍沿旧 temp pid 找回同一文件夹，保持当前筛选条件。
+          const resolved = await mindmapFolderGet(selectedFolderPid);
+          if (destroyed) return;
+          selectedFolderPid = resolved.pid;
+        } catch {
+          selectedFolderPid = undefined;
+        }
+      }
+      renderFolderTree();
+      listTitle.textContent = currentFolderTitle();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function refreshMindmaps(): Promise<void> {
+    const sequence = ++listSequence;
+    clear(listBody);
+    listBody.appendChild(el('p', { class: 'mindmaps-muted' }, '加载中…'));
+    try {
+      const result = await mindmapsList(selectedFolderPid, true);
+      if (destroyed || sequence !== listSequence) return;
+      if (activePid?.startsWith('t_') && activeDetail) {
+        try {
+          const resolved = await mindmapGet(activePid);
+          if (destroyed || sequence !== listSequence) return;
+          activeDetail.pid = resolved.pid;
+          activeDetail.folder_pid = resolved.folder_pid;
+          activePid = resolved.pid;
+        } catch {
+          // 创建尚未换绑时继续使用 temp pid，保存命令会负责解析。
+        }
+      }
+      mindmaps = result.mindmaps;
+      renderMindmapList();
+    } catch (error) {
+      if (sequence === listSequence) showError(error);
+    }
+  }
+
+  function renderFolderTree(): void {
+    clear(folderBody);
+    folderBody.appendChild(folderEntry('全部导图', undefined, 0));
+    folderBody.appendChild(folderEntry('未分类', '', 0));
+    const children = new Map<string, MindmapFolder[]>();
+    const roots: MindmapFolder[] = [];
+    const known = new Set(folders.map((folder) => folder.pid));
+    for (const folder of folders) {
+      if (folder.parent_pid && known.has(folder.parent_pid)) {
+        const siblings = children.get(folder.parent_pid) ?? [];
+        siblings.push(folder);
+        children.set(folder.parent_pid, siblings);
+      } else {
+        roots.push(folder);
+      }
+    }
+    const visited = new Set<string>();
+    const appendBranch = (folder: MindmapFolder, depth: number): void => {
+      if (visited.has(folder.pid)) return;
+      visited.add(folder.pid);
+      folderBody.appendChild(folderEntry(folder.title, folder.pid, depth, folder));
+      for (const child of children.get(folder.pid) ?? []) appendBranch(child, depth + 1);
+    };
+    for (const folder of roots) appendBranch(folder, 0);
+    for (const folder of folders) appendBranch(folder, 0);
+  }
+
+  function folderEntry(
+    label: string,
+    pid: string | undefined,
+    depth: number,
+    folder?: MindmapFolder,
+  ): HTMLElement {
+    const row = el('div', {
+      class: `mindmaps-folder-row${selectedFolderPid === pid ? ' is-selected' : ''}`,
+    });
+    row.style.paddingLeft = `${8 + depth * 16}px`;
+    const select = el('button', { class: 'mindmaps-folder-select' }, label);
+    select.addEventListener('click', () => {
+      selectedFolderPid = pid;
+      renderFolderTree();
+      listTitle.textContent = currentFolderTitle();
+      void refreshMindmaps();
+    });
+    row.appendChild(select);
+    if (folder) {
+      const count = mindmaps.filter((mindmap) => mindmap.folder_pid === folder.pid).length;
+      if (count > 0) row.appendChild(el('span', { class: 'mindmaps-count' }, String(count)));
+      row.appendChild(folderAction('＋', '新建子文件夹', () => openFolderNameDialog('新建子文件夹', '', (name) => {
+        void createFolder(name, folder.pid);
+      })));
+      row.appendChild(folderAction('改', '重命名文件夹', () => openFolderNameDialog('重命名文件夹', folder.title, (name) => {
+        void (async () => {
+          try {
+            await mindmapFolderUpdate(folder.pid, { title: name });
+            await refreshFolders();
+            toast('文件夹已重命名', 'success');
+          } catch (error) {
+            showError(error);
+          }
+        })();
+      })));
+      row.appendChild(folderAction('移', '移动文件夹', () => openFolderMoveDialog(folder)));
+      row.appendChild(folderAction('删', '删除文件夹', () => confirmDeleteFolder(folder)));
+    }
+    return row;
+  }
+
+  function folderAction(text: string, label: string, action: () => void): HTMLElement {
+    const button = el('button', {
+      class: 'mindmaps-folder-action',
+      type: 'button',
+      title: label,
+      'aria-label': label,
+    }, text);
+    button.addEventListener('click', action);
+    return button;
+  }
+
+  function renderMindmapList(): void {
+    clear(listBody);
+    if (mindmaps.length === 0) {
+      listBody.appendChild(el('p', { class: 'mindmaps-muted' }, '当前分类暂无导图'));
+      return;
+    }
+    for (const mindmap of mindmaps) {
+      const card = el('article', {
+        class: `mindmaps-card${activePid === mindmap.pid ? ' is-active' : ''}`,
+      });
+      const open = el('button', { class: 'mindmaps-card-open' });
+      open.append(
+        el('strong', {}, mindmap.title || '无标题'),
+        el('span', {}, formatTime(mindmap.updated_at)),
+      );
+      open.addEventListener('click', () => void openMindmap(mindmap.pid));
+      const remove = el('button', { class: 'mm-button danger', type: 'button' }, '删除');
+      remove.addEventListener('click', () => confirmDeleteMindmap(mindmap.pid, mindmap.title));
+      card.append(open, remove);
+      listBody.appendChild(card);
+    }
+  }
+
+  async function closeEditor(): Promise<boolean> {
+    editorSequence += 1;
+    if (!activeEditor) {
+      activeDetail = null;
+      activePid = null;
+      renderPlaceholder();
+      return true;
+    }
+    const editor = activeEditor;
+    if (!(await editor.destroy())) {
+      toast('当前导图尚未保存，请先处理保存失败', 'error');
+      return false;
+    }
+    if (activeEditor === editor) {
+      activeEditor = null;
+      activeDetail = null;
+      activePid = null;
+      renderPlaceholder();
+      renderMindmapList();
+    }
+    return true;
+  }
+
+  async function openMindmap(pid: string): Promise<void> {
+    if (activePid === pid && activeEditor) return;
+    const sequence = ++editorSequence;
+    if (activeEditor && !(await activeEditor.destroy())) {
+      toast('当前导图尚未保存，已取消切换', 'error');
+      return;
+    }
+    if (sequence !== editorSequence || destroyed) return;
+    activeEditor = null;
+    activeDetail = null;
+    activePid = null;
+    clear(editorPane);
+    editorPane.appendChild(el('p', { class: 'mindmaps-muted' }, '导图加载中…'));
+    try {
+      const detail = await mindmapGet(pid);
+      if (destroyed || sequence !== editorSequence) return;
+      const editor = await MindmapEditor.create(editorPane, detail, {
+        vendorUrl: options.vendorUrl,
+        katexFontPath: options.katexFontPath,
+        onSave: async (input) => {
+          const previousFolderPid = detail.folder_pid;
+          const saved = await mindmapSave(input);
+          if (activePid === pid || activePid === detail.pid) activePid = saved.pid;
+          if (selectedFolderPid === previousFolderPid) selectedFolderPid = saved.folder_pid ?? '';
+          window.clearTimeout(syncTimer);
+          syncTimer = window.setTimeout(() => void refreshMindmaps(), 300);
+          return saved;
+        },
+        onError: showError,
+        onBack: () => void closeEditor(),
+        onDelete: () => confirmDeleteMindmap(detail.pid, detail.title),
+        onUploadAttachment: mindmapAttachmentUpload,
+        onDownloadAttachment: (attachmentPid, name) => {
+          void mindmapAttachmentDownload(attachmentPid, name).then((result) => {
+            if (result) toast('附件已下载', 'success');
+          }).catch(showError);
+        },
+      });
+      if (destroyed || sequence !== editorSequence) {
+        await editor.destroy();
+        return;
+      }
+      activeEditor = editor;
+      activeDetail = detail;
+      activePid = detail.pid;
+      renderMindmapList();
+    } catch (error) {
+      if (sequence === editorSequence) {
+        renderPlaceholder();
+        showError(error);
+      }
+    }
+  }
+
+  async function createFolder(titleValue: string, parentPid?: string): Promise<void> {
+    try {
+      const created = await mindmapFolderCreate(titleValue, parentPid);
+      selectedFolderPid = created.pid;
+      await refreshFolders();
+      await refreshMindmaps();
+      toast('文件夹已创建', 'success');
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  function confirmDeleteFolder(folder: MindmapFolder): void {
+    openConfirm({
+      title: '删除导图文件夹',
+      message: `确定将“${folder.title}”移入回收站吗？文件夹必须为空。`,
+      confirmText: '删除文件夹',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          try {
+            await mindmapFolderDelete(folder.pid);
+            if (selectedFolderPid === folder.pid) selectedFolderPid = undefined;
+            await refreshFolders();
+            await refreshMindmaps();
+            toast('文件夹已移入回收站', 'success');
+          } catch (error) {
+            showError(error);
+          }
+        })();
+      },
+    });
+  }
+
+  function confirmDeleteMindmap(pid: string, titleValue: string): void {
+    openConfirm({
+      title: '删除思维导图',
+      message: `确定将“${titleValue || '无标题'}”移入回收站吗？`,
+      confirmText: '删除导图',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          try {
+            if (activePid === pid && !(await closeEditor())) return;
+            await mindmapDelete(pid);
+            await refreshMindmaps();
+            toast('导图已移入回收站', 'success');
+          } catch (error) {
+            showError(error);
+          }
+        })();
+      },
+    });
+  }
+
+  function openFolderMoveDialog(folder: MindmapFolder): void {
+    const excluded = new Set<string>([folder.pid]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const candidate of folders) {
+        if (candidate.parent_pid && excluded.has(candidate.parent_pid) && !excluded.has(candidate.pid)) {
+          excluded.add(candidate.pid);
+          changed = true;
+        }
+      }
+    }
+    const form = el('form', { class: 'mindmaps-form' });
+    const select = el('select', { class: 'select', 'aria-label': '目标父文件夹' });
+    select.appendChild(el('option', { value: '' }, '顶级文件夹'));
+    for (const target of folders) {
+      if (excluded.has(target.pid)) continue;
+      const option = el('option', { value: target.pid }, target.title);
+      option.selected = folder.parent_pid === target.pid;
+      select.appendChild(option);
+    }
+    const actions = el('div', { class: 'modal-actions' });
+    const cancel = el('button', { type: 'button' }, '取消');
+    const submit = el('button', { type: 'submit', class: 'primary' }, '移动');
+    actions.append(cancel, submit);
+    form.append(select, actions);
+    const close = openModal({ title: `移动文件夹：${folder.title}`, content: form });
+    cancel.addEventListener('click', close);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      close();
+      void (async () => {
+        try {
+          await mindmapFolderMove(folder.pid, select.value || undefined);
+          await refreshFolders();
+          toast('文件夹已移动', 'success');
+        } catch (error) {
+          showError(error);
+        }
+      })();
+    });
+  }
+
+  newFolder.addEventListener('click', () => {
+    const parentPid = selectedFolderPid || undefined;
+    openFolderNameDialog(parentPid ? '新建子文件夹' : '新建文件夹', '', (name) => {
+      void createFolder(name, parentPid);
+    });
+  });
+  newMap.addEventListener('click', () => {
+    openFolderNameDialog('新建思维导图', '无标题', (name) => {
+      void (async () => {
+        try {
+          const folderPid = selectedFolderPid || undefined;
+          const created = await mindmapCreate({
+            title: name,
+            folderPid,
+            data: JSON.stringify(defaultMindmapData()),
+          });
+          await refreshMindmaps();
+          await openMindmap(created.pid);
+          toast('思维导图已创建', 'success');
+        } catch (error) {
+          showError(error);
+        }
+      })();
+    });
+  });
+
+  const beforeUnload = (event: BeforeUnloadEvent): void => {
+    if (activeEditor?.hasUnsavedChanges()) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  };
+  window.addEventListener('beforeunload', beforeUnload);
+  const unsubscribeSync = onSyncEvent(() => {
+    window.clearTimeout(syncTimer);
+    syncTimer = window.setTimeout(() => {
+      void refreshFolders();
+      void refreshMindmaps();
+    }, 350);
+  }, showError);
+
+  renderPlaceholder();
+  void (async () => {
+    await refreshFolders();
+    await refreshMindmaps();
+  })();
+
+  return () => {
+    destroyed = true;
+    editorSequence += 1;
+    listSequence += 1;
+    window.clearTimeout(syncTimer);
+    window.removeEventListener('beforeunload', beforeUnload);
+    unsubscribeSync();
+    const editor = activeEditor;
+    activeEditor = null;
+    activeDetail = null;
+    if (editor) {
+      // 同步清理函数无法等待保存；无论结果如何都要解除已离屏编辑器的全局监听。
+      void editor.destroy().then((saved) => {
+        if (!saved) editor.dispose();
+      });
+    }
+    clear(root);
+  };
+}
+
+function openFolderNameDialog(
+  title: string,
+  initialValue: string,
+  onSubmit: (value: string) => void,
+): void {
+  const form = el('form', { class: 'mindmaps-form' });
+  const input = el('input', {
+    class: 'input',
+    type: 'text',
+    maxlength: '200',
+    required: 'true',
+    autocomplete: 'off',
+    'aria-label': title,
+  });
+  input.value = initialValue;
+  const actions = el('div', { class: 'modal-actions' });
+  const cancel = el('button', { type: 'button' }, '取消');
+  const submit = el('button', { type: 'submit', class: 'primary' }, '确定');
+  actions.append(cancel, submit);
+  form.append(input, actions);
+  const close = openModal({ title, content: form });
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const value = input.value.trim();
+    if (!value) return;
+    close();
+    onSubmit(value);
+  });
+  input.focus();
+  input.select();
+}
+
+function formatTime(value: string): string {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toLocaleString('zh-CN') : value;
+}
+
+function asClientError(error: unknown): ClientError {
+  if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
+    return error as ClientError;
+  }
+  return { code: 'INTERNAL', message: error instanceof Error ? error.message : '操作失败' };
+}
+
+const VIEW_STYLE = `
+.mindmaps-page{display:flex;flex-direction:column;height:100%;min-height:0;color:var(--text,#222);background:var(--bg,#fff)}
+.mindmaps-header{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border,#ddd)}
+.mindmaps-header h1{font-size:20px;margin:0 auto 0 0}.mindmaps-main{display:grid;grid-template-columns:230px 280px minmax(0,1fr);flex:1;min-height:0}
+.mindmaps-folder-pane,.mindmaps-list-pane{min-height:0;overflow:auto;border-right:1px solid var(--border,#ddd);background:var(--bg-secondary,#fafafa)}
+.mindmaps-pane-title{position:sticky;top:0;z-index:1;padding:12px;background:inherit;border-bottom:1px solid var(--border,#ddd);font-weight:600}
+.mindmaps-folder-row{display:flex;align-items:center;gap:2px;min-height:34px;padding-right:4px}.mindmaps-folder-row.is-selected{background:var(--selection,#e4efff)}
+.mindmaps-folder-select{flex:1;min-width:0;text-align:left;border:0;background:transparent;color:inherit;padding:7px 4px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mindmaps-folder-action{border:0;background:transparent;color:var(--muted,#667);cursor:pointer;padding:3px;font-size:11px}.mindmaps-count{font-size:11px;color:var(--muted,#777)}
+.mindmaps-list{padding:8px}.mindmaps-card{display:flex;align-items:center;gap:6px;padding:8px;margin-bottom:7px;border:1px solid var(--border,#ddd);border-radius:7px;background:var(--bg,#fff)}
+.mindmaps-card.is-active{border-color:var(--primary,#3478f6)}.mindmaps-card-open{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0;text-align:left;border:0;background:transparent;color:inherit;cursor:pointer}
+.mindmaps-card-open strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mindmaps-card-open span{font-size:11px;color:var(--muted,#777)}
+.mindmaps-editor-pane{min-width:0;min-height:0;overflow:hidden}.mindmaps-placeholder{display:grid;place-content:center;height:100%;padding:30px;text-align:center;color:var(--muted,#777)}
+.mindmaps-muted{padding:18px;color:var(--muted,#777)}.mindmaps-form{display:flex;flex-direction:column;gap:16px;min-width:280px}
+@media(max-width:1000px){.mindmaps-main{grid-template-columns:190px 230px minmax(0,1fr)}.mindmaps-folder-action{display:none}.mindmaps-folder-row:hover .mindmaps-folder-action{display:inline}}
+`;

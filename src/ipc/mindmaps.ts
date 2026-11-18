@@ -1,0 +1,185 @@
+// 思维导图 IPC：本地优先命令与实时附件命令的类型化薄封装
+
+import { save } from '@tauri-apps/plugin-dialog';
+import { call } from './client';
+
+export interface MindmapNode {
+  data: {
+    text: string;
+    [key: string]: unknown;
+  };
+  children?: MindmapNode[];
+  [key: string]: unknown;
+}
+
+export interface MindmapData {
+  root: MindmapNode;
+  layout?: string;
+  theme?: {
+    template?: string;
+    config?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
+  view?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface MindmapFolder {
+  pid: string;
+  parent_pid: string | null;
+  owner_pid: string;
+  title: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string | null;
+}
+
+export interface MindmapFolderTree {
+  folders: MindmapFolder[];
+}
+
+export interface Mindmap {
+  pid: string;
+  folder_pid: string | null;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MindmapList {
+  mindmaps: Mindmap[];
+}
+
+export interface MindmapDetail {
+  pid: string;
+  folder_pid: string | null;
+  title: string;
+  data: MindmapData;
+  thumbnail: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MindmapAttachment {
+  pid: string;
+  name: string;
+  size: number;
+  mime: string;
+  url: string;
+}
+
+export interface SaveMindmapInput {
+  pid: string;
+  title: string;
+  folderPid?: string;
+  data: string;
+  thumbnail?: string;
+}
+
+export function defaultMindmapData(): MindmapData {
+  return {
+    root: { data: { text: '中心主题' }, children: [] },
+    layout: 'logicalStructure',
+    theme: { template: 'default', config: {} },
+  };
+}
+
+export function mindmapFolderTree(): Promise<MindmapFolderTree> {
+  return call<MindmapFolderTree>('mindmap_folder_tree');
+}
+
+export function mindmapFolderGet(pid: string): Promise<MindmapFolder> {
+  return call<MindmapFolder>('mindmap_folder_get', { req: { pid } });
+}
+
+export function mindmapFolderCreate(
+  title: string,
+  parentPid?: string,
+  sortOrder = 0,
+): Promise<MindmapFolder> {
+  return call<MindmapFolder>('mindmap_folder_create', {
+    req: { title, parent_pid: parentPid ?? null, sort_order: sortOrder },
+  });
+}
+
+export function mindmapFolderUpdate(
+  pid: string,
+  input: { title?: string; sortOrder?: number },
+): Promise<MindmapFolder> {
+  return call<MindmapFolder>('mindmap_folder_update', {
+    req: { pid, title: input.title ?? null, sort_order: input.sortOrder ?? null },
+  });
+}
+
+export function mindmapFolderMove(pid: string, parentPid?: string): Promise<MindmapFolder> {
+  return call<MindmapFolder>('mindmap_folder_move', {
+    req: { pid, parent_pid: parentPid ?? null },
+  });
+}
+
+export function mindmapFolderDelete(pid: string): Promise<{ deleted: boolean }> {
+  return call<{ deleted: boolean }>('mindmap_folder_delete', { req: { pid } });
+}
+
+/** folderPid 缺省为全部，空串为仅未分类，普通 pid 默认包含全部子孙文件夹。 */
+export function mindmapsList(folderPid?: string, includeSub = true): Promise<MindmapList> {
+  return call<MindmapList>('mindmaps_list', {
+    req: { folder_pid: folderPid ?? null, include_sub: includeSub },
+  });
+}
+
+export function mindmapCreate(input: {
+  title: string;
+  folderPid?: string;
+  data?: string;
+  thumbnail?: string;
+}): Promise<MindmapDetail> {
+  return call<MindmapDetail>('mindmap_create', {
+    req: {
+      title: input.title,
+      folder_pid: input.folderPid ?? null,
+      data: input.data ?? JSON.stringify(defaultMindmapData()),
+      thumbnail: input.thumbnail ?? '',
+    },
+  });
+}
+
+export function mindmapGet(pid: string): Promise<MindmapDetail> {
+  return call<MindmapDetail>('mindmap_get', { req: { pid } });
+}
+
+export function mindmapSave(input: SaveMindmapInput): Promise<MindmapDetail> {
+  return call<MindmapDetail>('mindmap_save', {
+    req: {
+      pid: input.pid,
+      title: input.title,
+      folder_pid: input.folderPid ?? null,
+      data: input.data,
+      thumbnail: input.thumbnail ?? '',
+    },
+  });
+}
+
+export function mindmapDelete(pid: string): Promise<{ deleted: boolean }> {
+  return call<{ deleted: boolean }>('mindmap_delete', { req: { pid } });
+}
+
+/** 实时 multipart 上传；该命令不进入同步队列，离线时会直接失败。 */
+export async function mindmapAttachmentUpload(file: File): Promise<MindmapAttachment> {
+  const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+  return call<MindmapAttachment>('mindmap_attachment_upload', {
+    req: { file_name: file.name, mime: file.type, bytes },
+  });
+}
+
+export async function mindmapAttachmentDownload(
+  pid: string,
+  suggestedName: string,
+): Promise<{ bytes: number; destination: string } | null> {
+  const destination = await save({ defaultPath: suggestedName });
+  if (!destination) return null;
+  return call<{ bytes: number; destination: string }>('mindmap_attachment_download', {
+    req: { pid, destination },
+  });
+}

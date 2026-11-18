@@ -7,3 +7,5 @@
 | TinyMCE | 7.9.3 | `/vendor/tinymce/` |
 | marked | 14.1.3 | `/vendor/marked/marked.min.js` |
 | DOMPurify | 3.1.6 | `/vendor/dompurify/3.1.6/purify.min.js` |
+| simple-mind-map | 0.14.0 | `/vendor/simple-mind-map/0.14.0/simpleMindMap.umd.min.js` |
+| KaTeX 字体 | 0.16.11 | `/vendor/katex/0.16.11/dist/fonts/` |
