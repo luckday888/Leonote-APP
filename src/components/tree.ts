@@ -1,0 +1,240 @@
+// 笔记本树：平铺邻接表建树、无限层级、展开记忆、共享权限与操作菜单
+
+import { el, clear } from '../core/dom';
+import { WORKSPACE_TEXT } from '../core/messages';
+import type { Notebook } from '../ipc/notebooks';
+import { attachDropdown, type Dropdown } from './dropdown';
+
+const EXPANDED_STORAGE_KEY = 'leonote.notebook.expanded';
+
+export interface NotebookTreeActions {
+  onSelect(pid: string | null): void;
+  onCreate(parent: Notebook | null): void;
+  onRename(notebook: Notebook): void;
+  onMove(notebook: Notebook): void;
+  onDelete(notebook: Notebook): void;
+}
+
+/** 笔记本树组件，数据加载与写操作由工作台视图注入 */
+export class NotebookTreeView {
+  private notebooks: Notebook[] = [];
+  private selectedPid: string | null = null;
+  private expanded: Set<string>;
+  private dropdowns: Dropdown[] = [];
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly actions: NotebookTreeActions,
+  ) {
+    this.expanded = readExpanded();
+  }
+
+  setNotebooks(notebooks: Notebook[]): void {
+    this.notebooks = notebooks;
+    this.render();
+  }
+
+  setSelected(pid: string | null): void {
+    this.selectedPid = pid;
+    this.render();
+  }
+
+  destroy(): void {
+    this.destroyDropdowns();
+    clear(this.container);
+  }
+
+  private render(): void {
+    this.destroyDropdowns();
+    clear(this.container);
+
+    const tree = el('div', { class: 'notebook-tree', role: 'tree' });
+    const allRow = el('button', {
+      class: `notebook-row notebook-all${this.selectedPid === null ? ' is-selected' : ''}`,
+      role: 'treeitem',
+      'aria-selected': String(this.selectedPid === null),
+    });
+    allRow.append(
+      el('span', { class: 'notebook-spacer' }),
+      el('span', { class: 'notebook-icon' }, '▤'),
+      el('span', { class: 'notebook-name' }, WORKSPACE_TEXT.allNotes),
+    );
+    allRow.addEventListener('click', () => this.actions.onSelect(null));
+    tree.appendChild(allRow);
+
+    const own = this.notebooks.filter((item) => item.shared_role === 'none');
+    const shared = this.notebooks.filter((item) => item.shared_role !== 'none');
+    tree.appendChild(this.renderGroup(WORKSPACE_TEXT.myNotebooks, own, false));
+    tree.appendChild(this.renderGroup(WORKSPACE_TEXT.sharedWithMe, shared, true));
+    this.container.appendChild(tree);
+  }
+
+  private renderGroup(title: string, notebooks: Notebook[], shared: boolean): HTMLElement {
+    const section = el('section', { class: 'notebook-group' });
+    section.appendChild(el('h3', { class: 'notebook-group-title' }, title));
+    if (notebooks.length === 0) {
+      section.appendChild(
+        el(
+          'p',
+          { class: 'notebook-empty' },
+          shared ? WORKSPACE_TEXT.emptyShared : WORKSPACE_TEXT.emptyNotebooks,
+        ),
+      );
+      return section;
+    }
+
+    if (shared) {
+      for (const notebook of notebooks) {
+        section.appendChild(this.renderFlatShared(notebook));
+      }
+      return section;
+    }
+
+    const byPid = new Map(notebooks.map((item) => [item.pid, item]));
+    const children = new Map<string, Notebook[]>();
+    const roots: Notebook[] = [];
+    for (const notebook of notebooks) {
+      const parentPid = notebook.parent_pid;
+      if (parentPid && byPid.has(parentPid)) {
+        const siblings = children.get(parentPid) ?? [];
+        siblings.push(notebook);
+        children.set(parentPid, siblings);
+      } else {
+        roots.push(notebook);
+      }
+    }
+
+    const rendered = new Set<string>();
+    const renderNode = (notebook: Notebook, depth: number, ancestors: Set<string>): HTMLElement => {
+      rendered.add(notebook.pid);
+      const nextAncestors = new Set(ancestors);
+      nextAncestors.add(notebook.pid);
+      const fragment = el('div', { class: 'notebook-node' });
+      fragment.appendChild(this.renderRow(notebook, depth, children.has(notebook.pid)));
+      const childItems = children.get(notebook.pid) ?? [];
+      if (this.expanded.has(notebook.pid) && childItems.length > 0) {
+        const group = el('div', { role: 'group' });
+        for (const child of childItems) {
+          if (!nextAncestors.has(child.pid) && !rendered.has(child.pid)) {
+            group.appendChild(renderNode(child, depth + 1, nextAncestors));
+          }
+        }
+        fragment.appendChild(group);
+      }
+      return fragment;
+    };
+
+    for (const root of roots) {
+      section.appendChild(renderNode(root, 0, new Set()));
+    }
+    return section;
+  }
+
+  private renderFlatShared(notebook: Notebook): HTMLElement {
+    const node = el('div', { class: 'notebook-node' });
+    node.appendChild(this.renderRow(notebook, 0, false));
+    return node;
+  }
+
+  private renderRow(notebook: Notebook, depth: number, hasChildren: boolean): HTMLElement {
+    const selected = notebook.pid === this.selectedPid;
+    const row = el('div', {
+      class: `notebook-row${selected ? ' is-selected' : ''}`,
+      role: 'treeitem',
+      'aria-selected': String(selected),
+      'aria-level': String(depth + 1),
+    });
+    row.style.setProperty('--tree-depth', String(depth));
+
+    if (hasChildren) {
+      const expanded = this.expanded.has(notebook.pid);
+      row.setAttribute('aria-expanded', String(expanded));
+      const toggle = el('button', {
+        class: 'notebook-toggle',
+        'aria-label': expanded ? WORKSPACE_TEXT.collapse : WORKSPACE_TEXT.expand,
+      }, expanded ? '▾' : '▸');
+      toggle.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (expanded) this.expanded.delete(notebook.pid);
+        else this.expanded.add(notebook.pid);
+        writeExpanded(this.expanded);
+        this.render();
+      });
+      row.appendChild(toggle);
+    } else {
+      row.appendChild(el('span', { class: 'notebook-spacer' }));
+    }
+
+    const selectButton = el('button', { class: 'notebook-select' });
+    selectButton.append(
+      el('span', { class: 'notebook-icon' }, notebook.shared_role === 'none' ? '▱' : '♧'),
+      el('span', { class: 'notebook-name' }, notebook.title),
+    );
+    if (notebook.shared_role !== 'none') {
+      selectButton.appendChild(
+        el(
+          'span',
+          { class: `notebook-role ${notebook.shared_role}` },
+          notebook.shared_role === 'write' ? WORKSPACE_TEXT.writable : WORKSPACE_TEXT.readOnly,
+        ),
+      );
+    } else if (notebook.note_count > 0) {
+      selectButton.appendChild(el('span', { class: 'notebook-count' }, String(notebook.note_count)));
+    }
+    selectButton.addEventListener('click', () => this.actions.onSelect(notebook.pid));
+    row.appendChild(selectButton);
+
+    if (notebook.shared_role === 'none') {
+      const more = el('button', {
+        class: 'notebook-more',
+        'aria-label': `${WORKSPACE_TEXT.moreActions}：${notebook.title}`,
+      }, '⋯');
+      this.dropdowns.push(attachDropdown(more, () => [
+        {
+          key: 'create-child',
+          label: WORKSPACE_TEXT.newChildNotebook,
+          onSelect: () => this.actions.onCreate(notebook),
+        },
+        {
+          key: 'rename',
+          label: WORKSPACE_TEXT.renameNotebook,
+          onSelect: () => this.actions.onRename(notebook),
+        },
+        {
+          key: 'move',
+          label: WORKSPACE_TEXT.moveNotebook,
+          onSelect: () => this.actions.onMove(notebook),
+        },
+        {
+          key: 'delete',
+          label: WORKSPACE_TEXT.deleteNotebook,
+          danger: true,
+          onSelect: () => this.actions.onDelete(notebook),
+        },
+      ]));
+      row.appendChild(more);
+    }
+    return row;
+  }
+
+  private destroyDropdowns(): void {
+    for (const dropdown of this.dropdowns) dropdown.destroy();
+    this.dropdowns = [];
+  }
+}
+
+function readExpanded(): Set<string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(EXPANDED_STORAGE_KEY) ?? '[]');
+    if (Array.isArray(value)) {
+      return new Set(value.filter((item): item is string => typeof item === 'string'));
+    }
+  } catch {
+    // 本地展开状态损坏时回退为全部折叠，不影响服务端数据。
+  }
+  return new Set();
+}
+
+function writeExpanded(expanded: Set<string>): void {
+  localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify([...expanded]));
+}
