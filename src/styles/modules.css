@@ -1,0 +1,470 @@
+/* Todo、导入和匿名分享模块 */
+
+.module-back-header {
+  padding: var(--space-3) var(--space-4);
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+/* Todo */
+.todo-page {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  background: var(--bg-app);
+}
+
+.todo-page > .module-back-header {
+  grid-column: 1 / -1;
+}
+
+.todo-sidebar {
+  min-height: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.todo-page:has(> .module-back-header) {
+  grid-template-columns: 280px minmax(0, 1fr);
+}
+
+.todo-page:has(> .module-back-header) .todo-sidebar,
+.todo-page:has(> .module-back-header) .todo-content {
+  min-height: 0;
+}
+
+.todo-sidebar-head,
+.todo-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.todo-sidebar-title,
+.todo-list-title {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+}
+
+.todo-add-folder {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.todo-content {
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.todo-filters {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.todo-select {
+  max-width: 160px;
+}
+
+.todo-loading,
+.todo-empty {
+  padding: var(--space-5);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.todo-list {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+.todo-folder-tree {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2);
+}
+
+.todo-folder-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-left: calc(var(--todo-tree-depth, 0) * 14px);
+  border-radius: var(--radius-sm);
+}
+
+.todo-folder-row:hover,
+.todo-folder-row.is-selected {
+  background: var(--bg-subtle);
+}
+
+.todo-folder-row.is-selected {
+  color: var(--c-primary);
+}
+
+.todo-folder-shortcut,
+.todo-folder-select {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.todo-folder-shortcut {
+  width: 100%;
+}
+
+.todo-folder-toggle,
+.todo-folder-spacer {
+  width: 24px;
+  flex: 0 0 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.todo-folder-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-folder-count {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.todo-folder-more {
+  width: 26px;
+  padding: var(--space-1);
+  border: none;
+  background: transparent;
+}
+
+.todo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+}
+
+.todo-check {
+  margin-top: 5px;
+  flex: 0 0 auto;
+}
+
+.todo-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.todo-title {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.todo-item.is-done .todo-title,
+.todo-item.is-done .todo-note {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}
+
+.todo-note {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+}
+
+.todo-meta {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-top: var(--space-2);
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.todo-folder-badge,
+.todo-priority {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.todo-priority-3,
+.todo-due.is-overdue {
+  color: var(--c-danger);
+}
+
+.todo-priority-2 {
+  color: var(--c-warning);
+}
+
+.todo-actions {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.todo-action {
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.todo-delete {
+  color: var(--c-danger);
+}
+
+.todo-form,
+.todo-form-grid {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.todo-form-grid {
+  grid-template-columns: 1fr 1fr;
+}
+
+.todo-form-field,
+.todo-form-label {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.todo-form-error {
+  color: var(--c-danger);
+}
+
+.todo-note-input {
+  min-height: 120px;
+  resize: vertical;
+}
+
+/* 导入 */
+.import-view {
+  height: 100%;
+  overflow-y: auto;
+  background: var(--bg-app);
+}
+
+.import-form,
+.import-report {
+  max-width: 900px;
+  margin: var(--space-5) auto;
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.import-form label {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.import-report:empty {
+  display: none;
+}
+
+.import-failed-image-list,
+.import-skipped-list,
+.imported-note-list {
+  display: grid;
+  gap: var(--space-2);
+  padding-left: var(--space-5);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* 匿名分享 */
+.share-view,
+.share-view-gate {
+  min-height: 100%;
+  background: var(--bg-app);
+}
+
+.share-view-topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.share-readonly-badge {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--c-primary-weak);
+  color: var(--c-primary);
+  font-size: 11px;
+}
+
+.share-print-button {
+  margin-left: auto;
+}
+
+.share-view-gate {
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+}
+
+.share-view-gate-card {
+  width: min(100%, 480px);
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.share-password-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.share-view-article,
+.share-content-article {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: var(--space-5);
+}
+
+.share-content-title {
+  margin-bottom: var(--space-2);
+}
+
+.share-notebook-layout {
+  height: calc(100vh - 58px);
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+}
+
+.share-notebook-tree {
+  overflow-y: auto;
+  padding: var(--space-4);
+  border-right: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.share-notebook-reading {
+  overflow-y: auto;
+}
+
+.share-tree-notes {
+  display: grid;
+  gap: var(--space-1);
+  padding-left: var(--space-4);
+  list-style: none;
+}
+
+.share-tree-note {
+  width: 100%;
+  padding: var(--space-2);
+  border: none;
+  background: transparent;
+  color: var(--text-subtle);
+  text-align: left;
+}
+
+.share-tree-note.active {
+  border-radius: var(--radius-sm);
+  background: var(--c-primary-weak);
+  color: var(--c-primary);
+}
+
+.share-note-content {
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.share-note-content img {
+  max-width: 100%;
+}
+
+.share-note-content pre {
+  overflow-x: auto;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.share-note-content table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.share-note-content th,
+.share-note-content td {
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+}
+
+@media (max-width: 760px) {
+  .todo-page:has(> .module-back-header),
+  .share-notebook-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .todo-sidebar {
+    max-height: 280px;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .todo-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .share-notebook-tree {
+    max-height: 260px;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+@media print {
+  .share-view-topbar,
+  .share-notebook-tree {
+    display: none;
+  }
+
+  .share-notebook-layout {
+    display: block;
+    height: auto;
+  }
+
+  .share-content-article {
+    max-width: none;
+    padding: 0;
+  }
+}

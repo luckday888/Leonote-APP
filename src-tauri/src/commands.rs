@@ -9,16 +9,21 @@ use crate::error::{ClientError, SerializableError};
 use crate::state::AppState;
 
 pub mod account;
+pub mod admin;
 pub mod export;
 pub mod files;
 pub mod history;
+pub mod import;
+pub mod mindmaps;
 pub mod notebooks;
 pub mod notes;
 pub mod preferences;
 pub mod search;
 pub mod shares;
+pub mod share_view;
 pub mod sync;
 pub mod tags;
+pub mod todos;
 pub mod trash;
 
 /// 会话状态 DTO（暴露给前端的最小会话信息，绝不含令牌）

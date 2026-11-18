@@ -14,14 +14,18 @@ use tokio::sync::RwLock;
 use crate::error::{ClientError, ServerErrorBody};
 
 pub mod account;
+pub mod admin;
 pub mod export;
 pub mod history;
+pub mod mindmaps;
 pub mod notebooks;
 pub mod notes;
 pub mod preferences;
 pub mod search;
 pub mod shares;
+pub mod share_view;
 pub mod tags;
+pub mod todos;
 pub mod trash;
 
 /// 401 刷新钩子：命中 401 时由 api 层调用，成功后返回新的 access token；

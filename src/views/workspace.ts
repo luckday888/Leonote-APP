@@ -55,7 +55,7 @@ import {
 import { setSession, navigate } from '../router';
 import { el, clear } from '../core/dom';
 import { errorText, WORKSPACE_TEXT } from '../core/messages';
-import { attachDropdown, type Dropdown } from '../components/dropdown';
+import { attachDropdown, type Dropdown, type MenuItem } from '../components/dropdown';
 import { openModal, openConfirm } from '../components/modal';
 import { NotebookTreeView } from '../components/tree';
 import { NoteListView } from '../components/note-list';
@@ -101,18 +101,18 @@ function userMenu(session: SessionInfo, beforeLogout: () => Promise<boolean>): H
   const btn = el('button', { class: 'user-menu-btn', 'aria-label': '用户菜单' });
   btn.textContent = session.user?.username || '未登录';
 
-  const dd = attachDropdown(btn, () => [
-    {
-      key: 'preferences',
-      label: '个人偏好',
-      onSelect: () => navigate('/preferences'),
-    },
-    {
-      key: 'account',
-      label: '账号与安全',
-      onSelect: () => navigate('/account'),
-    },
-    {
+  const dd = attachDropdown(btn, () => {
+    const items: MenuItem[] = [
+      { key: 'todos', label: 'Todo 清单', onSelect: () => navigate('/todos') },
+      { key: 'mindmaps', label: '思维导图', onSelect: () => navigate('/mindmaps') },
+      { key: 'import', label: '导入笔记', onSelect: () => navigate('/import') },
+      { key: 'preferences', label: '个人偏好', onSelect: () => navigate('/preferences') },
+      { key: 'account', label: '账号与安全', onSelect: () => navigate('/account') },
+    ];
+    if (session.user?.is_admin) {
+      items.push({ key: 'admin', label: '管理后台', onSelect: () => navigate('/admin') });
+    }
+    items.push({
       key: 'logout',
       label: '退出登录',
       danger: true,
@@ -127,8 +127,9 @@ function userMenu(session: SessionInfo, beforeLogout: () => Promise<boolean>): H
           toast('已退出登录', 'success');
         })();
       },
-    },
-  ]);
+    });
+    return items;
+  });
   void dd;
   return btn;
 }

@@ -12,6 +12,7 @@ import './styles/components.css';
 import './styles/auth.css';
 import './styles/workspace.css';
 import './styles/settings.css';
+import './styles/modules.css';
 
 // 主题防闪烁：在首帧渲染前根据偏好/系统设置 data-theme
 applyTheme();

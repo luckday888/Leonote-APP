@@ -6,6 +6,11 @@ import { renderLogin } from './views/login';
 import { renderWorkspace } from './views/workspace';
 import { renderAccount } from './views/account';
 import { renderPreferences } from './views/preferences';
+import { renderTodos } from './views/todos';
+import { renderMindmaps } from './views/mindmaps';
+import { renderAdmin } from './views/admin';
+import { renderShareView } from './views/share-view';
+import { renderImport } from './views/import';
 import { notebookTree } from './ipc/notebooks';
 import { setTheme } from './core/theme';
 import { clear, el } from './core/dom';
@@ -37,7 +42,9 @@ function parseHash(): { path: string; query: URLSearchParams } {
 /** 渲染当前 hash 对应视图 */
 function render(): void {
   const { path } = parseHash();
-  const handler = routes.get(path) ?? routes.get('/');
+  const handler = routes.get(path)
+    ?? (path.startsWith('/s/') ? routes.get('/share') : undefined)
+    ?? routes.get('/');
   viewCleanup?.();
   viewCleanup = handler ? (handler() ?? undefined) : undefined;
 }
@@ -123,6 +130,64 @@ export function initRouter(session: SessionInfo): void {
     };
   });
 
+  register('/todos', () => {
+    if (!currentSession.logged_in) {
+      renderLogin(root, currentSession);
+      return;
+    }
+    const cleanup = renderTodos(root, { onError: () => undefined });
+    prependBack(root, '.todo-page');
+    return cleanup;
+  });
+
+  register('/mindmaps', () => {
+    if (!currentSession.logged_in) {
+      renderLogin(root, currentSession);
+      return;
+    }
+    return renderMindmaps(root, {
+      onExit: () => navigate('/'),
+      onError: () => undefined,
+    });
+  });
+
+  register('/admin', () => {
+    if (!currentSession.logged_in) {
+      renderLogin(root, currentSession);
+      return;
+    }
+    if (!currentSession.user?.is_admin) {
+      clear(root);
+      const message = el('p', { class: 'error settings-error' }, '当前账号没有管理后台权限');
+      const back = el('button', { type: 'button' }, '返回工作台');
+      back.addEventListener('click', () => navigate('/'));
+      root.append(back, message);
+      return;
+    }
+    return renderAdmin(root, {
+      onExit: () => navigate('/'),
+      onReloginRequired: () => {
+        window.location.hash = '/';
+        setSession({ logged_in: false, server_url: currentSession.server_url, user: null });
+      },
+    });
+  });
+
+  register('/share', () => {
+    const { path, query } = parseHash();
+    const share = query.get('token') || (path.startsWith('/s/') ? path.slice(3) : '');
+    return renderShareView(root, share, { serverUrl: currentSession.server_url });
+  });
+
+  register('/import', () => {
+    if (!currentSession.logged_in) {
+      renderLogin(root, currentSession);
+      return;
+    }
+    renderImport(root, { onComplete: () => undefined });
+    prependBack(root, '.import-view');
+  });
+
   // 监听 hash 变化
   window.addEventListener('hashchange', render);
   render();
@@ -147,4 +212,14 @@ export function navigate(path: string): void {
 /** 获取当前会话 */
 export function getSession(): SessionInfo {
   return currentSession;
+}
+
+function prependBack(root: HTMLElement, selector: string): void {
+  const page = root.querySelector(selector);
+  if (!page) return;
+  const header = el('header', { class: 'settings-header module-back-header' });
+  const back = el('button', { type: 'button' }, '← 返回工作台');
+  back.addEventListener('click', () => navigate('/'));
+  header.appendChild(back);
+  page.prepend(header);
 }
