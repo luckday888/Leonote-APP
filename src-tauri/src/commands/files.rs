@@ -1,23 +1,23 @@
-// 文件 IPC：自定义协议地址与图片上传，附件和导出在此模块扩展
+// 文件 IPC：图片、附件与头像先落 pending，经 FIFO 上传并换绑正式文件 PID
 
 use serde::Deserialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 
-use crate::error::SerializableError;
+use crate::db::{self, FileRecord, NewOutboundOp, NewPendingUpload};
+use crate::error::{ClientError, SerializableError};
 use crate::files::FileMetadata;
 use crate::state::AppState;
+use crate::sync::outbound::new_temp_pid;
 
 const IMAGE_MAX_BYTES: usize = 10 * 1024 * 1024;
 const ATTACHMENT_MAX_BYTES: usize = 100 * 1024 * 1024;
 const AVATAR_MAX_BYTES: usize = 2 * 1024 * 1024;
 
-/// 文件 PID 请求
 #[derive(Debug, Deserialize)]
 pub struct FilePidRequest {
     pub pid: String,
 }
 
-/// 图片上传请求，正文粘贴图片经前端转为字节数组
 #[derive(Debug, Deserialize)]
 pub struct UploadImageRequest {
     pub file_name: String,
@@ -27,7 +27,6 @@ pub struct UploadImageRequest {
     pub note_pid: Option<String>,
 }
 
-/// 普通附件上传请求
 #[derive(Debug, Deserialize)]
 pub struct UploadAttachmentRequest {
     pub file_name: String,
@@ -36,7 +35,6 @@ pub struct UploadAttachmentRequest {
     pub note_pid: String,
 }
 
-/// 头像上传请求
 #[derive(Debug, Deserialize)]
 pub struct UploadAvatarRequest {
     pub file_name: String,
@@ -44,30 +42,26 @@ pub struct UploadAvatarRequest {
     pub bytes: Vec<u8>,
 }
 
-/// 下载保存请求，目标路径来自系统保存对话框
 #[derive(Debug, Deserialize)]
 pub struct DownloadFileRequest {
     pub pid: String,
     pub destination: String,
 }
 
-/// 下载结果
 #[derive(Debug, serde::Serialize)]
 pub struct DownloadFileResult {
     pub bytes: u64,
     pub destination: String,
 }
 
-/// 返回仅限 pid 的本地文件协议地址
 #[tauri::command]
 pub fn file_url(req: FilePidRequest) -> Result<String, SerializableError> {
     crate::files::file_protocol_url(&req.pid).map_err(|e| e.to_serializable())
 }
 
-/// 上传内嵌图片，对应 POST /files/images
 #[tauri::command]
 pub async fn upload_image(
-    app: tauri::AppHandle,
+    app: AppHandle,
     state: State<'_, AppState>,
     req: UploadImageRequest,
 ) -> Result<FileMetadata, SerializableError> {
@@ -89,42 +83,24 @@ pub async fn upload_image(
             "图片类型不被允许",
         ));
     }
-    if let Some(pid) = &req.note_pid {
-        crate::files::validate_pid(pid).map_err(|e| e.to_serializable())?;
-    }
-    let pending = crate::files::write_pending(&app, &req.file_name, &req.bytes)
-        .map_err(|e| e.to_serializable())?;
-    let extra = req
-        .note_pid
-        .as_ref()
-        .map(|pid| vec![("note_pid".to_string(), pid.clone())])
-        .unwrap_or_default();
-    let result = state
-        .api
-        .upload_multipart::<FileMetadata>(
-            "/files/images",
-            "file",
-            &req.file_name,
-            req.bytes,
-            &req.mime,
-            &extra,
-        )
-        .await;
-    let mut metadata = result.map_err(|e| e.to_serializable())?;
-    metadata.note_pid = req.note_pid;
-    crate::files::cache_upload_metadata(&app, &metadata).map_err(|e| e.to_serializable())?;
-    let _ = std::fs::remove_file(pending);
-    Ok(metadata)
+    enqueue_upload(
+        &app,
+        &state,
+        "image",
+        &req.file_name,
+        &req.mime,
+        &req.bytes,
+        req.note_pid,
+    )
+    .await
 }
 
-/// 上传普通附件，对应 POST /files/attachments
 #[tauri::command]
 pub async fn upload_attachment(
-    app: tauri::AppHandle,
+    app: AppHandle,
     state: State<'_, AppState>,
     req: UploadAttachmentRequest,
 ) -> Result<FileMetadata, SerializableError> {
-    crate::files::validate_pid(&req.note_pid).map_err(|e| e.to_serializable())?;
     if req.bytes.is_empty() {
         return Err(SerializableError::new("VALIDATION_FAILED", "附件内容为空"));
     }
@@ -139,30 +115,21 @@ pub async fn upload_attachment(
     } else {
         &req.mime
     };
-    let pending = crate::files::write_pending(&app, &req.file_name, &req.bytes)
-        .map_err(|e| e.to_serializable())?;
-    let result = state
-        .api
-        .upload_multipart::<FileMetadata>(
-            "/files/attachments",
-            "file",
-            &req.file_name,
-            req.bytes,
-            mime,
-            &[("note_pid".to_string(), req.note_pid.clone())],
-        )
-        .await;
-    let mut metadata = result.map_err(|e| e.to_serializable())?;
-    metadata.note_pid = Some(req.note_pid);
-    crate::files::cache_upload_metadata(&app, &metadata).map_err(|e| e.to_serializable())?;
-    let _ = std::fs::remove_file(pending);
-    Ok(metadata)
+    enqueue_upload(
+        &app,
+        &state,
+        "attachment",
+        &req.file_name,
+        mime,
+        &req.bytes,
+        Some(req.note_pid),
+    )
+    .await
 }
 
-/// 上传头像，对应 POST /me/avatar，独立 2MB 限额
 #[tauri::command]
 pub async fn upload_avatar(
-    app: tauri::AppHandle,
+    app: AppHandle,
     state: State<'_, AppState>,
     req: UploadAvatarRequest,
 ) -> Result<FileMetadata, SerializableError> {
@@ -178,26 +145,107 @@ pub async fn upload_avatar(
             "头像图片类型不被允许",
         ));
     }
-    let pending = crate::files::write_pending(&app, &req.file_name, &req.bytes)
-        .map_err(|e| e.to_serializable())?;
-    let result = state
-        .api
-        .upload_multipart::<FileMetadata>(
-            "/me/avatar",
-            "file",
-            &req.file_name,
-            req.bytes,
-            &req.mime,
-            &[],
-        )
-        .await;
-    let metadata = result.map_err(|e| e.to_serializable())?;
-    crate::files::cache_upload_metadata(&app, &metadata).map_err(|e| e.to_serializable())?;
-    let _ = std::fs::remove_file(pending);
-    Ok(metadata)
+    enqueue_upload(
+        &app,
+        &state,
+        "avatar",
+        &req.file_name,
+        &req.mime,
+        &req.bytes,
+        None,
+    )
+    .await
 }
 
-/// 流式下载文件到用户选择的目标路径
+async fn enqueue_upload(
+    app: &AppHandle,
+    state: &AppState,
+    kind: &str,
+    file_name: &str,
+    mime: &str,
+    bytes: &[u8],
+    note_pid: Option<String>,
+) -> Result<FileMetadata, SerializableError> {
+    if let Some(pid) = note_pid.as_deref() {
+        crate::files::validate_pid(pid).map_err(|error| error.to_serializable())?;
+    }
+    let pending = crate::files::write_pending(app, file_name, bytes)
+        .map_err(|error| error.to_serializable())?;
+    let pid = new_temp_pid();
+    let created_at = chrono::Utc::now().to_rfc3339();
+    let local_path = pending.to_string_lossy().to_string();
+    let operation = match kind {
+        "image" => "file_upload_image",
+        "attachment" => "file_upload_attachment",
+        _ => "file_upload_avatar",
+    };
+    let result = state.sync.store().with_connection(|conn| {
+        db::with_transaction(conn, |tx| {
+            db::file_upsert(
+                tx,
+                &FileRecord {
+                    pid: pid.clone(),
+                    kind: kind.to_string(),
+                    note_pid: note_pid.clone(),
+                    original_name: file_name.to_string(),
+                    mime: mime.to_string(),
+                    size_bytes: bytes.len() as i64,
+                    local_path: Some(local_path.clone()),
+                    cached_at: Some(created_at.clone()),
+                },
+            )?;
+            let pending_id = db::pending_upload_enqueue(
+                tx,
+                &NewPendingUpload {
+                    kind: kind.to_string(),
+                    note_temp_pid: note_pid.clone(),
+                    local_path: local_path.clone(),
+                    original_name: file_name.to_string(),
+                    mime: mime.to_string(),
+                    created_at: created_at.clone(),
+                },
+            )?;
+            db::pending_upload_bind_file(tx, pending_id, &pid)?;
+            db::outbound_enqueue(
+                tx,
+                &NewOutboundOp {
+                    op_type: operation.to_string(),
+                    object_type: "file".to_string(),
+                    temp_pid: Some(pid.clone()),
+                    ref_pid: note_pid.clone(),
+                    base_version: None,
+                    payload: serde_json::json!({
+                        "pending_id": pending_id,
+                        "local_path": local_path,
+                        "original_name": file_name,
+                        "mime": mime,
+                        "note_pid": note_pid,
+                    })
+                    .to_string(),
+                    created_at: created_at.clone(),
+                },
+            )?;
+            Ok(())
+        })
+    });
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&pending);
+        return Err(error.to_serializable());
+    }
+    super::sync::wake_sync(app);
+    Ok(FileMetadata {
+        url: crate::files::file_protocol_url(&pid).map_err(|error| error.to_serializable())?,
+        pid,
+        kind: kind.to_string(),
+        original_name: file_name.to_string(),
+        mime: mime.to_string(),
+        size_bytes: bytes.len() as u64,
+        width_px: None,
+        height_px: None,
+        note_pid,
+    })
+}
+
 #[tauri::command]
 pub async fn download_file(
     state: State<'_, AppState>,
@@ -217,11 +265,29 @@ pub async fn download_file(
             "保存目标是目录",
         ));
     }
-    let bytes = state
-        .api
-        .download_to_file(&format!("/files/{}?download=1", req.pid), &destination)
-        .await
-        .map_err(|e| e.to_serializable())?;
+    let local = state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            let pid = db::pid_map_resolve(conn, &req.pid)?;
+            Ok(db::file_get(conn, &pid)?.and_then(|file| file.local_path))
+        })
+        .map_err(|error| error.to_serializable())?;
+    let bytes = if let Some(path) = local.filter(|path| std::path::Path::new(path).is_file()) {
+        std::fs::copy(&path, &destination)
+            .map_err(|error| ClientError::Storage(error.to_string()).to_serializable())?
+    } else {
+        let pid = state
+            .sync
+            .store()
+            .with_connection(|conn| db::pid_map_resolve(conn, &req.pid))
+            .map_err(|error| error.to_serializable())?;
+        state
+            .api
+            .download_to_file(&format!("/files/{pid}?download=1"), &destination)
+            .await
+            .map_err(|e| e.to_serializable())?
+    };
     Ok(DownloadFileResult {
         bytes,
         destination: req.destination,

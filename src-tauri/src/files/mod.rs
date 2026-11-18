@@ -86,6 +86,31 @@ pub async fn resolve_file(app: &tauri::AppHandle, pid: &str) -> Result<CachedFil
     }
 
     let state = app.state::<AppState>();
+    let local = state.sync.store().with_connection(|conn| {
+        let resolved = crate::db::pid_map_resolve(conn, pid)?;
+        crate::db::file_get(conn, &resolved)
+    })?;
+    if let Some(metadata) = local {
+        if let Some(path) = metadata.local_path.map(PathBuf::from) {
+            let allowed = path.starts_with(app_dir(app, PENDING_DIR)?)
+                || path.starts_with(app_dir(app, CACHE_DIR)?);
+            if allowed && path.is_file() {
+                return Ok(CachedFile {
+                    bytes: std::fs::read(path).map_err(storage_err)?,
+                    mime: metadata.mime,
+                });
+            }
+        }
+    }
+    if pid.starts_with("t_") {
+        return Err(ClientError::Server {
+            code: "NOT_FOUND".to_string(),
+            message: "待上传文件不存在".to_string(),
+            fields: None,
+            request_id: None,
+        });
+    }
+
     let (bytes, headers) = state
         .api
         .get_bytes_with_headers(&format!("/files/{pid}"))
@@ -144,11 +169,12 @@ fn replace_file_prefix(content: &str, prefix: &str, replacement: &str) -> String
     while let Some(index) = rest.find(prefix) {
         output.push_str(&rest[..index]);
         let after = &rest[index + prefix.len()..];
-        let pid: String = after.chars().take(26).collect();
-        if pid.len() == 26 && pid.chars().all(|c| c.is_ascii_alphanumeric()) {
+        let pid_len = if after.starts_with("t_") { 28 } else { 26 };
+        let pid: String = after.chars().take(pid_len).collect();
+        if validate_pid(&pid).is_ok() {
             output.push_str(replacement);
             output.push_str(&pid);
-            rest = &after[26..];
+            rest = &after[pid_len..];
         } else {
             output.push_str(prefix);
             rest = after;
@@ -168,6 +194,18 @@ pub fn cache_upload_metadata(
     std::fs::create_dir_all(&dir).map_err(storage_err)?;
     let bytes = serde_json::to_vec(metadata).map_err(|e| ClientError::Storage(e.to_string()))?;
     std::fs::write(dir.join(format!("{}.json", metadata.pid)), bytes).map_err(storage_err)
+}
+
+/// 换账号或换服务器且用户确认后，清空文件缓存与待上传本体
+pub fn clear_local_data(app: &tauri::AppHandle) -> Result<(), ClientError> {
+    for relative in [CACHE_DIR, PENDING_DIR] {
+        let dir = app_dir(app, relative)?;
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(storage_err)?;
+        }
+        std::fs::create_dir_all(&dir).map_err(storage_err)?;
+    }
+    Ok(())
 }
 
 fn app_dir(app: &tauri::AppHandle, relative: &str) -> Result<PathBuf, ClientError> {
@@ -194,9 +232,13 @@ fn content_disposition_name(headers: &reqwest::header::HeaderMap) -> Option<Stri
         .map(|name| name.trim_end_matches(';').to_string())
 }
 
-/// 协议与缓存只接受 26 位字母数字 PID，路径和查询注入一律拒绝
+/// 协议与缓存只接受正式 PID 或 t_ 临时 PID，路径和查询注入一律拒绝
 pub fn validate_pid(pid: &str) -> Result<(), ClientError> {
-    if pid.len() == 26 && pid.chars().all(|c| c.is_ascii_alphanumeric()) {
+    let server_pid = pid.len() == 26 && pid.chars().all(|c| c.is_ascii_alphanumeric());
+    let temp_pid = pid.starts_with("t_")
+        && pid.len() == 28
+        && pid[2..].chars().all(|c| c.is_ascii_alphanumeric());
+    if server_pid || temp_pid {
         return Ok(());
     }
     Err(ClientError::Server {
