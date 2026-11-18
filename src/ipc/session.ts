@@ -22,6 +22,6 @@ export function appInit(): Promise<SessionInfo> {
 }
 
 /** 配置服务器地址 */
-export function configureServer(base_url: string): Promise<SessionInfo> {
-  return call<SessionInfo>('configure_server', { req: { base_url } });
+export function configureServer(base_url: string, confirm_clear = false): Promise<SessionInfo> {
+  return call<SessionInfo>('configure_server', { req: { base_url, confirm_clear } });
 }

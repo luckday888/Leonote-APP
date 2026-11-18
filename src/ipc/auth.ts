@@ -13,6 +13,7 @@ export interface LoginParams {
   totp_code?: string;
   recovery_code?: string;
   device_id?: string;
+  confirm_clear?: boolean;
 }
 
 /** 注册参数 */
@@ -20,6 +21,7 @@ export interface RegisterParams {
   email: string;
   username: string;
   password: string;
+  confirm_clear?: boolean;
 }
 
 /** 验证码数据 */

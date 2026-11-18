@@ -61,6 +61,10 @@ import { NotebookTreeView } from '../components/tree';
 import { NoteListView } from '../components/note-list';
 import { NoteEditor } from '../components/note-editor';
 import { openConflictDialog } from '../components/conflict-dialog';
+import { ConflictCenter } from '../components/conflict-center';
+import { SyncStatusBadge } from '../components/sync-status';
+import { conflictsList, conflictResolve, syncNow, syncStatus, searchLocal } from '../ipc/sync';
+import { onSyncEvent } from '../core/events';
 import { attachPaneResizer } from '../components/pane-resizer';
 import { toast } from '../components/toast';
 import { getStoredTheme, setTheme, type Theme } from '../core/theme';
@@ -126,11 +130,15 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   });
   const newNoteButton = el('button', { class: 'primary' }, '新建笔记');
   const exportBatchButton = el('button', {}, '导出');
+  const conflictButton = el('button', { class: 'topbar-icon-btn' }, '冲突中心');
+  const syncHost = el('div', { class: 'sync-host' });
   topbar.append(
     logo,
     search,
     newNoteButton,
     exportBatchButton,
+    conflictButton,
+    syncHost,
     themeMenu(),
     userMenu(session, async () => !activeEditor || activeEditor.flush()),
   );
@@ -200,6 +208,9 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   let editorSequence = 0;
   let activeEditor: NoteEditor | null = null;
   let activeNotePid: string | null = null;
+  let activeConflictCenter: ConflictCenter | null = null;
+  let syncBadge: SyncStatusBadge | null = null;
+  let syncRefreshTimer: number | undefined;
   let nextCursor: string | undefined;
   let notesSort = readNotesSort();
   const pageSize = readPageSize();
@@ -546,7 +557,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     nextCursor = undefined;
     noteList.setLoading();
     try {
-      const result = await searchOnline({
+      const result = await searchWithOfflineFallback({
         query: searchQuery,
         scope: searchScope,
         notebookPid: searchScope === 'notebook' ? (selectedPid ?? undefined) : undefined,
@@ -599,7 +610,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     const cursor = nextCursor;
     try {
       if (searchQuery) {
-        const result = await searchOnline({
+        const result = await searchWithOfflineFallback({
           query: searchQuery,
           scope: searchScope,
           notebookPid: searchScope === 'notebook' ? (selectedPid ?? undefined) : undefined,
@@ -1097,8 +1108,51 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     storageKey: 'leonote.pane.list-width',
     ariaLabel: '调整笔记列表栏宽度',
   });
+  const openConflictCenter = (): void => {
+    if (activeConflictCenter) return;
+    const host = el('div');
+    let center: ConflictCenter | null = null;
+    openModal({
+      title: '同步冲突',
+      content: host,
+      onClose: () => {
+        center?.destroy();
+        activeConflictCenter = null;
+      },
+    });
+    center = new ConflictCenter({
+      onList: conflictsList,
+      onResolve: async (id, resolution) => {
+        await conflictResolve(id, resolution);
+        await refreshTree();
+      },
+      onError: showError,
+    });
+    activeConflictCenter = center;
+    host.appendChild(center.element);
+  };
+  conflictButton.addEventListener('click', openConflictCenter);
+
+  syncBadge = new SyncStatusBadge({
+    onSyncNow: async () => {
+      const result = await syncNow();
+      await Promise.all([refreshTree(), loadTags()]);
+      return result;
+    },
+    onError: showError,
+  });
+  syncHost.appendChild(syncBadge.element);
+  void syncStatus().then((status) => syncBadge?.update(status)).catch(showError);
+  const unsubscribeSync = onSyncEvent(() => {
+    window.clearTimeout(syncRefreshTimer);
+    syncRefreshTimer = window.setTimeout(() => {
+      void Promise.all([refreshTree(), loadTags()]);
+    }, 300);
+  }, showError);
+
   void loadTags();
   void refreshTree();
+  void syncNow().then(() => refreshTree()).catch(showError);
 
   const beforeUnload = (event: BeforeUnloadEvent): void => {
     if (activeEditor?.hasUnsavedChanges()) {
@@ -1107,9 +1161,17 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     }
   };
   window.addEventListener('beforeunload', beforeUnload);
+  const handleOnline = (): void => {
+    void syncNow().then(() => refreshTree()).catch(showError);
+  };
+  const handleOffline = (): void => syncBadge?.markOffline();
+  window.addEventListener('online', handleOnline);
+  window.addEventListener('offline', handleOffline);
 
   return () => {
     window.removeEventListener('beforeunload', beforeUnload);
+    window.removeEventListener('online', handleOnline);
+    window.removeEventListener('offline', handleOffline);
     editorSequence += 1;
     listSequence += 1;
     tree.destroy();
@@ -1119,6 +1181,10 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     listResizer.destroy();
     exportDropdown.destroy();
     sortDropdown.destroy();
+    unsubscribeSync();
+    syncBadge?.destroy();
+    activeConflictCenter?.destroy();
+    window.clearTimeout(syncRefreshTimer);
     window.clearInterval(exportPoll);
     if (activeEditor) void activeEditor.destroy();
   };
@@ -1267,6 +1333,18 @@ function trashTypeLabel(kind: TrashKind): string {
     mindmap_folder: '导图文件夹',
   };
   return labels[kind];
+}
+
+async function searchWithOfflineFallback(
+  input: Parameters<typeof searchOnline>[0],
+): ReturnType<typeof searchOnline> {
+  try {
+    if (!navigator.onLine) throw { code: 'NETWORK_OFFLINE' } as ClientError;
+    return await searchOnline(input);
+  } catch (error) {
+    if ((error as ClientError).code !== 'NETWORK_OFFLINE') throw error;
+    return searchLocal({ ...input, limit: 50 });
+  }
 }
 
 function readNotesSort(): NotesSort {

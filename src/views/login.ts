@@ -16,6 +16,7 @@ import {
 } from '../ipc/auth';
 import { errorText } from '../core/messages';
 import { el, clear } from '../core/dom';
+import { openConfirm } from '../components/modal';
 
 /** 表单字段标签 */
 function field(label: string, input: HTMLElement): HTMLElement {
@@ -187,30 +188,44 @@ function loginForm(): HTMLElement {
     const twoFactor = totpInput.value.trim();
     const usesRecoveryCode = twoFactor.includes('-');
 
-    try {
-      const session = await login({
-        email: email.value.trim(),
-        password: password.value,
-        captcha_id: captchaData?.captcha_id,
-        captcha_code: captchaInput.value.trim() || undefined,
-        totp_code: twoFactor && !usesRecoveryCode ? twoFactor : undefined,
-        recovery_code: usesRecoveryCode ? twoFactor : undefined,
-      });
-      // 登录成功：更新会话并进入工作台
-      setSession(session);
-    } catch (ex) {
-      const e2 = ex as { code: string; message: string };
-      err.textContent = errorText(e2);
-      if (e2.code === 'CAPTCHA_REQUIRED' || e2.code === 'RATE_LIMITED') {
-        await loadCaptcha();
+    const attempt = async (confirmClear: boolean): Promise<void> => {
+      submitBtn.disabled = true;
+      try {
+        const session = await login({
+          email: email.value.trim(),
+          password: password.value,
+          captcha_id: captchaData?.captcha_id,
+          captcha_code: captchaInput.value.trim() || undefined,
+          totp_code: twoFactor && !usesRecoveryCode ? twoFactor : undefined,
+          recovery_code: usesRecoveryCode ? twoFactor : undefined,
+          confirm_clear: confirmClear,
+        });
+        setSession(session);
+      } catch (ex) {
+        const e2 = ex as { code: string; message: string };
+        if (e2.code === 'ACCOUNT_CHANGE_CONFIRM_REQUIRED' && !confirmClear) {
+          openConfirm({
+            title: '切换本地账号',
+            message: '新账号与原账号不同。继续将清空原账号的本地笔记、待同步修改和文件缓存，此操作不可撤销。',
+            confirmText: '清空并登录',
+            danger: true,
+            onConfirm: () => void attempt(true),
+          });
+          return;
+        }
+        err.textContent = errorText(e2);
+        if (e2.code === 'CAPTCHA_REQUIRED' || e2.code === 'RATE_LIMITED') {
+          await loadCaptcha();
+        }
+        if (e2.code === 'TOTP_REQUIRED') {
+          totpRow.removeAttribute('hidden');
+          totpInput.focus();
+        }
+      } finally {
+        submitBtn.disabled = false;
       }
-      if (e2.code === 'TOTP_REQUIRED') {
-        totpRow.removeAttribute('hidden');
-        totpInput.focus();
-      }
-    } finally {
-      submitBtn.disabled = false;
-    }
+    };
+    await attempt(false);
   });
 
   form.append(
@@ -242,18 +257,34 @@ function registerForm(): HTMLElement {
       return;
     }
     submitBtn.disabled = true;
-    try {
-      const session = await register({
-        email: email.value.trim(),
-        username: username.value.trim(),
-        password: password.value,
-      });
-      setSession(session);
-    } catch (ex) {
-      err.textContent = errorText(ex as { code: string; message: string });
-    } finally {
-      submitBtn.disabled = false;
-    }
+    const attempt = async (confirmClear: boolean): Promise<void> => {
+      submitBtn.disabled = true;
+      try {
+        const session = await register({
+          email: email.value.trim(),
+          username: username.value.trim(),
+          password: password.value,
+          confirm_clear: confirmClear,
+        });
+        setSession(session);
+      } catch (ex) {
+        const e2 = ex as { code: string; message: string };
+        if (e2.code === 'ACCOUNT_CHANGE_CONFIRM_REQUIRED' && !confirmClear) {
+          openConfirm({
+            title: '切换本地账号',
+            message: '继续注册并登录将清空原账号的本地笔记、待同步修改和文件缓存，此操作不可撤销。',
+            confirmText: '清空并注册',
+            danger: true,
+            onConfirm: () => void attempt(true),
+          });
+          return;
+        }
+        err.textContent = errorText(e2);
+      } finally {
+        submitBtn.disabled = false;
+      }
+    };
+    await attempt(false);
   });
 
   form.append(
