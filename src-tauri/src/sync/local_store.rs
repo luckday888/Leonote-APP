@@ -497,7 +497,11 @@ impl BootstrapStore for LocalStore {
                     apply_bootstrap_note(tx, snapshot)?;
                 }
                 apply_reconciliation_in_transaction(tx, &ReconciliationData::Tags(page.tags.clone()))?;
-                if !page.preferences.is_null() {
+                if !page.preferences.is_null()
+                    && !outbound_list(tx)?.iter().any(|op| {
+                        matches!(op.op_type.as_str(), "preference_save" | "preferences_save")
+                    })
+                {
                     preferences_upsert(
                         tx,
                         &PreferencesRecord {
@@ -544,6 +548,13 @@ impl InboundStore for LocalStore {
                         }
                     }
                     InboundSnapshot::Preferences(value) => {
+                        if outbound_list(tx)?.iter().any(|op| {
+                            matches!(op.op_type.as_str(), "preference_save" | "preferences_save")
+                        }) {
+                            outcome = InboundMerge::SkippedDirty;
+                            sync_meta_advance_pull_seq(tx, apply.event.seq, &now())?;
+                            return Ok(outcome);
+                        }
                         preferences_upsert(
                             tx,
                             &PreferencesRecord {
@@ -673,10 +684,12 @@ impl OutboundStore for LocalStore {
         self.with_connection(|conn| {
             db::with_transaction(conn, |tx| {
                 let mut saved_note = None;
+                let mut completed_op = None;
                 if let Some(op) = outbound_get(tx, completion.op_id)? {
                     if op.op_type == "note_save_content" {
-                        saved_note = op.temp_pid;
+                        saved_note = op.temp_pid.clone();
                     }
+                    completed_op = Some((op.op_type, op.temp_pid));
                 }
                 if !outbound_complete(tx, completion.op_id)? {
                     return Err(ClientError::Storage("出站项不在可完成状态".to_string()));
@@ -704,6 +717,60 @@ impl OutboundStore for LocalStore {
                         }
                     }
                 }
+                if let Some((op_type, Some(pid))) = completed_op {
+                    let has_more = outbound_list(tx)?
+                        .iter()
+                        .any(|op| op.temp_pid.as_deref() == Some(pid.as_str()));
+                    match op_type.as_str() {
+                        "notebook_rename" | "notebook_move" | "notebook_delete" => {
+                            if let Some(mut notebook) = notebook_get(tx, &pid)? {
+                                notebook.dirty = has_more;
+                                notebook_upsert(tx, &notebook)?;
+                            }
+                        }
+                        "tag_rename" => {
+                            if let Some(mut tag) = tag_get(tx, &pid)? {
+                                tag.dirty = has_more;
+                                tag_upsert(tx, &tag)?;
+                            }
+                        }
+                        "todo_update" | "todo_toggle" | "todo_delete" => {
+                            if let Some(mut todo) = todo_get(tx, &pid)? {
+                                todo.dirty = has_more;
+                                todo_upsert(tx, &todo)?;
+                            }
+                        }
+                        "todo_folder_update" | "todo_folder_move" | "todo_folder_delete" => {
+                            if let Some(mut folder) = todo_folder_get(tx, &pid)? {
+                                folder.dirty = has_more;
+                                todo_folder_upsert(tx, &folder)?;
+                            }
+                        }
+                        "mindmap_save" | "mindmap_delete" => {
+                            if let Some(mut mindmap) = mindmap_get(tx, &pid)? {
+                                mindmap.dirty = has_more;
+                                if !has_more && mindmap.data_state == "dirty" {
+                                    mindmap.data_state = "cached".to_string();
+                                }
+                                mindmap_upsert(tx, &mindmap)?;
+                                if !has_more {
+                                    tx.execute(
+                                        "UPDATE mindmaps SET data_state = 'cached' WHERE pid = ?1",
+                                        [&pid],
+                                    )
+                                    .map_err(storage)?;
+                                }
+                            }
+                        }
+                        "mindmap_folder_update" | "mindmap_folder_move" | "mindmap_folder_delete" => {
+                            if let Some(mut folder) = mindmap_folder_get(tx, &pid)? {
+                                folder.dirty = has_more;
+                                mindmap_folder_upsert(tx, &folder)?;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 Ok(())
             })
         })
@@ -724,6 +791,9 @@ impl OutboundStore for LocalStore {
                 &binding.created_at,
                 binding.op_id,
             )?;
+            let has_more = outbound_list(conn)?
+                .iter()
+                .any(|op| op.temp_pid.as_deref() == Some(binding.real_pid.as_str()));
             match binding.object_type {
                 ObjectType::Note => {
                     if let Some(mut note) = note_get(conn, &binding.real_pid)? {
@@ -741,37 +811,37 @@ impl OutboundStore for LocalStore {
                 }
                 ObjectType::Notebook => {
                     if let Some(mut notebook) = notebook_get(conn, &binding.real_pid)? {
-                        notebook.dirty = false;
+                        notebook.dirty = has_more;
                         notebook_upsert(conn, &notebook)?;
                     }
                 }
                 ObjectType::Tag => {
                     if let Some(mut tag) = tag_get(conn, &binding.real_pid)? {
-                        tag.dirty = false;
+                        tag.dirty = has_more;
                         tag_upsert(conn, &tag)?;
                     }
                 }
                 ObjectType::Todo => {
                     if let Some(mut todo) = todo_get(conn, &binding.real_pid)? {
-                        todo.dirty = false;
+                        todo.dirty = has_more;
                         todo_upsert(conn, &todo)?;
                     }
                 }
                 ObjectType::TodoFolder => {
                     if let Some(mut folder) = todo_folder_get(conn, &binding.real_pid)? {
-                        folder.dirty = false;
+                        folder.dirty = has_more;
                         todo_folder_upsert(conn, &folder)?;
                     }
                 }
                 ObjectType::Mindmap => {
                     if let Some(mut mindmap) = mindmap_get(conn, &binding.real_pid)? {
-                        mindmap.dirty = false;
+                        mindmap.dirty = has_more;
                         mindmap_upsert(conn, &mindmap)?;
                     }
                 }
                 ObjectType::MindmapFolder => {
                     if let Some(mut folder) = mindmap_folder_get(conn, &binding.real_pid)? {
-                        folder.dirty = false;
+                        folder.dirty = has_more;
                         mindmap_folder_upsert(conn, &folder)?;
                     }
                 }
