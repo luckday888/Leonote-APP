@@ -4,6 +4,8 @@ import { el, clear } from '../core/dom';
 import type { ClientError } from '../ipc/client';
 import type { Note, NoteContent } from '../ipc/notes';
 import type { Tag } from '../ipc/tags';
+import type { FileMetadata } from '../ipc/files';
+import type { ExportFormat } from '../ipc/export';
 import { TagPicker } from './tag-picker';
 import { attachDropdown, type Dropdown } from './dropdown';
 import { RichTextEditor } from './editor-rich';
@@ -13,6 +15,8 @@ import { SaveStatus } from './save-status';
 interface TextEditor {
   getContent(): string;
   setContent(content: string): void;
+  insertImage?(url: string): void;
+  insertAttachment?(file: FileMetadata): void;
   destroy(): void;
 }
 
@@ -26,6 +30,13 @@ export interface NoteEditorCallbacks {
   }): Promise<Note>;
   onError(error: ClientError): void;
   onConflict?(local: { title: string; content: string; baseVersion: number }): void;
+  onUploadImage?(file: File): Promise<string>;
+  onUploadAttachment?(file: File): Promise<FileMetadata>;
+  onDownloadAttachment?(file: FileMetadata): void;
+  onHistory?(): void;
+  onShare?(): void;
+  onExport?(format: ExportFormat): void;
+  attachments?: FileMetadata[];
   tags?: Tag[];
   selectedTagPids?: string[];
   onCreateTag?(name: string): Promise<Tag>;
@@ -50,6 +61,8 @@ export class NoteEditor {
   private titleInput!: HTMLInputElement;
   private tagPicker: TagPicker | null = null;
   private actionsDropdown: Dropdown | null = null;
+  private attachments: FileMetadata[] = [];
+  private attachmentList: HTMLElement | null = null;
 
   private constructor(
     private readonly container: HTMLElement,
@@ -70,7 +83,15 @@ export class NoteEditor {
     const bar = el('div', { class: 'editor-bar' });
     const status = new SaveStatus();
     const more = el('button', { class: 'editor-more', 'aria-label': '笔记更多操作' }, '⋯');
-    bar.append(status.element, more);
+    const uploadButton = el('button', { class: 'editor-upload', type: 'button' }, '图片');
+    uploadButton.disabled = !callbacks.onUploadImage;
+    const attachmentButton = el('button', { class: 'editor-upload', type: 'button' }, '附件');
+    attachmentButton.disabled = !callbacks.onUploadAttachment;
+    const historyButton = el('button', { class: 'editor-upload', type: 'button' }, '历史');
+    historyButton.disabled = !callbacks.onHistory;
+    const shareButton = el('button', { class: 'editor-upload', type: 'button' }, '分享');
+    shareButton.disabled = !callbacks.onShare;
+    bar.append(status.element, uploadButton, attachmentButton, historyButton, shareButton, more);
     const title = el('input', {
       class: 'note-title-input',
       type: 'text',
@@ -79,8 +100,9 @@ export class NoteEditor {
     });
     title.value = content.title;
     const tags = el('div', { class: 'note-meta-row' }, '标签将在 C2-5 接入');
+    const attachmentList = el('div', { class: 'attachment-list' });
     const richHost = el('div', { class: 'editor-rich-host' });
-    page.append(bar, title, tags, richHost);
+    page.append(bar, title, tags, attachmentList, richHost);
     container.appendChild(page);
 
     let rich: TextEditor;
@@ -91,6 +113,8 @@ export class NoteEditor {
         onSaveShortcut: () => {
           void instance.flush();
         },
+        onUploadImage: callbacks.onUploadImage ? (file: File) => instance.uploadImage(file) : undefined,
+        onUploadError: callbacks.onError,
       };
       rich = content.content_type === 'markdown'
         ? await MarkdownEditor.create(richHost, editorOptions)
@@ -103,9 +127,15 @@ export class NoteEditor {
     const instance = new NoteEditor(container, content, rich, callbacks);
     instance.titleInput = title;
     instance.status = status;
+    instance.attachments = [...(callbacks.attachments ?? [])];
+    instance.attachmentList = attachmentList;
+    instance.renderAttachments();
     instance.actionsDropdown = attachDropdown(more, () => [
       { key: 'move', label: '移动到笔记本…', disabled: !callbacks.onMove, onSelect: () => callbacks.onMove?.() },
       { key: 'pin', label: callbacks.isPinned ? '取消置顶' : '置顶', disabled: !callbacks.onPin, onSelect: () => callbacks.onPin?.() },
+      { key: 'export-md', label: '导出 Markdown', disabled: !callbacks.onExport, onSelect: () => callbacks.onExport?.('markdown') },
+      { key: 'export-html', label: '导出 HTML', disabled: !callbacks.onExport, onSelect: () => callbacks.onExport?.('html') },
+      { key: 'export-pdf', label: '导出 PDF', disabled: !callbacks.onExport, onSelect: () => callbacks.onExport?.('pdf') },
       { key: 'trash', label: '移入回收站', danger: true, disabled: !callbacks.onTrash, onSelect: () => callbacks.onTrash?.() },
     ]);
     if (callbacks.onSetTags && callbacks.onCreateTag) {
@@ -119,6 +149,32 @@ export class NoteEditor {
     } else {
       tags.textContent = '标签不可用';
     }
+    uploadButton.addEventListener('click', () => {
+      const picker = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp' });
+      picker.addEventListener('change', () => {
+        const file = picker.files?.[0];
+        if (file) {
+          void instance.uploadImage(file).then((url) => {
+            instance.rich.insertImage?.(url);
+          }).catch(() => undefined);
+        }
+      });
+      picker.click();
+    });
+    attachmentButton.addEventListener('click', () => {
+      const picker = el('input', { type: 'file' });
+      picker.addEventListener('change', () => {
+        const file = picker.files?.[0];
+        if (file) {
+          void instance.uploadAttachment(file).then((metadata) => {
+            instance.rich.insertAttachment?.(metadata);
+          }).catch(() => undefined);
+        }
+      });
+      picker.click();
+    });
+    historyButton.addEventListener('click', () => callbacks.onHistory?.());
+    shareButton.addEventListener('click', () => callbacks.onShare?.());
     title.addEventListener('input', () => instance.markDirty());
     return instance;
   }
@@ -163,6 +219,51 @@ export class NoteEditor {
     this.rich.destroy();
     clear(this.container);
     return true;
+  }
+
+  private async uploadAttachment(file: File): Promise<FileMetadata> {
+    if (!this.callbacks.onUploadAttachment) throw new Error('附件上传不可用');
+    this.status.update('uploading');
+    try {
+      const metadata = await this.callbacks.onUploadAttachment(file);
+      this.attachments.push(metadata);
+      this.renderAttachments();
+      this.status.update('saved');
+      this.markDirty();
+      return metadata;
+    } catch (err) {
+      this.status.update('error');
+      this.callbacks.onError(err as ClientError);
+      throw err;
+    }
+  }
+
+  private renderAttachments(): void {
+    if (!this.attachmentList) return;
+    clear(this.attachmentList);
+    for (const file of this.attachments) {
+      const card = el('div', { class: 'attachment-card' });
+      card.appendChild(el('span', {}, `📎 ${file.original_name}`));
+      const download = el('button', { type: 'button' }, '下载');
+      download.addEventListener('click', () => this.callbacks.onDownloadAttachment?.(file));
+      card.appendChild(download);
+      this.attachmentList.appendChild(card);
+    }
+  }
+
+  private async uploadImage(file: File): Promise<string> {
+    if (!this.callbacks.onUploadImage) throw new Error('图片上传不可用');
+    this.status.update('uploading');
+    try {
+      const url = await this.callbacks.onUploadImage(file);
+      this.status.update('saved');
+      this.markDirty();
+      return url;
+    } catch (err) {
+      this.status.update('error');
+      this.callbacks.onError(err as ClientError);
+      throw err;
+    }
   }
 
   private markDirty(): void {

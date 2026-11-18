@@ -581,6 +581,38 @@
   font-size: 20px;
 }
 
+.editor-upload {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.attachment-list {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: 0 var(--space-5);
+}
+
+.attachment-card {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.attachment-card button {
+  border: none;
+  background: transparent;
+  color: var(--c-primary);
+}
+
 .tag-picker {
   display: flex;
   align-items: center;
@@ -793,4 +825,90 @@
 
 .modal:has(.conflict-dialog) {
   max-width: 900px;
+}
+
+.history-panel {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  gap: var(--space-4);
+  min-height: 360px;
+}
+
+.history-list {
+  display: grid;
+  gap: var(--space-2);
+  overflow-y: auto;
+}
+
+.history-row {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.history-row span {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.history-preview {
+  min-width: 0;
+}
+
+.history-content {
+  width: 100%;
+  min-height: 300px;
+  resize: vertical;
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+
+.modal:has(.history-panel) {
+  max-width: 900px;
+}
+
+.share-dialog,
+.share-section {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.share-dialog {
+  gap: var(--space-5);
+}
+
+.share-section {
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.share-section h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.share-members {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.share-member {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.share-member span {
+  flex: 1;
+}
+
+.modal:has(.share-dialog) {
+  max-width: 680px;
 }
