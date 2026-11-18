@@ -95,6 +95,11 @@ pub fn wake_sync(app: &AppHandle) {
 pub async fn run_sync(app: &AppHandle) -> Result<SyncStatus, SerializableError> {
     let state = app.state::<AppState>();
     emit_status(app, read_status(&state).await?).ok();
+    let uploads_before = state
+        .sync
+        .store()
+        .with_connection(|conn| Ok(db::pending_uploads_list_retryable(conn)?.len()))
+        .map_err(|error: ClientError| error.to_serializable())?;
 
     let result = state.sync.sync_once().await;
     match result {
@@ -116,7 +121,27 @@ pub async fn run_sync(app: &AppHandle) -> Result<SyncStatus, SerializableError> 
                 })
                 .map_err(|error| error.to_serializable())?;
 
+            let uploads_after = state
+                .sync
+                .store()
+                .with_connection(|conn| Ok(db::pending_uploads_list_retryable(conn)?.len()))
+                .map_err(|error: ClientError| error.to_serializable())?;
+            if uploads_after < uploads_before {
+                crate::shell::desktop::notify(
+                    app,
+                    "附件上传完成",
+                    &format!("已完成 {} 个附件上传", uploads_before - uploads_after),
+                );
+            }
+            if report.initial_pull.applied > 0 {
+                crate::shell::desktop::notify(app, "收到同步更新", "其他设备的更改已写入本地");
+            }
             if report.outbound.conflicts > 0 {
+                crate::shell::desktop::notify(
+                    app,
+                    "发现同步冲突",
+                    "本地内容已保留为冲突副本，请在冲突中心处理",
+                );
                 let conflicts = state
                     .sync
                     .store()
@@ -219,7 +244,9 @@ fn sync_error_text(error: &SyncError) -> String {
 }
 
 #[tauri::command]
-pub async fn conflicts_list(state: State<'_, AppState>) -> Result<Vec<ConflictView>, SerializableError> {
+pub async fn conflicts_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<ConflictView>, SerializableError> {
     state
         .sync
         .store()
@@ -305,7 +332,9 @@ pub async fn search_local(
     let notebook_pid = (req.scope == "notebook")
         .then_some(req.notebook_pid.as_deref())
         .flatten();
-    let tag_pid = (req.scope == "tag").then_some(req.tag_pid.as_deref()).flatten();
+    let tag_pid = (req.scope == "tag")
+        .then_some(req.tag_pid.as_deref())
+        .flatten();
     let matches = state
         .sync
         .store()

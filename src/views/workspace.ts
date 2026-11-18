@@ -61,6 +61,10 @@ import { NotebookTreeView } from '../components/tree';
 import { NoteListView } from '../components/note-list';
 import { NoteEditor } from '../components/note-editor';
 import { openConflictDialog } from '../components/conflict-dialog';
+import { openDesktopSettings } from '../components/desktop-settings';
+import { openShareLinkDialog } from '../components/share-link';
+import { desktopLaunchArgs, desktopOpenShare } from '../ipc/desktop';
+import { onDesktopEvent } from '../core/desktop-events';
 import { ConflictCenter } from '../components/conflict-center';
 import { SyncStatusBadge } from '../components/sync-status';
 import { conflictsList, conflictResolve, syncNow, syncStatus, searchLocal } from '../ipc/sync';
@@ -106,6 +110,8 @@ function userMenu(session: SessionInfo, beforeLogout: () => Promise<boolean>): H
       { key: 'todos', label: 'Todo 清单', onSelect: () => navigate('/todos') },
       { key: 'mindmaps', label: '思维导图', onSelect: () => navigate('/mindmaps') },
       { key: 'import', label: '导入笔记', onSelect: () => navigate('/import') },
+      { key: 'share-link', label: '打开分享链接', onSelect: openShareLinkDialog },
+      { key: 'desktop', label: '桌面设置与更新', onSelect: () => void openDesktopSettings().catch(showError) },
       { key: 'preferences', label: '个人偏好', onSelect: () => navigate('/preferences') },
       { key: 'account', label: '账号与安全', onSelect: () => navigate('/account') },
     ];
@@ -1222,6 +1228,41 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   void refreshTree();
   void syncNow().then(() => refreshTree()).catch(showError);
 
+  const openDesktopShare = (value: string): void => {
+    void desktopOpenShare(value)
+      .then((token) => navigate(`/share?token=${encodeURIComponent(token)}`))
+      .catch(showError);
+  };
+  const desktopUnsubscribers = [
+    onDesktopEvent('app://new-note', () => void createNote(), showError),
+    onDesktopEvent('app://shortcut', () => void createNote(), showError),
+    onDesktopEvent('app://sync-now', () => {
+      void syncNow().then(() => refreshTree()).catch(showError);
+    }, showError),
+    onDesktopEvent('app://deep-link', (payload) => {
+      if (typeof payload === 'string') openDesktopShare(payload);
+    }, showError),
+  ];
+  void desktopLaunchArgs().then((args) => {
+    const share = args.find((arg) => arg.includes('/s/'));
+    if (share) openDesktopShare(share);
+  }).catch(showError);
+  const interceptShareLinks = (event: MouseEvent): void => {
+    const anchor = (event.target as Element).closest<HTMLAnchorElement>('a[href]');
+    const href = anchor?.getAttribute('href') ?? '';
+    if (!href.includes('/s/')) return;
+    try {
+      const base = new URL(session.server_url);
+      const target = new URL(href, base);
+      if (target.origin !== base.origin || !target.pathname.includes('/s/')) return;
+      event.preventDefault();
+      openDesktopShare(target.toString());
+    } catch {
+      // 非有效 URL 或尚未配置服务器时不拦截原链接。
+    }
+  };
+  page.addEventListener('click', interceptShareLinks);
+
   const beforeUnload = (event: BeforeUnloadEvent): void => {
     if (activeEditor?.hasUnsavedChanges()) {
       event.preventDefault();
@@ -1250,6 +1291,8 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     exportDropdown.destroy();
     sortDropdown.destroy();
     unsubscribeSync();
+    for (const unsubscribe of desktopUnsubscribers) unsubscribe();
+    page.removeEventListener('click', interceptShareLinks);
     syncBadge?.destroy();
     activeConflictCenter?.destroy();
     window.clearTimeout(syncRefreshTimer);

@@ -1,0 +1,319 @@
+// 桌面设置、全局快捷键、自启、更新与分享链接 IPC
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::error::SerializableError;
+use crate::state::AppState;
+
+const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+L";
+const RELEASES_URL: &str = "https://gitlab.leonshadow.cn/liyang/Leonote-APP/-/releases";
+
+#[derive(Debug, Serialize)]
+pub struct DesktopSettings {
+    pub close_to_tray: bool,
+    pub autostart: bool,
+    pub global_shortcut: String,
+    pub global_shortcut_enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BoolSettingRequest {
+    pub value: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ShortcutRequest {
+    pub shortcut: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ShareLinkRequest {
+    pub value: String,
+}
+
+#[tauri::command]
+pub fn desktop_get_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<DesktopSettings, SerializableError> {
+    let (close_to_tray, shortcut, shortcut_enabled) = state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            Ok((
+                crate::db::meta_get(conn, "desktop.close_to_tray")?
+                    .map(|value| value != "false" && value != "0")
+                    .unwrap_or(true),
+                crate::db::meta_get(conn, "desktop.global_shortcut")?
+                    .unwrap_or_else(|| DEFAULT_SHORTCUT.to_string()),
+                crate::db::meta_get(conn, "desktop.global_shortcut_enabled")?
+                    .map(|value| value != "false" && value != "0")
+                    .unwrap_or(true),
+            ))
+        })
+        .map_err(|error| error.to_serializable())?;
+    Ok(DesktopSettings {
+        close_to_tray,
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        global_shortcut: shortcut,
+        global_shortcut_enabled: shortcut_enabled,
+    })
+}
+
+#[tauri::command]
+pub fn desktop_set_close_to_tray(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: BoolSettingRequest,
+) -> Result<DesktopSettings, SerializableError> {
+    state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            crate::db::meta_set(
+                conn,
+                "desktop.close_to_tray",
+                if req.value { "true" } else { "false" },
+            )
+        })
+        .map_err(|error| error.to_serializable())?;
+    desktop_get_settings(app, state)
+}
+
+#[tauri::command]
+pub fn desktop_set_autostart(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: BoolSettingRequest,
+) -> Result<DesktopSettings, SerializableError> {
+    let result = if req.value {
+        app.autolaunch().enable()
+    } else {
+        app.autolaunch().disable()
+    };
+    result.map_err(|error| SerializableError::new("STORAGE", error.to_string()))?;
+    state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            crate::db::meta_set(
+                conn,
+                "desktop.autostart",
+                if req.value { "true" } else { "false" },
+            )
+        })
+        .map_err(|error| error.to_serializable())?;
+    desktop_get_settings(app, state)
+}
+
+#[tauri::command]
+pub fn desktop_set_global_shortcut_enabled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: BoolSettingRequest,
+) -> Result<DesktopSettings, SerializableError> {
+    let (shortcut, previous_enabled) = state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            Ok((
+                crate::db::meta_get(conn, "desktop.global_shortcut")?
+                    .unwrap_or_else(|| DEFAULT_SHORTCUT.to_string()),
+                crate::db::meta_get(conn, "desktop.global_shortcut_enabled")?
+                    .map(|value| value != "false" && value != "0")
+                    .unwrap_or(true),
+            ))
+        })
+        .map_err(|error| error.to_serializable())?;
+    if req.value != previous_enabled {
+        let parsed = parse_shortcut(&shortcut)?;
+        if req.value {
+            app.global_shortcut()
+                .register(parsed)
+                .map_err(|error| SerializableError::new("SHORTCUT_CONFLICT", error.to_string()))?;
+        } else {
+            app.global_shortcut().unregister(parsed).ok();
+        }
+        state
+            .sync
+            .store()
+            .with_connection(|conn| {
+                crate::db::meta_set(
+                    conn,
+                    "desktop.global_shortcut_enabled",
+                    if req.value { "true" } else { "false" },
+                )
+            })
+            .map_err(|error| error.to_serializable())?;
+    }
+    desktop_get_settings(app, state)
+}
+
+#[tauri::command]
+pub fn desktop_set_global_shortcut(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: ShortcutRequest,
+) -> Result<DesktopSettings, SerializableError> {
+    let next_value = req.shortcut.trim();
+    let next = parse_shortcut(next_value)?;
+    let (previous, enabled) = state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            Ok((
+                crate::db::meta_get(conn, "desktop.global_shortcut")?
+                    .unwrap_or_else(|| DEFAULT_SHORTCUT.to_string()),
+                crate::db::meta_get(conn, "desktop.global_shortcut_enabled")?
+                    .map(|value| value != "false" && value != "0")
+                    .unwrap_or(true),
+            ))
+        })
+        .map_err(|error| error.to_serializable())?;
+    if enabled && previous != next_value {
+        if let Ok(previous) = previous.parse::<Shortcut>() {
+            app.global_shortcut().unregister(previous).ok();
+        }
+        if let Err(error) = app.global_shortcut().register(next) {
+            // 新快捷键冲突时恢复旧快捷键，避免设置失败后两项都不可用。
+            if let Ok(previous) = previous.parse::<Shortcut>() {
+                app.global_shortcut().register(previous).ok();
+            }
+            return Err(SerializableError::new(
+                "SHORTCUT_CONFLICT",
+                error.to_string(),
+            ));
+        }
+    }
+    state
+        .sync
+        .store()
+        .with_connection(|conn| crate::db::meta_set(conn, "desktop.global_shortcut", next_value))
+        .map_err(|error| error.to_serializable())?;
+    desktop_get_settings(app, state)
+}
+
+#[tauri::command]
+pub fn desktop_check_updates(app: AppHandle) -> Result<(), SerializableError> {
+    app.opener()
+        .open_url(RELEASES_URL, None::<&str>)
+        .map_err(|error| SerializableError::new("INTERNAL", error.to_string()))
+}
+
+#[tauri::command]
+pub async fn desktop_open_share(
+    state: State<'_, AppState>,
+    req: ShareLinkRequest,
+) -> Result<String, SerializableError> {
+    let base_url = state.api.base_url().await;
+    normalize_share_token(&req.value, &base_url)
+}
+
+#[tauri::command]
+pub fn desktop_launch_args() -> Vec<String> {
+    std::env::args().collect()
+}
+
+/// 启动时读取并注册快捷键；插件处理器已在 Builder 中统一配置
+pub fn register_initial_shortcut(app: &AppHandle) -> Result<(), SerializableError> {
+    let (shortcut, enabled) = app
+        .try_state::<AppState>()
+        .and_then(|state| {
+            state
+                .sync
+                .store()
+                .with_connection(|conn| {
+                    Ok((
+                        crate::db::meta_get(conn, "desktop.global_shortcut")?
+                            .unwrap_or_else(|| DEFAULT_SHORTCUT.to_string()),
+                        crate::db::meta_get(conn, "desktop.global_shortcut_enabled")?
+                            .map(|value| value != "false" && value != "0")
+                            .unwrap_or(true),
+                    ))
+                })
+                .ok()
+        })
+        .unwrap_or_else(|| (DEFAULT_SHORTCUT.to_string(), true));
+    if !enabled {
+        return Ok(());
+    }
+    let parsed = parse_shortcut(&shortcut)?;
+    app.global_shortcut()
+        .register(parsed)
+        .map_err(|error| SerializableError::new("SHORTCUT_CONFLICT", error.to_string()))
+}
+
+fn parse_shortcut(value: &str) -> Result<Shortcut, SerializableError> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > 80 {
+        return Err(SerializableError::new(
+            "VALIDATION_FAILED",
+            "快捷键格式无效",
+        ));
+    }
+    value
+        .parse::<Shortcut>()
+        .map_err(|error| SerializableError::new("SHORTCUT_CONFLICT", error.to_string()))
+}
+
+fn normalize_share_token(value: &str, base_url: &str) -> Result<String, SerializableError> {
+    let value = value.trim();
+    let token = if value.contains("://") {
+        let url = reqwest::Url::parse(value)
+            .map_err(|_| SerializableError::new("VALIDATION_FAILED", "分享链接格式无效"))?;
+        let base = reqwest::Url::parse(base_url)
+            .map_err(|_| SerializableError::new("SERVER_NOT_CONFIGURED", "服务器地址未配置"))?;
+        if url.scheme() != base.scheme()
+            || url.host_str() != base.host_str()
+            || url.port_or_known_default() != base.port_or_known_default()
+        {
+            return Err(SerializableError::new(
+                "VALIDATION_FAILED",
+                "只能打开当前服务器的分享链接",
+            ));
+        }
+        url.path()
+            .split("/s/")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .unwrap_or("")
+            .to_string()
+    } else {
+        value.strip_prefix("/s/").unwrap_or(value).to_string()
+    };
+    if (4..=128).contains(&token.len())
+        && token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return Ok(token);
+    }
+    Err(SerializableError::new("VALIDATION_FAILED", "分享令牌无效"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn share_token_accepts_current_server_and_rejects_other_host() {
+        assert_eq!(
+            normalize_share_token(
+                "https://notes.example.com/s/abcDEF123",
+                "https://notes.example.com"
+            )
+            .unwrap(),
+            "abcDEF123"
+        );
+        assert!(normalize_share_token(
+            "https://other.example.com/s/abcDEF123",
+            "https://notes.example.com"
+        )
+        .is_err());
+        assert!(normalize_share_token("../secret", "https://notes.example.com").is_err());
+    }
+}

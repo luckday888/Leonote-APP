@@ -10,6 +10,7 @@ use crate::state::AppState;
 
 pub mod account;
 pub mod admin;
+pub mod desktop;
 pub mod export;
 pub mod files;
 pub mod history;

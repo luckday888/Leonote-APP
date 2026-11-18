@@ -1,7 +1,7 @@
 // Leonote 桌面客户端核心库：组装应用各模块并启动 Tauri
 // 依赖方向（强制）：commands → sync/files → api → db/config/auth
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 pub mod api;
 pub mod auth;
@@ -18,10 +18,32 @@ pub mod sync;
 pub fn run() {
     // 以 Builder 方式组装，后续按模块逐步接入插件与命令
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            crate::shell::desktop::show_main_window(app);
+            for arg in args {
+                if arg.contains("/s/") {
+                    app.emit("app://deep-link", arg).ok();
+                }
+            }
+        }))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        crate::shell::desktop::show_main_window(app);
+                        app.emit("app://shortcut", ()).ok();
+                    }
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_log::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .plugin(tauri_plugin_process::init())
         .register_uri_scheme_protocol("leonote-file", |ctx, request| {
             let uri = request.uri();
@@ -51,6 +73,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_init,
+            commands::desktop::desktop_get_settings,
+            commands::desktop::desktop_set_close_to_tray,
+            commands::desktop::desktop_set_autostart,
+            commands::desktop::desktop_set_global_shortcut,
+            commands::desktop::desktop_set_global_shortcut_enabled,
+            commands::desktop::desktop_check_updates,
+            commands::desktop::desktop_open_share,
+            commands::desktop::desktop_launch_args,
             commands::account::account_profile,
             commands::account::account_update_username,
             commands::account::account_upload_avatar,
@@ -180,6 +210,10 @@ pub fn run() {
             let state =
                 crate::state::AppState::new(base_url, &db_path).expect("初始化应用状态失败");
             app.manage(state);
+            crate::shell::desktop::setup(app.handle())?;
+            if let Err(error) = commands::desktop::register_initial_shortcut(app.handle()) {
+                log::warn!("全局快捷键注册失败：{}", error.message);
+            }
             let background = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
