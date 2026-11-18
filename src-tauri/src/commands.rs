@@ -15,6 +15,7 @@ pub mod notebooks;
 pub mod notes;
 pub mod search;
 pub mod shares;
+pub mod sync;
 pub mod tags;
 pub mod trash;
 
@@ -39,6 +40,9 @@ pub struct UserBrief {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ConfigureServerRequest {
     pub base_url: String,
+    /// 地址变化会清空旧服务器数据，必须由用户二次确认
+    #[serde(default)]
+    pub confirm_clear: bool,
 }
 
 /// 登录请求 DTO
@@ -60,6 +64,9 @@ pub struct LoginRequest {
     /// 客户端稳定设备标识（缺省由服务端生成）
     #[serde(default)]
     pub device_id: Option<String>,
+    /// 登录到不同账号时，确认清除原账号本地数据
+    #[serde(default)]
+    pub confirm_clear: bool,
 }
 
 /// 注册请求 DTO
@@ -68,6 +75,8 @@ pub struct RegisterRequest {
     pub email: String,
     pub username: String,
     pub password: String,
+    #[serde(default)]
+    pub confirm_clear: bool,
 }
 
 /// 找回密码请求 DTO
@@ -192,12 +201,26 @@ pub async fn app_init(
         logged_in = true;
         // /me 失败（令牌已失效/网络不通）不阻断启动，用户资料后续登录时再填
         if let Ok(me) = state.api.get::<MeProfile>("/me").await {
-            user = Some(UserBrief {
-                pid: me.pid,
-                username: me.username,
-                email: me.email,
+            let profile = AuthUser {
+                pid: me.pid.clone(),
+                username: me.username.clone(),
+                email: me.email.clone(),
                 is_admin: me.is_admin,
-            });
+                email_verified: false,
+            };
+            if local_account_differs(&state, &me.pid)? {
+                state.auth.logout().await.map_err(err_to_serializable)?;
+                clear_local_account(&app, &state).await?;
+                logged_in = false;
+            } else {
+                initialize_local_account(&state, &profile).await?;
+                user = Some(UserBrief {
+                    pid: me.pid,
+                    username: me.username,
+                    email: me.email,
+                    is_admin: me.is_admin,
+                });
+            }
         }
     }
 
@@ -229,6 +252,17 @@ pub async fn configure_server(
     let base_url = validate_server_url(&req.base_url).map_err(|e| e.to_serializable())?;
 
     let mut config = crate::config::load(&app);
+    let previous = config.server.as_ref().map(|server| server.base_url.clone());
+    if previous.as_deref() != Some(base_url.as_str()) && previous.is_some() && !req.confirm_clear {
+        return Err(SerializableError::new(
+            "SERVER_CHANGE_CONFIRM_REQUIRED",
+            "更换服务器将清空原服务器的本地数据，请再次确认",
+        ));
+    }
+    if previous.as_deref() != Some(base_url.as_str()) && previous.is_some() {
+        state.auth.logout().await.map_err(err_to_serializable)?;
+        clear_local_account(&app, &state).await?;
+    }
     config.server = Some(crate::config::ServerConfig {
         base_url: base_url.clone(),
     });
@@ -236,6 +270,7 @@ pub async fn configure_server(
 
     // 更新 API 客户端与认证管理器的服务器地址
     state.api.set_base_url(&base_url).await;
+    state.auth.set_server_host(crate::state::host_of(&base_url)).await;
 
     Ok(SessionInfo {
         logged_in: false,
@@ -267,6 +302,7 @@ pub async fn check_server(state: State<'_, AppState>) -> Result<bool, Serializab
 /// （由服务端返回对应错误码，前端据此展开动态码输入）。
 #[tauri::command]
 pub async fn login(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     req: LoginRequest,
 ) -> Result<SessionInfo, SerializableError> {
@@ -312,6 +348,18 @@ pub async fn login(
         .clone()
         .ok_or_else(|| SerializableError::new("INTERNAL", "登录响应缺少用户资料"))?;
 
+    // 不同账号复用本机时必须明确确认，不能静默清除未同步内容
+    if local_account_differs(&state, &user.pid)? {
+        if !req.confirm_clear {
+            return Err(SerializableError::new(
+                "ACCOUNT_CHANGE_CONFIRM_REQUIRED",
+                "登录不同账号将清空原账号的本地数据，请再次确认",
+            ));
+        }
+        state.auth.logout().await.map_err(err_to_serializable)?;
+        clear_local_account(&app, &state).await?;
+    }
+
     // 令牌入 keyring 与内存槽；前端只拿到会话信息
     state
         .auth
@@ -321,6 +369,7 @@ pub async fn login(
         })
         .await
         .map_err(err_to_serializable)?;
+    initialize_local_account(&state, &user).await?;
 
     Ok(SessionInfo {
         logged_in: true,
@@ -337,6 +386,7 @@ pub async fn login(
 /// 注册：调 /auth/register（注册成功即建立会话，服务端返回令牌）
 #[tauri::command]
 pub async fn register(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     req: RegisterRequest,
 ) -> Result<SessionInfo, SerializableError> {
@@ -373,6 +423,16 @@ pub async fn register(
         .clone()
         .ok_or_else(|| SerializableError::new("INTERNAL", "注册响应缺少用户资料"))?;
 
+    if local_account_differs(&state, &user.pid)? {
+        if !req.confirm_clear {
+            return Err(SerializableError::new(
+                "ACCOUNT_CHANGE_CONFIRM_REQUIRED",
+                "注册并登录不同账号将清空原账号的本地数据，请再次确认",
+            ));
+        }
+        state.auth.logout().await.map_err(err_to_serializable)?;
+        clear_local_account(&app, &state).await?;
+    }
     state
         .auth
         .login(crate::auth::TokenPair {
@@ -381,6 +441,7 @@ pub async fn register(
         })
         .await
         .map_err(err_to_serializable)?;
+    initialize_local_account(&state, &user).await?;
 
     Ok(SessionInfo {
         logged_in: true,
@@ -573,6 +634,63 @@ pub async fn get_captcha(state: State<'_, AppState>) -> Result<CaptchaData, Seri
         captcha_id,
         image_base64: base64_encode(&bytes),
     })
+}
+
+// ---------------------------------------------------------------------------
+// 本地账号隔离与错误映射
+// ---------------------------------------------------------------------------
+
+fn local_account_differs(state: &AppState, next_user_pid: &str) -> Result<bool, SerializableError> {
+    state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            Ok(crate::db::meta_get(conn, "current_user_pid")?
+                .map(|current| current != next_user_pid)
+                .unwrap_or(false))
+        })
+        .map_err(|error| error.to_serializable())
+}
+
+async fn clear_local_account(
+    app: &tauri::AppHandle,
+    state: &AppState,
+) -> Result<(), SerializableError> {
+    let _guard = state.sync.pause().await;
+    state
+        .sync
+        .store()
+        .clear_account_data()
+        .map_err(|error| error.to_serializable())?;
+    crate::files::clear_local_data(app).map_err(|error| error.to_serializable())
+}
+
+async fn initialize_local_account(
+    state: &AppState,
+    user: &AuthUser,
+) -> Result<(), SerializableError> {
+    let base_url = state.api.base_url().await;
+    state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            crate::db::user_upsert(
+                conn,
+                &crate::db::UserRecord {
+                    pid: user.pid.clone(),
+                    username: user.username.clone(),
+                    email: user.email.clone(),
+                    avatar_url: None,
+                    is_admin: user.is_admin,
+                    is_self: true,
+                },
+            )?;
+            crate::db::user_set_current(conn, &user.pid)?;
+            crate::db::meta_set(conn, "current_user_pid", &user.pid)?;
+            crate::db::meta_set(conn, "server_base_url", &base_url)?;
+            Ok(())
+        })
+        .map_err(|error| error.to_serializable())
 }
 
 // ---------------------------------------------------------------------------

@@ -105,7 +105,7 @@ fn map_keyring_err(e: keyring::Error) -> crate::error::ClientError {
 /// 认证管理器：维护内存会话态与 token 槽，负责登录/登出/刷新（单飞）
 pub struct AuthManager {
     /// 服务器 host（用于 token 存储的账号区分）
-    server_host: String,
+    server_host: Arc<RwLock<String>>,
     /// api 模块共享的令牌槽（登录/刷新后写入，登出清空）
     tokens: Arc<TokenSlot>,
     /// 令牌持久化（生产为 keyring，测试可注入内存实现）
@@ -132,7 +132,7 @@ impl AuthManager {
         store: Arc<dyn TokenStore>,
     ) -> Self {
         Self {
-            server_host,
+            server_host: Arc::new(RwLock::new(server_host)),
             tokens,
             store,
             refresh_token: Arc::new(RwLock::new(None)),
@@ -141,14 +141,15 @@ impl AuthManager {
         }
     }
 
-    /// 服务器 host 只读访问
-    pub fn server_host(&self) -> &str {
-        &self.server_host
+    /// 切换服务器后，后续令牌写入新的命名空间
+    pub async fn set_server_host(&self, server_host: String) {
+        *self.server_host.write().await = server_host;
     }
 
     /// 登录成功后调用：持久化令牌 + 更新内存态与 token 槽
     pub async fn login(&self, pair: TokenPair) -> Result<(), crate::error::ClientError> {
-        self.store.store(&self.server_host, &pair)?;
+        let server_host = self.server_host.read().await.clone();
+        self.store.store(&server_host, &pair)?;
         *self.refresh_token.write().await = Some(pair.refresh);
         self.tokens.set(pair.access).await;
         Ok(())
@@ -156,7 +157,8 @@ impl AuthManager {
 
     /// 登出：清空持久化令牌 + 内存态与 token 槽
     pub async fn logout(&self) -> Result<(), crate::error::ClientError> {
-        self.store.clear(&self.server_host)?;
+        let server_host = self.server_host.read().await.clone();
+        self.store.clear(&server_host)?;
         *self.refresh_token.write().await = None;
         self.tokens.clear().await;
         Ok(())
@@ -164,7 +166,8 @@ impl AuthManager {
 
     /// 应用启动时从持久化恢复会话：成功返回 true 并写入 token 槽
     pub async fn restore(&self) -> Result<bool, crate::error::ClientError> {
-        match self.store.load(&self.server_host)? {
+        let server_host = self.server_host.read().await.clone();
+        match self.store.load(&server_host)? {
             Some(pair) => {
                 *self.refresh_token.write().await = Some(pair.refresh);
                 self.tokens.set(pair.access).await;

@@ -103,6 +103,11 @@ pub fn run() {
             commands::export::export_batch_start,
             commands::export::export_tasks_get,
             commands::export::export_tasks_download,
+            commands::sync::sync_status,
+            commands::sync::sync_now,
+            commands::sync::conflicts_list,
+            commands::sync::conflict_resolve,
+            commands::sync::search_local,
         ])
         .setup(|app| {
             // 按已保存配置构建共享状态（API 客户端 + 认证 + 本地库）
@@ -116,6 +121,21 @@ pub fn run() {
             let state =
                 crate::state::AppState::new(base_url, &db_path).expect("初始化应用状态失败");
             app.manage(state);
+            let background = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+                    let authenticated = {
+                        let state = background.state::<crate::state::AppState>();
+                        state.api.has_access_token().await
+                    };
+                    if authenticated {
+                        if let Err(error) = crate::commands::sync::run_sync(&background).await {
+                            log::warn!("定时同步失败：{}", error.message);
+                        }
+                    }
+                }
+            });
             Ok(())
         });
 

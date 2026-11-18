@@ -1,78 +1,253 @@
-// 标签 IPC：列表与维护操作的参数校验
+// 标签 IPC：本地即时维护，标签事件通过全量对账与出站回放同步
 
 use serde::Deserialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::api::tags::{DeleteTagResult, Tag};
-use crate::error::SerializableError;
+use crate::db::{self, TagRecord};
+use crate::error::{ClientError, SerializableError};
 use crate::state::AppState;
+use crate::sync::outbound::new_temp_pid;
 
-/// 创建标签请求
 #[derive(Debug, Deserialize)]
 pub struct CreateTagRequest {
     pub name: String,
 }
 
-/// 标签改名请求
 #[derive(Debug, Deserialize)]
 pub struct RenameTagRequest {
     pub pid: String,
     pub name: String,
 }
 
-/// 标签 PID 请求
 #[derive(Debug, Deserialize)]
 pub struct TagPidRequest {
     pub pid: String,
 }
 
-/// 获取当前用户全部标签
 #[tauri::command]
 pub async fn tags_list(state: State<'_, AppState>) -> Result<Vec<Tag>, SerializableError> {
-    state.api.tags_list().await.map_err(|e| e.to_serializable())
+    match state.api.tags_list().await {
+        Ok(remote) => state
+            .sync
+            .store()
+            .with_connection(|conn| {
+                db::with_transaction(conn, |tx| {
+                    let incoming = remote
+                        .iter()
+                        .map(|tag| tag.pid.as_str())
+                        .collect::<std::collections::HashSet<_>>();
+                    for local in db::tags_list(tx)? {
+                        if !local.dirty
+                            && !incoming.contains(local.pid.as_str())
+                            && db::outbound_latest_open_for(tx, "tag_delete", &local.pid)?.is_none()
+                        {
+                            db::tag_delete_in_transaction(tx, &local.pid)?;
+                        }
+                    }
+                    for tag in remote {
+                        if db::tag_get(tx, &tag.pid)?.map(|tag| tag.dirty).unwrap_or(false)
+                            || db::outbound_latest_open_for(tx, "tag_delete", &tag.pid)?.is_some()
+                        {
+                            continue;
+                        }
+                        db::tag_upsert(
+                            tx,
+                            &TagRecord {
+                                pid: tag.pid,
+                                name: tag.name,
+                                dirty: false,
+                            },
+                        )?;
+                    }
+                    Ok(())
+                })
+            })
+            .map_err(|error: ClientError| error.to_serializable())?,
+        Err(ClientError::Network(_)) => {}
+        Err(error) => return Err(error.to_serializable()),
+    }
+
+    state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            let active = db::notes_list_active(conn)?
+                .into_iter()
+                .map(|note| note.pid)
+                .collect::<std::collections::HashSet<_>>();
+            let tags = db::tags_list(conn)?
+                .into_iter()
+                .map(|tag| {
+                    let usage_count = active
+                        .iter()
+                        .filter(|note_pid| {
+                            db::note_tags_get(conn, note_pid)
+                                .map(|pids| pids.contains(&tag.pid))
+                                .unwrap_or(false)
+                        })
+                        .count() as i64;
+                    Tag {
+                        pid: tag.pid,
+                        name: tag.name,
+                        sort_order: 0,
+                        usage_count,
+                        created_at: String::new(),
+                        updated_at: String::new(),
+                    }
+                })
+                .collect();
+            Ok(tags)
+        })
+        .map_err(|error| error.to_serializable())
 }
 
-/// 创建标签，对应 POST /tags
 #[tauri::command]
 pub async fn tag_create(
+    app: AppHandle,
     state: State<'_, AppState>,
     req: CreateTagRequest,
 ) -> Result<Tag, SerializableError> {
-    let name = validate_name(&req.name)?;
-    state
-        .api
-        .tag_create(name)
-        .await
-        .map_err(|e| e.to_serializable())
+    let name = validate_name(&req.name)?.to_string();
+    let pid = new_temp_pid();
+    let tag = state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            db::with_transaction(conn, |tx| {
+                let tag = TagRecord {
+                    pid: pid.clone(),
+                    name,
+                    dirty: true,
+                };
+                db::tag_upsert(tx, &tag)?;
+                db::outbound_enqueue(
+                    tx,
+                    &db::NewOutboundOp {
+                        op_type: "tag_create".to_string(),
+                        object_type: "tag".to_string(),
+                        temp_pid: Some(pid),
+                        ref_pid: None,
+                        base_version: None,
+                        payload: serde_json::json!({"name": tag.name}).to_string(),
+                        created_at: now(),
+                    },
+                )?;
+                Ok(tag_view(tag))
+            })
+        })
+        .map_err(|error| error.to_serializable())?;
+    super::sync::wake_sync(&app);
+    Ok(tag)
 }
 
-/// 重命名标签，对应 PUT /tags/{pid}
 #[tauri::command]
 pub async fn tag_rename(
+    app: AppHandle,
     state: State<'_, AppState>,
     req: RenameTagRequest,
 ) -> Result<Tag, SerializableError> {
     validate_pid(&req.pid)?;
-    let name = validate_name(&req.name)?;
-    state
-        .api
-        .tag_rename(&req.pid, name)
-        .await
-        .map_err(|e| e.to_serializable())
+    let name = validate_name(&req.name)?.to_string();
+    let tag = state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            db::with_transaction(conn, |tx| {
+                let pid = db::pid_map_resolve(tx, &req.pid)?;
+                let mut tag = db::tag_get(tx, &pid)?
+                    .ok_or_else(|| ClientError::Storage("标签不存在".to_string()))?;
+                tag.name = name;
+                tag.dirty = true;
+                db::tag_upsert(tx, &tag)?;
+                let op_type = if pid.starts_with("t_") {
+                    "tag_create"
+                } else {
+                    "tag_rename"
+                };
+                let payload = serde_json::json!({"name": tag.name}).to_string();
+                if let Some(existing) = db::outbound_latest_open_for(tx, op_type, &pid)? {
+                    db::outbound_update_open(
+                        tx,
+                        existing.id,
+                        existing.ref_pid.as_deref(),
+                        &payload,
+                        &now(),
+                    )?;
+                } else {
+                    db::outbound_enqueue(
+                        tx,
+                        &db::NewOutboundOp {
+                            op_type: op_type.to_string(),
+                            object_type: "tag".to_string(),
+                            temp_pid: Some(pid),
+                            ref_pid: None,
+                            base_version: None,
+                            payload,
+                            created_at: now(),
+                        },
+                    )?;
+                }
+                Ok(tag_view(tag))
+            })
+        })
+        .map_err(|error| error.to_serializable())?;
+    super::sync::wake_sync(&app);
+    Ok(tag)
 }
 
-/// 删除标签但不删除笔记，对应 DELETE /tags/{pid}
 #[tauri::command]
 pub async fn tag_delete(
+    app: AppHandle,
     state: State<'_, AppState>,
     req: TagPidRequest,
 ) -> Result<DeleteTagResult, SerializableError> {
     validate_pid(&req.pid)?;
     state
-        .api
-        .tag_delete(&req.pid)
-        .await
-        .map_err(|e| e.to_serializable())
+        .sync
+        .store()
+        .with_connection(|conn| {
+            db::with_transaction(conn, |tx| {
+                let pid = db::pid_map_resolve(tx, &req.pid)?;
+                if pid.starts_with("t_") {
+                    db::outbound_delete_open_for(tx, &pid)?;
+                    db::outbound_remove_tag_reference(tx, &pid)?;
+                } else {
+                    db::outbound_enqueue(
+                        tx,
+                        &db::NewOutboundOp {
+                            op_type: "tag_delete".to_string(),
+                            object_type: "tag".to_string(),
+                            temp_pid: Some(pid.clone()),
+                            ref_pid: None,
+                            base_version: None,
+                            payload: "{}".to_string(),
+                            created_at: now(),
+                        },
+                    )?;
+                }
+                db::tag_delete_in_transaction(tx, &pid)?;
+                Ok(())
+            })
+        })
+        .map_err(|error| error.to_serializable())?;
+    super::sync::wake_sync(&app);
+    Ok(DeleteTagResult { deleted: true })
+}
+
+fn tag_view(tag: TagRecord) -> Tag {
+    Tag {
+        pid: tag.pid,
+        name: tag.name,
+        sort_order: 0,
+        usage_count: 0,
+        created_at: String::new(),
+        updated_at: String::new(),
+    }
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339()
 }
 
 fn validate_name(raw: &str) -> Result<&str, SerializableError> {
@@ -87,7 +262,11 @@ fn validate_name(raw: &str) -> Result<&str, SerializableError> {
 }
 
 fn validate_pid(pid: &str) -> Result<(), SerializableError> {
-    if pid.len() == 26 && pid.chars().all(|c| c.is_ascii_alphanumeric()) {
+    let server_pid = pid.len() == 26 && pid.chars().all(|c| c.is_ascii_alphanumeric());
+    let temp_pid = pid.starts_with("t_")
+        && pid.len() == 28
+        && pid[2..].chars().all(|c| c.is_ascii_alphanumeric());
+    if server_pid || temp_pid {
         return Ok(());
     }
     Err(SerializableError::new("VALIDATION_FAILED", "标签标识无效"))

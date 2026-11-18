@@ -6,10 +6,11 @@
 use std::sync::Arc;
 
 use rusqlite::Connection;
-use tokio::sync::Mutex;
 
 use crate::api::{ApiClient, TokenSlot};
 use crate::auth::AuthManager;
+use crate::sync::local_store::LocalStore;
+use crate::sync::SyncEngine;
 
 /// 应用共享状态
 pub struct AppState {
@@ -17,8 +18,8 @@ pub struct AppState {
     pub api: ApiClient,
     /// 认证管理器（令牌存 keyring）
     pub auth: Arc<AuthManager>,
-    /// 本地数据库连接（SQLite 单连接，命令层按需串行化）
-    pub db: Arc<Mutex<Connection>>,
+    /// 离线同步引擎（内部共享唯一 SQLite 连接与全局同步锁）
+    pub sync: SyncEngine<LocalStore>,
 }
 
 impl AppState {
@@ -52,13 +53,17 @@ impl AppState {
         }
         let conn = Connection::open(db_path)
             .map_err(|e| crate::error::ClientError::Storage(e.to_string()))?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(|e| crate::error::ClientError::Storage(e.to_string()))?;
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(|e| crate::error::ClientError::Storage(e.to_string()))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| crate::error::ClientError::Storage(e.to_string()))?;
         crate::db::migrate(&conn)?;
+        let store = LocalStore::new(conn);
+        let sync = SyncEngine::new(api.clone(), store, crate::sync::SyncConfig::default());
 
-        Ok(Self {
-            api,
-            auth,
-            db: Arc::new(Mutex::new(conn)),
-        })
+        Ok(Self { api, auth, sync })
     }
 }
 
