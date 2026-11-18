@@ -105,6 +105,11 @@ impl ApiClient {
         format!("{}/api/v1{}", self.base_url.read().await, path)
     }
 
+    /// 后台同步仅在已有会话时运行，避免未登录请求形成重试风暴
+    pub async fn has_access_token(&self) -> bool {
+        self.tokens.get().await.is_some()
+    }
+
     /// 获取当前 access token（未登录为 None）
     async fn bearer(&self) -> Option<String> {
         let token = self.tokens.get().await;
@@ -157,6 +162,25 @@ impl ApiClient {
         let resp = self
             .request(
                 Method::PUT,
+                path,
+                Some(
+                    serde_json::to_string(body)
+                        .map_err(|e| ClientError::Storage(format!("序列化请求体失败：{e}")))?,
+                ),
+            )
+            .await?;
+        self.parse_json(resp).await
+    }
+
+    /// 执行带 JSON 请求体的 PATCH 请求并解包响应
+    pub async fn patch<T, B>(&self, path: &str, body: &B) -> Result<T, ClientError>
+    where
+        T: serde::de::DeserializeOwned,
+        B: serde::Serialize,
+    {
+        let resp = self
+            .request(
+                Method::PATCH,
                 path,
                 Some(
                     serde_json::to_string(body)
