@@ -48,6 +48,10 @@ pub(crate) fn migrate(conn: &Connection) -> Result<(), crate::error::ClientError
     // 迁移清单：版本号 → 内嵌 SQL 文件内容
     let migrations: &[(&str, &str)] = &[
         ("0001_init", include_str!("../../migrations/0001_init.sql")),
+        (
+            "0002_sync_modules",
+            include_str!("../../migrations/0002_sync_modules.sql"),
+        ),
         // 后续版本在此追加，一经发布只增不改
     ];
 
