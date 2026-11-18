@@ -75,6 +75,22 @@ export class MarkdownEditor {
     this.updatePreview();
   }
 
+  insertImage(url: string): void {
+    const start = this.textarea.selectionStart;
+    const end = this.textarea.selectionEnd;
+    this.textarea.setRangeText(`![图片](${url})`, start, end, 'end');
+    this.updatePreview();
+    this.options.onChange(this.textarea.value);
+  }
+
+  insertAttachment(file: { original_name: string; pid: string }): void {
+    const start = this.textarea.selectionStart;
+    const end = this.textarea.selectionEnd;
+    this.textarea.setRangeText(`[📎 ${file.original_name}](leonote-file:///${file.pid})`, start, end, 'end');
+    this.updatePreview();
+    this.options.onChange(this.textarea.value);
+  }
+
   destroy(): void {
     this.textarea.removeEventListener('input', this.onInput);
     this.textarea.removeEventListener('keydown', this.onKeyDown);

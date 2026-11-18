@@ -6,6 +6,8 @@ interface TinyEditorEvent {
   key: string;
   ctrlKey: boolean;
   metaKey: boolean;
+  clipboardData?: DataTransfer;
+  dataTransfer?: DataTransfer;
   preventDefault(): void;
 }
 
@@ -15,6 +17,7 @@ interface TinyEditor {
   remove(): void;
   getContent(): string;
   setContent(content: string): void;
+  insertContent(content: string): void;
   setDirty(dirty: boolean): void;
   undoManager: { clear(): void };
 }
@@ -55,6 +58,8 @@ export interface RichTextEditorOptions {
   initialContent: string;
   onChange(content: string): void;
   onSaveShortcut(): void;
+  onUploadImage?(file: File): Promise<string>;
+  onUploadError?(error: unknown): void;
 }
 
 let loader: Promise<TinyMCEStatic> | null = null;
@@ -100,6 +105,19 @@ export class RichTextEditor {
             options.onSaveShortcut();
           }
         });
+        if (options.onUploadImage) {
+          const upload = (files: FileList | null, event: TinyEditorEvent): void => {
+            if (!files || files.length === 0 || !options.onUploadImage) return;
+            event.preventDefault();
+            for (const file of Array.from(files)) {
+              void options.onUploadImage(file)
+                .then((url) => editor.insertContent(`<img src="${url}" alt="${file.name.replace(/["<>]/g, '')}">`))
+                .catch(options.onUploadError);
+            }
+          };
+          editor.on('paste', (event) => upload(event.clipboardData?.files ?? null, event));
+          editor.on('drop', (event) => upload(event.dataTransfer?.files ?? null, event));
+        }
       },
     });
     const editor = editors[0];
@@ -115,6 +133,15 @@ export class RichTextEditor {
     this.editor.setContent(content);
     this.editor.undoManager.clear();
     this.editor.setDirty(false);
+  }
+
+  insertImage(url: string): void {
+    this.editor.insertContent(`<img src="${url}" alt="图片">`);
+  }
+
+  insertAttachment(file: { original_name: string; pid: string }): void {
+    const name = file.original_name.replace(/["<>]/g, '');
+    this.editor.insertContent(`<a class="note-attachment" href="leonote-file:///${file.pid}">📎 ${name}</a>`);
   }
 
   destroy(): void {
