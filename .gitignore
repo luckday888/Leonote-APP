@@ -14,8 +14,7 @@ src-tauri/gen/
 # 本地 cargo 源配置（环境相关，不入库）
 src-tauri/.cargo/config.toml
 
-# 应用图标（当前为临时占位，正式 icon 待后续替换，暂不入库）
-src-tauri/icons/
+# Tauri 正式应用图标随项目入库
 
 # 本地 Rust 工具链（项目内安装，不入库）
 .toolchain/
