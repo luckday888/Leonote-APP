@@ -51,6 +51,18 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_init,
+            commands::account::account_profile,
+            commands::account::account_update_username,
+            commands::account::account_upload_avatar,
+            commands::account::account_clear_avatar,
+            commands::account::account_change_password,
+            commands::account::account_resend_verification,
+            commands::account::account_change_email,
+            commands::account::account_confirm_email_change,
+            commands::account::account_devices,
+            commands::account::account_revoke_device,
+            commands::account::account_logout_all,
+            commands::account::account_delete,
             commands::configure_server,
             commands::check_server,
             commands::login,

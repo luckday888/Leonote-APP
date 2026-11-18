@@ -52,7 +52,7 @@ import {
   type NoteContentType,
   type NotesSort,
 } from '../ipc/notes';
-import { setSession } from '../router';
+import { setSession, navigate } from '../router';
 import { el, clear } from '../core/dom';
 import { errorText, WORKSPACE_TEXT } from '../core/messages';
 import { attachDropdown, type Dropdown } from '../components/dropdown';
@@ -95,6 +95,11 @@ function userMenu(session: SessionInfo, beforeLogout: () => Promise<boolean>): H
   btn.textContent = session.user?.username || '未登录';
 
   const dd = attachDropdown(btn, () => [
+    {
+      key: 'account',
+      label: '账号与安全',
+      onSelect: () => navigate('/account'),
+    },
     {
       key: 'logout',
       label: '退出登录',

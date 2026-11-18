@@ -1,0 +1,273 @@
+/* C5 设置、账号与独立模块共用布局 */
+
+.settings-page {
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--space-5);
+  background: var(--bg-app);
+}
+
+.settings-header {
+  max-width: 1080px;
+  margin: 0 auto var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.settings-header h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.settings-error {
+  max-width: 1080px;
+  margin: 0 auto var(--space-3);
+}
+
+.settings-content {
+  max-width: 1080px;
+  margin: 0 auto;
+  display: grid;
+  gap: var(--space-4);
+}
+
+.settings-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+.settings-card-head {
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-card-head h2 {
+  margin: 0 0 var(--space-1);
+  font-size: 16px;
+}
+
+.settings-card-head p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.settings-card-body {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+.settings-form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 520px;
+}
+
+.settings-form .input,
+.settings-form .select,
+.settings-inline-form .input,
+.settings-inline-form .select {
+  width: 100%;
+}
+
+.settings-inline-form {
+  display: flex;
+  align-items: end;
+  gap: var(--space-3);
+  max-width: 680px;
+}
+
+.settings-inline-form .form-label {
+  flex: 1;
+}
+
+.form-label {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--text-subtle);
+  font-size: 12px;
+}
+
+.account-profile-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.account-avatar {
+  width: 64px;
+  height: 64px;
+  flex: 0 0 64px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--c-primary-weak);
+  color: var(--c-primary);
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.account-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.account-identity {
+  min-width: 0;
+  display: grid;
+}
+
+.account-identity strong,
+.account-identity span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-usage {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.account-usage-label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.account-usage progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--c-primary);
+}
+
+.account-avatar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.account-avatar-actions input[type="file"] {
+  max-width: 280px;
+  padding: var(--space-1);
+}
+
+.account-email-warning,
+.account-delete-warning {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--c-warning);
+  border-radius: var(--radius-sm);
+  background: var(--c-warning-weak);
+  color: var(--c-warning);
+}
+
+.account-delete-warning {
+  border-color: var(--c-danger);
+  background: var(--c-danger-weak);
+  color: var(--c-danger);
+}
+
+.account-email-confirm summary {
+  color: var(--c-primary);
+  cursor: pointer;
+}
+
+.account-email-confirm .settings-form {
+  margin-top: var(--space-3);
+}
+
+.totp-qr {
+  display: block;
+  max-width: 280px;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+
+.totp-secret {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.totp-secret code {
+  user-select: text;
+  font-family: var(--font-mono);
+  font-size: 15px;
+}
+
+.totp-recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  max-width: 620px;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.totp-recovery-grid code {
+  font-family: var(--font-mono);
+  user-select: text;
+}
+
+.device-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.device-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.device-info {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+}
+
+.device-info span,
+.device-info small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.device-info small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .settings-page {
+    padding: var(--space-3);
+  }
+
+  .settings-card-body {
+    padding: var(--space-4);
+  }
+
+  .settings-inline-form,
+  .device-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .totp-recovery-grid {
+    grid-template-columns: 1fr;
+  }
+}

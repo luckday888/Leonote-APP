@@ -4,6 +4,7 @@
 import type { SessionInfo } from './ipc/session';
 import { renderLogin } from './views/login';
 import { renderWorkspace } from './views/workspace';
+import { renderAccount } from './views/account';
 
 /** 路由表：hash 路径 → 渲染函数 */
 type RouteHandler = () => void | (() => void);
@@ -50,6 +51,32 @@ export function initRouter(session: SessionInfo): void {
     }
   });
 
+  register('/account', () => {
+    if (!currentSession.logged_in) {
+      renderLogin(root, currentSession);
+      return;
+    }
+    return renderAccount(root, {
+      onBack: () => navigate('/'),
+      onSessionInvalid: () => {
+        window.location.hash = '/';
+        setSession({
+          logged_in: false,
+          server_url: currentSession.server_url,
+          user: null,
+        });
+      },
+      onProfileUpdated: (profile) => {
+        if (currentSession.user) {
+          currentSession.user.username = profile.username;
+          currentSession.user.email = profile.email;
+          currentSession.user.is_admin = profile.is_admin;
+        }
+      },
+      onError: () => undefined,
+    });
+  });
+
   // 监听 hash 变化
   window.addEventListener('hashchange', render);
   render();
@@ -59,6 +86,16 @@ export function initRouter(session: SessionInfo): void {
 export function setSession(session: SessionInfo): void {
   currentSession = session;
   render();
+}
+
+/** 页面导航；重复进入当前路径时也主动重渲染 */
+export function navigate(path: string): void {
+  const next = path.startsWith('/') ? path : `/${path}`;
+  if (window.location.hash === `#${next}`) {
+    render();
+  } else {
+    window.location.hash = next;
+  }
 }
 
 /** 获取当前会话 */

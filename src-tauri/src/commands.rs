@@ -8,6 +8,7 @@ use tauri::State;
 use crate::error::{ClientError, SerializableError};
 use crate::state::AppState;
 
+pub mod account;
 pub mod export;
 pub mod files;
 pub mod history;

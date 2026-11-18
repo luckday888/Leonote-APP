@@ -13,6 +13,7 @@ use tokio::sync::RwLock;
 
 use crate::error::{ClientError, ServerErrorBody};
 
+pub mod account;
 pub mod export;
 pub mod history;
 pub mod notebooks;
@@ -197,6 +198,25 @@ impl ApiClient {
         T: serde::de::DeserializeOwned,
     {
         let resp = self.request(Method::DELETE, path, None).await?;
+        self.parse_json(resp).await
+    }
+
+    /// 执行带 JSON 请求体的 DELETE，用于账号注销等需要密码确认的端点
+    pub async fn delete_with_body<T, B>(&self, path: &str, body: &B) -> Result<T, ClientError>
+    where
+        T: serde::de::DeserializeOwned,
+        B: serde::Serialize,
+    {
+        let resp = self
+            .request(
+                Method::DELETE,
+                path,
+                Some(
+                    serde_json::to_string(body)
+                        .map_err(|e| ClientError::Storage(format!("序列化请求体失败：{e}")))?,
+                ),
+            )
+            .await?;
         self.parse_json(resp).await
     }
 
