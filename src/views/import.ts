@@ -1,0 +1,334 @@
+// Markdown/HTML 批量导入视图：原生文件选择、可选图片、部分失败报告与复制
+
+import { clear, el } from '../core/dom';
+import { errorText } from '../core/messages';
+import type { ClientError } from '../ipc/client';
+import { notebookTree } from '../ipc/notebooks';
+import {
+  importLocalDocuments,
+  type FailedImportImage,
+  type ImportDocumentsResult,
+  type ImportFileSelection,
+  type SkippedImportFile,
+} from '../ipc/import';
+
+export interface ImportViewOptions {
+  /** 固定目标笔记本；未传时从当前账号笔记本树中选择。 */
+  notebookPid?: string;
+  onComplete?: (result: ImportDocumentsResult) => void;
+}
+
+const DOCUMENT_EXTENSIONS = ['.md', '.markdown', '.html', '.htm'];
+const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
+
+export function renderImport(root: HTMLElement, options: ImportViewOptions = {}): void {
+  clear(root);
+  const page = el('section', { class: 'import-view' });
+  const form = el('form', { class: 'import-form' });
+  const notebookSelect = el('select', { class: 'import-notebook-select', required: 'true' });
+  notebookSelect.appendChild(el('option', { value: '' }, '正在加载笔记本…'));
+  notebookSelect.disabled = true;
+
+  const documentInput = el('input', {
+    type: 'file', multiple: 'true', accept: DOCUMENT_EXTENSIONS.join(','), class: 'import-document-input',
+  });
+  const folderInput = el('input', { type: 'file', multiple: 'true', class: 'import-folder-input' });
+  // 非标准但 Chromium WebView 支持；用于保留目录内文档和图片的相对路径。
+  folderInput.setAttribute('webkitdirectory', '');
+  const assetInput = el('input', {
+    type: 'file', multiple: 'true', accept: 'image/png,image/jpeg,image/gif,image/webp', class: 'import-asset-input',
+  });
+  const importImages = el('input', { type: 'checkbox', class: 'import-images-checkbox' });
+  importImages.checked = true;
+  const selectionSummary = el('p', { class: 'import-selection-summary muted' }, '尚未选择文档');
+  const status = el('p', { class: 'import-status', role: 'status' });
+  const error = el('p', { class: 'field-error', role: 'alert' });
+  const submit = el('button', { type: 'submit', class: 'primary' }, '开始导入');
+  const clearSelection = el('button', { type: 'button' }, '清空选择');
+  const report = el('div', { class: 'import-report', 'aria-live': 'polite' });
+
+  let documents: ImportFileSelection[] = [];
+  let assets: ImportFileSelection[] = [];
+  let notebooksReady = false;
+
+  const updateSummary = (): void => {
+    selectionSummary.textContent = `已选择 ${documents.length} 个文档、${assets.length} 个图片资源`;
+    submit.disabled = documents.length === 0 || !notebooksReady || !notebookSelect.value;
+    assetInput.disabled = !importImages.checked;
+  };
+
+  const addDocuments = (selections: ImportFileSelection[]): void => {
+    documents = uniqueSelections([...documents, ...selections]);
+    updateSummary();
+  };
+  const addAssets = (selections: ImportFileSelection[]): void => {
+    assets = uniqueSelections([...assets, ...selections]);
+    updateSummary();
+  };
+
+  documentInput.addEventListener('change', () => {
+    addDocuments(fileSelections(documentInput.files));
+    documentInput.value = '';
+  });
+  assetInput.addEventListener('change', () => {
+    addAssets(fileSelections(assetInput.files).filter(({ file }) => isImage(file)));
+    assetInput.value = '';
+  });
+  folderInput.addEventListener('change', () => {
+    const selected = fileSelections(folderInput.files);
+    addDocuments(selected.filter(({ file }) => isDocument(file)));
+    addAssets(selected.filter(({ file }) => isImage(file)));
+    folderInput.value = '';
+  });
+  importImages.addEventListener('change', updateSummary);
+  notebookSelect.addEventListener('change', updateSummary);
+  clearSelection.addEventListener('click', () => {
+    documents = [];
+    assets = [];
+    clear(report);
+    error.textContent = '';
+    updateSummary();
+  });
+
+  const notebookField = el('label', { class: 'field' });
+  notebookField.append(el('span', { class: 'field-label' }, '目标笔记本'), notebookSelect);
+  const documentsField = el('label', { class: 'field' });
+  documentsField.append(
+    el('span', { class: 'field-label' }, 'Markdown / HTML 文档（可多选）'),
+    documentInput,
+  );
+  const folderField = el('label', { class: 'field' });
+  folderField.append(
+    el('span', { class: 'field-label' }, '或选择整个导入文件夹（保留图片相对目录）'),
+    folderInput,
+  );
+  const assetsField = el('label', { class: 'field' });
+  assetsField.append(
+    el('span', { class: 'field-label' }, '补充选择图片（单文件图片仅保留文件名）'),
+    assetInput,
+  );
+  const imageToggle = el('label', { class: 'import-images-toggle' });
+  imageToggle.append(importImages, document.createTextNode(' 导入文档引用的本地图片'));
+  const actions = el('div', { class: 'import-actions' });
+  actions.append(submit, clearSelection);
+  form.append(
+    notebookField,
+    documentsField,
+    folderField,
+    imageToggle,
+    assetsField,
+    selectionSummary,
+    actions,
+    status,
+    error,
+  );
+  page.append(
+    el('h1', {}, '导入笔记'),
+    el('p', { class: 'muted' }, '支持 Markdown、HTML 批量导入。单次最多 50 个文档、200 张图片，总大小不超过 64MB。'),
+    form,
+    report,
+  );
+  root.appendChild(page);
+
+  void notebookTree()
+    .then(({ notebooks }) => {
+      clear(notebookSelect);
+      notebookSelect.appendChild(el('option', { value: '' }, '请选择目标笔记本'));
+      for (const notebook of notebooks) {
+        notebookSelect.appendChild(el('option', { value: notebook.pid }, notebook.title || '未命名笔记本'));
+      }
+      if (options.notebookPid && notebooks.some((notebook) => notebook.pid === options.notebookPid)) {
+        notebookSelect.value = options.notebookPid;
+        notebookSelect.disabled = true;
+      } else {
+        notebookSelect.disabled = notebooks.length === 0;
+      }
+      if (notebooks.length === 0) error.textContent = '暂无可用笔记本，请先创建笔记本';
+      notebooksReady = notebooks.length > 0;
+      updateSummary();
+    })
+    .catch((reason: unknown) => {
+      clear(notebookSelect);
+      notebookSelect.appendChild(el('option', { value: '' }, '笔记本加载失败'));
+      notebookSelect.disabled = true;
+      notebooksReady = false;
+      error.textContent = errorText(asClientError(reason));
+      updateSummary();
+    });
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    error.textContent = '';
+    clear(report);
+    if (!notebookSelect.value) {
+      error.textContent = '请选择目标笔记本';
+      return;
+    }
+    if (documents.length === 0 || documents.length > 50) {
+      error.textContent = '一次须选择 1 到 50 个 Markdown/HTML 文档';
+      return;
+    }
+    if (importImages.checked && assets.length > 200) {
+      error.textContent = '一次最多携带 200 个图片资源';
+      return;
+    }
+    submit.disabled = true;
+    clearSelection.disabled = true;
+    status.textContent = '正在读取文件并导入，请稍候…';
+    void importLocalDocuments({
+      notebookPid: notebookSelect.value,
+      importImages: importImages.checked,
+      documents,
+      assets,
+    }).then((result) => {
+      status.textContent = '';
+      renderImportReport(report, result);
+      options.onComplete?.(result);
+    }).catch((reason: unknown) => {
+      status.textContent = '';
+      error.textContent = errorText(asClientError(reason));
+    }).finally(() => {
+      clearSelection.disabled = false;
+      updateSummary();
+    });
+  });
+
+  updateSummary();
+}
+
+function fileSelections(files: FileList | null): ImportFileSelection[] {
+  return Array.from(files ?? []).map((file) => ({
+    file,
+    relativePath: file.webkitRelativePath || file.name,
+  }));
+}
+
+function uniqueSelections(selections: ImportFileSelection[]): ImportFileSelection[] {
+  const seen = new Set<string>();
+  return selections.filter((selection) => {
+    const key = `${selection.relativePath ?? selection.file.name}\n${selection.file.size}\n${selection.file.lastModified}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function isDocument(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return DOCUMENT_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
+
+function isImage(file: File): boolean {
+  if (['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) return true;
+  const name = file.name.toLowerCase();
+  return IMAGE_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
+
+function renderImportReport(container: HTMLElement, result: ImportDocumentsResult): void {
+  clear(container);
+  container.appendChild(el('h2', {}, '导入结果'));
+  const summary = el('p', { class: 'import-result-summary' },
+    `成功 ${result.imported.length} 篇，跳过 ${result.skipped.length} 个文档，失败图片 ${result.failed_images.length} 张。`);
+  container.appendChild(summary);
+  if (result.ignored_local_images > 0) {
+    container.appendChild(el('p', { class: 'muted' },
+      `未启用图片导入，已保留 ${result.ignored_local_images} 处本地图片原始引用。`));
+  }
+  if (result.imported.length > 0) {
+    const importedList = el('ul', { class: 'imported-note-list' });
+    for (const note of result.imported) {
+      importedList.appendChild(el('li', {}, `已导入：${note.title || '无标题'}（${note.pid}）`));
+    }
+    container.appendChild(importedList);
+  }
+  if (result.skipped.length > 0) {
+    container.appendChild(el('h3', {}, '未导入文档'));
+    const skippedList = el('ul', { class: 'import-skipped-list' });
+    for (const skipped of result.skipped) {
+      skippedList.appendChild(el('li', {}, `${skipped.filename}：${skipReason(skipped)}`));
+    }
+    container.appendChild(skippedList);
+  }
+  if (result.failed_images.length > 0) {
+    container.appendChild(el('h3', {}, `失败图片（${result.failed_images.length}）`));
+    const failedList = el('ul', { class: 'import-failed-image-list' });
+    for (const failed of result.failed_images) {
+      failedList.appendChild(el('li', {}, `${failed.url}：${imageFailureReason(failed)}`));
+    }
+    container.appendChild(failedList);
+  }
+
+  const failureText = failureReportText(result);
+  if (failureText) {
+    const copyArea = el('textarea', {
+      class: 'import-failure-copy', readonly: 'true', 'aria-label': '可复制失败列表',
+    });
+    copyArea.value = failureText;
+    const copyButton = el('button', { type: 'button' }, '复制失败列表');
+    const copyStatus = el('span', { class: 'muted', role: 'status' });
+    copyButton.addEventListener('click', () => {
+      void copyText(failureText, copyArea).then((copied) => {
+        copyStatus.textContent = copied ? '已复制' : '已选中失败列表，请按 Ctrl+C 复制';
+        if (!copied) copyArea.select();
+      });
+    });
+    container.append(copyArea, copyButton, copyStatus);
+  }
+}
+
+function failureReportText(result: ImportDocumentsResult): string {
+  const lines = [
+    ...result.skipped.map((item) => `文档 ${item.filename}：${skipReason(item)}`),
+    ...result.failed_images.map((item) => `图片 ${item.url}：${imageFailureReason(item)}`),
+  ];
+  return lines.join('\n');
+}
+
+function skipReason(item: SkippedImportFile): string {
+  const messages: Record<string, string> = {
+    unsupported_type: '不支持的文件类型',
+    invalid_encoding: '不是合法 UTF-8 编码',
+    empty_file: '文件内容为空',
+    too_large: '文件超过大小限制',
+  };
+  return messages[item.reason] ?? item.reason;
+}
+
+function imageFailureReason(item: FailedImportImage): string {
+  const messages: Record<string, string> = {
+    file_not_found: '未找到同批图片或路径越出导入目录',
+    too_large: '图片超过大小限制',
+    file_type_rejected: '图片类型不被允许',
+    image_upload_failed: '图片上传失败',
+  };
+  return messages[item.reason] ?? item.reason;
+}
+
+async function copyText(text: string, fallback: HTMLTextAreaElement): Promise<boolean> {
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // 非安全上下文或权限拒绝时使用选中文本的手动复制方案。
+  }
+  fallback.focus();
+  fallback.select();
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  }
+}
+
+function asClientError(reason: unknown): ClientError {
+  if (reason && typeof reason === 'object' && 'code' in reason && 'message' in reason) {
+    const candidate = reason as { code?: unknown; message?: unknown };
+    return {
+      code: typeof candidate.code === 'string' ? candidate.code : 'INTERNAL',
+      message: typeof candidate.message === 'string' ? candidate.message : '未知错误',
+    };
+  }
+  return { code: 'INTERNAL', message: reason instanceof Error ? reason.message : '未知错误' };
+}
