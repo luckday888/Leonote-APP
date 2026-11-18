@@ -5,6 +5,14 @@ use serde::{Deserialize, Serialize};
 use super::{query_path, ApiClient};
 use crate::error::ClientError;
 
+fn null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// 笔记元数据，与服务端 NoteView 对齐
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Note {
@@ -19,7 +27,7 @@ pub struct Note {
     pub version: i64,
     #[serde(default)]
     pub is_pinned: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub tag_pids: Vec<String>,
     #[serde(default)]
     pub created_at: String,
@@ -187,5 +195,19 @@ impl ApiClient {
             &serde_json::json!({ "tag_pids": tag_pids }),
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_accepts_null_tag_list() {
+        let note: Note = serde_json::from_str(
+            r#"{"pid":"01HF7Y3M4Q9N2P8R5T6V7W8X9Y","notebook_pid":"01HF7Y3M4Q9N2P8R5T6V7W8X9Y","content_type":"html","tag_pids":null}"#,
+        )
+        .unwrap();
+        assert!(note.tag_pids.is_empty());
     }
 }
