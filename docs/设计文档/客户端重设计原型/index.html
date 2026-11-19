@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Leonote 桌面客户端全页面重设计静态高保真原型">
+  <title>Leonote · 客户端重设计原型</title>
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#prototype-main">跳至原型内容</a>
+  <div id="app"></div>
+  <div id="overlay-root"></div>
+  <div id="toast-root" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+  <button class="prototype-launcher" type="button" data-action="open-directory" aria-label="打开原型页面目录">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+    <span>原型目录 · 25 页</span>
+  </button>
+
+  <dialog class="prototype-dialog" id="prototype-directory" aria-labelledby="directory-title">
+    <div class="prototype-dialog-head">
+      <h2 id="directory-title">Leonote 客户端重设计 · 页面目录</h2>
+      <button class="button button-small button-secondary" type="button" data-action="toggle-theme">切换主题</button>
+      <button class="icon-button" type="button" data-close-dialog aria-label="关闭页面目录">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="prototype-directory" id="directory-content"></div>
+  </dialog>
+
+  <script src="assets/icons.js" defer></script>
+  <script src="assets/web-parity.js" defer></script>
+  <script src="assets/pages.js" defer></script>
+  <script src="assets/app.js" defer></script>
+</body>
+</html>
