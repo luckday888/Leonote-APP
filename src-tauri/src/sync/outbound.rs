@@ -20,8 +20,7 @@ use super::store::{
 use super::SyncError;
 
 /// 出站执行器返回的 boxed future，避免引入 async_trait 依赖。
-pub type ExecutorFuture<'a, T> =
-    Pin<Box<dyn Future<Output = Result<T, SyncError>> + Send + 'a>>;
+pub type ExecutorFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SyncError>> + Send + 'a>>;
 
 /// 可替换的出站传输接口；生产使用 RestExecutor，测试可注入纯内存执行器。
 pub trait OutboundExecutor {
@@ -191,9 +190,9 @@ where
                 if is_version_conflict(&error)
                     && prepared.operation() == OutboundOperation::NoteSaveContent =>
             {
-                let note_pid = prepared.object_pid().ok_or_else(|| {
-                    SyncError::Protocol("409 笔记缺少正式 pid".to_string())
-                })?;
+                let note_pid = prepared
+                    .object_pid()
+                    .ok_or_else(|| SyncError::Protocol("409 笔记缺少正式 pid".to_string()))?;
                 match executor.note_snapshot(note_pid).await {
                     Ok(server) => {
                         match conflict::apply_conflict(store, &prepared, server, Utc::now()) {
@@ -296,9 +295,7 @@ where
             if let Some(pid) = value.as_str().map(str::to_string) {
                 let resolved = store.resolve_pid(&pid)?;
                 if resolved.starts_with("t_") {
-                    return Err(SyncError::Protocol(
-                        "tag_pids 尚未完成创建换绑".to_string(),
-                    ));
+                    return Err(SyncError::Protocol("tag_pids 尚未完成创建换绑".to_string()));
                 }
                 *value = Value::String(resolved);
             }
@@ -329,17 +326,24 @@ async fn execute_rest(client: &ApiClient, op: &OutboundOp) -> Result<Value, Sync
                 payload,
             )
             .await?),
-        O::NotebookDelete => Ok(client
-            .delete(&api::object_path("/notebooks", pid()?)?)
-            .await?),
+        O::NotebookDelete => {
+            let base = api::object_path("/notebooks", pid()?)?;
+            let path = match payload
+                .get("move_to")
+                .and_then(Value::as_str)
+                .filter(|pid| !pid.is_empty())
+            {
+                Some(target) => format!("{base}?move_to={target}"),
+                None => base,
+            };
+            Ok(client.delete(&path).await?)
+        }
         O::NoteCreate => Ok(client.post("/notes", payload).await?),
         O::NoteSaveContent => {
             let mut body = payload.clone();
             if let Some(base_version) = op.base_version {
                 body.as_object_mut()
-                    .ok_or_else(|| {
-                        SyncError::Protocol("正文保存 payload 必须是对象".to_string())
-                    })?
+                    .ok_or_else(|| SyncError::Protocol("正文保存 payload 必须是对象".to_string()))?
                     .insert("base_version".to_string(), Value::from(base_version));
             }
             Ok(client
@@ -364,22 +368,15 @@ async fn execute_rest(client: &ApiClient, op: &OutboundOp) -> Result<Value, Sync
                 payload,
             )
             .await?),
-        O::NoteTrash => Ok(client
-            .delete(&api::object_path("/notes", pid()?)?)
-            .await?),
+        O::NoteTrash => Ok(client.delete(&api::object_path("/notes", pid()?)?).await?),
         O::NoteRestore => Ok(client
-            .post(
-                &format!("/trash/note/{}/restore", pid()?),
-                payload,
-            )
+            .post(&format!("/trash/note/{}/restore", pid()?), payload)
             .await?),
         O::TagCreate => Ok(client.post("/tags", payload).await?),
         O::TagRename => Ok(client
             .put(&api::object_path("/tags", pid()?)?, payload)
             .await?),
-        O::TagDelete => Ok(client
-            .delete(&api::object_path("/tags", pid()?)?)
-            .await?),
+        O::TagDelete => Ok(client.delete(&api::object_path("/tags", pid()?)?).await?),
         O::PreferenceSave => Ok(client.put("/me/preferences", payload).await?),
         O::TodoCreate => Ok(client.post("/todos/", payload).await?),
         O::TodoToggle => Ok(client
@@ -388,9 +385,7 @@ async fn execute_rest(client: &ApiClient, op: &OutboundOp) -> Result<Value, Sync
                 payload,
             )
             .await?),
-        O::TodoDelete => Ok(client
-            .delete(&api::object_path("/todos", pid()?)?)
-            .await?),
+        O::TodoDelete => Ok(client.delete(&api::object_path("/todos", pid()?)?).await?),
         O::TodoFolderCreate => Ok(client.post("/todo-folders/", payload).await?),
         O::TodoFolderMove => Ok(client
             .post(
@@ -454,11 +449,7 @@ async fn upload_pending(client: &ApiClient, op: &OutboundOp) -> Result<Value, Sy
         OutboundOperation::FileUploadImage => "/files/images",
         OutboundOperation::FileUploadAttachment => "/files/attachments",
         OutboundOperation::FileUploadAvatar => "/me/avatar",
-        _ => {
-            return Err(SyncError::Protocol(
-                "非上传操作进入上传执行器".to_string(),
-            ))
-        }
+        _ => return Err(SyncError::Protocol("非上传操作进入上传执行器".to_string())),
     };
     Ok(client
         .upload_multipart(path, "file", &file_name, bytes, &mime, &fields)
@@ -554,11 +545,7 @@ fn mark_permanent<S>(
 where
     S: OutboundStore,
 {
-    store.fail_outbound_permanent(
-        op.id,
-        op.retries.saturating_add(1),
-        &error.to_string(),
-    )?;
+    store.fail_outbound_permanent(op.id, op.retries.saturating_add(1), &error.to_string())?;
     report.failed_op = Some(op.id);
     report.last_error = Some(error.to_string());
     Ok(())
@@ -573,9 +560,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::sync::store::{
-        ConflictDraft, ConflictRecord, OutboundStatus,
-    };
+    use crate::sync::store::{ConflictDraft, ConflictRecord, OutboundStatus};
 
     #[test]
     fn temp_pid_has_prefix_and_ulid_payload() {
@@ -667,7 +652,12 @@ mod tests {
 
         fn schedule_outbound_retry(&self, update: &RetryUpdate) -> Result<(), ClientError> {
             self.retries.borrow_mut().push(update.clone());
-            if let Some(op) = self.ops.borrow_mut().iter_mut().find(|op| op.id == update.op_id) {
+            if let Some(op) = self
+                .ops
+                .borrow_mut()
+                .iter_mut()
+                .find(|op| op.id == update.op_id)
+            {
                 op.status = OutboundStatus::Failed;
                 op.retries = update.retries;
                 op.next_attempt_at = Some(update.next_attempt_at.clone());
@@ -692,7 +682,10 @@ mod tests {
     }
 
     impl ConflictStore for QueueStore {
-        fn apply_note_conflict(&self, draft: &ConflictDraft) -> Result<ConflictRecord, ClientError> {
+        fn apply_note_conflict(
+            &self,
+            draft: &ConflictDraft,
+        ) -> Result<ConflictRecord, ClientError> {
             self.ops.borrow_mut().retain(|op| op.id != draft.op_id);
             Ok(ConflictRecord {
                 note_pid: draft.note_pid.clone(),
@@ -832,8 +825,14 @@ mod tests {
     #[test]
     fn create_payload_resolves_known_temp_references_only() {
         let store = QueueStore::default();
-        store.mappings.borrow_mut().insert("t_nb".to_string(), "01NB".to_string());
-        store.mappings.borrow_mut().insert("t_tag".to_string(), "01TAG".to_string());
+        store
+            .mappings
+            .borrow_mut()
+            .insert("t_nb".to_string(), "01NB".to_string());
+        store
+            .mappings
+            .borrow_mut()
+            .insert("t_tag".to_string(), "01TAG".to_string());
         let mut create = op(3);
         create.op_type = "note_create".to_string();
         create.temp_pid = Some("t_note".to_string());
@@ -847,6 +846,9 @@ mod tests {
         assert_eq!(prepared.ref_pid.as_deref(), Some("01NB"));
         assert_eq!(prepared.payload["notebook_pid"], "01NB");
         assert_eq!(prepared.payload["tag_pids"][0], "01TAG");
-        assert_eq!(prepared.payload["content"], "do not rewrite t_nb inside content");
+        assert_eq!(
+            prepared.payload["content"],
+            "do not rewrite t_nb inside content"
+        );
     }
 }

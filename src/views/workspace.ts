@@ -155,6 +155,12 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   const newNoteButton = el('button', { class: 'primary' }, '新建笔记');
   const exportBatchButton = el('button', {}, '导出');
   const conflictButton = el('button', { class: 'topbar-icon-btn' }, '冲突中心');
+  const writingButton = el('button', {
+    class: 'topbar-icon-btn writing-toggle',
+    'aria-label': '写作模式',
+    'aria-pressed': 'false',
+    title: '写作模式（Ctrl/⌘+E）',
+  }, '写作');
   const syncHost = el('div', { class: 'sync-host' });
   topbar.append(
     logo,
@@ -162,6 +168,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     newNoteButton,
     exportBatchButton,
     conflictButton,
+    writingButton,
     syncHost,
     themeMenu((theme) => {
       if (workspacePreferences) {
@@ -227,6 +234,13 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   main.append(treePane, treeSeparator, listPane, listSeparator, editorPane);
   page.appendChild(main);
   root.appendChild(page);
+  const writingHotZone = el('button', {
+    class: 'writing-hotzone',
+    type: 'button',
+    'aria-label': '显示笔记列表',
+    title: '显示笔记列表',
+  });
+  page.appendChild(writingHotZone);
 
   let notebooks: Notebook[] = [];
   let tags: Tag[] = [];
@@ -277,6 +291,56 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     localStorage.setItem('leonote.notes.view-mode', mode);
     syncViewModeButton();
   });
+
+  let writingMode = false;
+  let writingPeekTimer: number | undefined;
+  let pointerX: number | null = null;
+  const showWritingPeek = (): void => {
+    window.clearTimeout(writingPeekTimer);
+    if (writingMode && !window.matchMedia('(max-width: 760px)').matches) {
+      page.classList.add('is-writing-peek');
+    }
+  };
+  const hideWritingPeekLater = (): void => {
+    window.clearTimeout(writingPeekTimer);
+    writingPeekTimer = window.setTimeout(() => {
+      const hot = writingHotZone.getBoundingClientRect();
+      const list = listPane.getBoundingClientRect();
+      if (pointerX !== null && pointerX <= hot.right) return;
+      if (pointerX !== null && pointerX >= list.left && pointerX <= list.right) return;
+      page.classList.remove('is-writing-peek');
+    }, 200);
+  };
+  const applyWritingMode = (enabled: boolean): void => {
+    writingMode = enabled;
+    page.classList.toggle('is-writing-mode', enabled);
+    page.classList.remove('is-writing-peek');
+    writingButton.textContent = enabled ? '退出写作' : '写作';
+    writingButton.setAttribute('aria-label', enabled ? '退出写作模式' : '写作模式');
+    writingButton.setAttribute('aria-pressed', String(enabled));
+  };
+  const toggleWritingMode = (): void => {
+    applyWritingMode(!writingMode);
+    localStorage.setItem('leonote.writing.mode', writingMode ? '1' : '0');
+  };
+  const trackPointer = (event: MouseEvent): void => {
+    pointerX = event.clientX;
+  };
+  const handleWritingShortcut = (event: KeyboardEvent): void => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'e') {
+      event.preventDefault();
+      toggleWritingMode();
+    }
+  };
+  writingButton.addEventListener('click', toggleWritingMode);
+  writingHotZone.addEventListener('click', showWritingPeek);
+  writingHotZone.addEventListener('mouseenter', showWritingPeek);
+  writingHotZone.addEventListener('mouseleave', hideWritingPeekLater);
+  listPane.addEventListener('mouseenter', showWritingPeek);
+  listPane.addEventListener('mouseleave', hideWritingPeekLater);
+  document.addEventListener('mousemove', trackPointer);
+  page.addEventListener('keydown', handleWritingShortcut);
+  applyWritingMode(localStorage.getItem('leonote.writing.mode') === '1');
 
   function exitTrashMode(): void {
     trashMode = false;
@@ -988,7 +1052,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
             contentType: source.content_type,
           });
           if (note.tag_pids.length > 0) await noteSetTags(created.pid, note.tag_pids);
-          await loadNotes();
+          await Promise.all([loadNotes(), refreshTree()]);
           toast('笔记已复制', 'success');
         } catch (err) {
           showError(err);
@@ -1040,7 +1104,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
             activeEditor = null;
             activeNotePid = null;
             renderEditorPlaceholder();
-            await loadNotes();
+            await Promise.all([loadNotes(), refreshTree()]);
             toast('笔记已移入回收站', 'success');
           } catch (err) {
             showError(err);
@@ -1067,7 +1131,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     try {
       const contentType = workspacePreferences?.default_editor ?? readDefaultEditor();
       const created = await noteCreate(targetNotebookPid, contentType);
-      await loadNotes();
+      await Promise.all([loadNotes(), refreshTree()]);
       selectNote(created);
       toast('笔记已创建', 'success');
     } catch (err) {
@@ -1157,6 +1221,47 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     });
   };
 
+  const migrateNotebookContents = (notebook: Notebook): void => {
+    const excluded = new Set<string>([notebook.pid]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of notebooks) {
+        if (item.parent_pid && excluded.has(item.parent_pid) && !excluded.has(item.pid)) {
+          excluded.add(item.pid);
+          changed = true;
+        }
+      }
+    }
+    const targets = notebooks.filter(
+      (item) => item.shared_role === 'none' && !excluded.has(item.pid),
+    );
+    if (targets.length === 0) {
+      toast('没有可接收内容的笔记本', 'error');
+      return;
+    }
+    openNotebookContentMigrationDialog(notebook, targets, (targetPid) => {
+      void (async () => {
+        try {
+          if (selectedPid === notebook.pid && activeEditor) {
+            if (!(await activeEditor.destroy())) {
+              toast('请先处理当前笔记的保存状态', 'error');
+              return;
+            }
+            activeEditor = null;
+            activeNotePid = null;
+            renderEditorPlaceholder();
+          }
+          await notebookDelete(notebook.pid, targetPid);
+          await refreshTree(selectedPid === notebook.pid ? targetPid : selectedPid);
+          toast('内容已迁移，原笔记本已移入回收站', 'success');
+        } catch (err) {
+          showError(err);
+        }
+      })();
+    });
+  };
+
   const deleteNotebook = (notebook: Notebook): void => {
     openConfirm({
       title: WORKSPACE_TEXT.deleteNotebook,
@@ -1170,7 +1275,11 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
             await refreshTree(selectedPid === notebook.pid ? null : selectedPid);
             toast(WORKSPACE_TEXT.notebookDeleted, 'success');
           } catch (err) {
-            showError(err);
+            if ((err as ClientError).code === 'NOTEBOOK_NOT_EMPTY') {
+              migrateNotebookContents(notebook);
+            } else {
+              showError(err);
+            }
           }
         })();
       },
@@ -1367,6 +1476,15 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     window.removeEventListener('beforeunload', beforeUnload);
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
+    document.removeEventListener('mousemove', trackPointer);
+    page.removeEventListener('keydown', handleWritingShortcut);
+    writingButton.removeEventListener('click', toggleWritingMode);
+    writingHotZone.removeEventListener('click', showWritingPeek);
+    writingHotZone.removeEventListener('mouseenter', showWritingPeek);
+    writingHotZone.removeEventListener('mouseleave', hideWritingPeekLater);
+    listPane.removeEventListener('mouseenter', showWritingPeek);
+    listPane.removeEventListener('mouseleave', hideWritingPeekLater);
+    window.clearTimeout(writingPeekTimer);
     editorSequence += 1;
     listSequence += 1;
     tree.destroy();
@@ -1476,6 +1594,32 @@ function openTagNameDialog(initialValue: string, onSubmit: (name: string) => voi
   });
   input.focus();
   input.select();
+}
+
+function openNotebookContentMigrationDialog(
+  notebook: Notebook,
+  targets: Notebook[],
+  onSubmit: (notebookPid: string) => void,
+): void {
+  const form = el('form', { class: 'notebook-form' });
+  const hint = el('p', { class: 'muted' }, '原笔记本中的笔记和直接子笔记本将迁到目标位置，原笔记本随后移入回收站。');
+  const label = el('label', { class: 'form-label' }, '目标笔记本');
+  const select = el('select', { class: 'select', 'aria-label': '迁移目标笔记本' });
+  for (const target of targets) select.appendChild(el('option', { value: target.pid }, target.title));
+  label.appendChild(select);
+  const actions = el('div', { class: 'modal-actions' });
+  const cancel = el('button', { type: 'button' }, '取消');
+  const submit = el('button', { class: 'danger-outline', type: 'submit' }, '迁移并删除');
+  actions.append(cancel, submit);
+  form.append(hint, label, actions);
+  const close = openModal({ title: `迁移内容并删除：${notebook.title}`, content: form });
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!select.value) return;
+    close();
+    onSubmit(select.value);
+  });
 }
 
 function openTargetNotebookDialog(

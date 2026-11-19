@@ -43,6 +43,6 @@ export function notebookMove(pid: string, parentPid?: string): Promise<Notebook>
   });
 }
 
-export function notebookDelete(pid: string): Promise<DeleteResult> {
-  return call<DeleteResult>('notebook_delete', { req: { pid } });
+export function notebookDelete(pid: string, moveTo?: string): Promise<DeleteResult> {
+  return call<DeleteResult>('notebook_delete', { req: { pid, move_to: moveTo ?? null } });
 }

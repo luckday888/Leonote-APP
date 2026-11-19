@@ -55,7 +55,59 @@
 .workspace-main {
   flex: 1;
   display: flex;
+  position: relative;
   min-height: 0;
+}
+
+.writing-hotzone {
+  display: none;
+}
+
+.workspace.is-writing-mode .pane-tree,
+.workspace.is-writing-mode .pane-list,
+.workspace.is-writing-mode .pane-separator {
+  display: none;
+}
+
+.workspace.is-writing-mode .writing-hotzone {
+  display: block;
+  position: fixed;
+  z-index: 40;
+  top: var(--topbar-h);
+  bottom: 0;
+  left: 0;
+  width: 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.workspace.is-writing-mode .writing-hotzone:hover,
+.workspace.is-writing-mode .writing-hotzone:focus-visible {
+  background: var(--c-primary-weak);
+  outline: 1px solid var(--c-primary-border);
+}
+
+.workspace.is-writing-mode.is-writing-peek .pane-list {
+  display: flex;
+  position: absolute;
+  z-index: 35;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  box-shadow: 12px 0 32px rgb(0 0 0 / 18%);
+}
+
+.writing-toggle[aria-pressed='true'] {
+  background: var(--c-primary-weak);
+  color: var(--c-primary);
+}
+
+@media (max-width: 760px) {
+  .workspace.is-writing-mode .writing-hotzone {
+    display: none;
+  }
 }
 
 .pane {

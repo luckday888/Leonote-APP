@@ -128,8 +128,16 @@ impl ApiClient {
         .await
     }
 
-    /// 软删除笔记本；不自动搬空内容，非空错误由服务端返回
-    pub async fn notebook_delete(&self, pid: &str) -> Result<DeleteResult, ClientError> {
-        self.delete(&format!("/notebooks/{pid}")).await
+    /// 软删除笔记本；move_to 存在时由服务端事务先迁移直接内容。
+    pub async fn notebook_delete(
+        &self,
+        pid: &str,
+        move_to: Option<&str>,
+    ) -> Result<DeleteResult, ClientError> {
+        let path = match move_to.filter(|target| !target.is_empty()) {
+            Some(target) => format!("/notebooks/{pid}?move_to={target}"),
+            None => format!("/notebooks/{pid}"),
+        };
+        self.delete(&path).await
     }
 }
