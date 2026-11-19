@@ -240,6 +240,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   let activeConflictCenter: ConflictCenter | null = null;
   let syncBadge: SyncStatusBadge | null = null;
   let syncRefreshTimer: number | undefined;
+  let searchTimer: number | undefined;
   let nextCursor: string | undefined;
   let notesSort = readNotesSort();
   let pageSize = readPageSize();
@@ -1120,9 +1121,16 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   newNoteButton.addEventListener('click', () => {
     void createNote();
   });
+  search.addEventListener('input', () => {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => {
+      void runSearch();
+    }, 300);
+  });
   search.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       event.preventDefault();
+      window.clearTimeout(searchTimer);
       void runSearch();
     }
   });
@@ -1301,6 +1309,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     syncBadge?.destroy();
     activeConflictCenter?.destroy();
     window.clearTimeout(syncRefreshTimer);
+    window.clearTimeout(searchTimer);
     window.clearInterval(exportPoll);
     if (activeEditor) void activeEditor.destroy();
   };
