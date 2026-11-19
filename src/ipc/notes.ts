@@ -3,7 +3,7 @@
 import { call } from './client';
 
 export type NoteContentType = 'html' | 'markdown';
-export type NotesSort = 'updated_desc' | 'updated_asc' | 'title_asc' | 'created_desc';
+export type NotesSort = 'updated_desc' | 'updated_asc' | 'title_asc' | 'title_desc' | 'created_desc' | 'created_asc';
 
 export interface Note {
   pid: string;
@@ -109,7 +109,9 @@ function sortQuery(sort: NotesSort): [string, string] {
   switch (sort) {
     case 'updated_asc': return ['updated_at', 'asc'];
     case 'title_asc': return ['title', 'asc'];
+    case 'title_desc': return ['title', 'desc'];
     case 'created_desc': return ['created_at', 'desc'];
+    case 'created_asc': return ['created_at', 'asc'];
     default: return ['updated_at', 'desc'];
   }
 }

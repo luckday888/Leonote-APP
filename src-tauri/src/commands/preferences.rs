@@ -133,7 +133,7 @@ fn validate_save_request(req: &SavePreferencesRequest) -> Result<(), Serializabl
     }
     if !matches!(
         req.notes_sort.as_str(),
-        "updated_desc" | "updated_asc" | "title_asc" | "created_desc"
+        "updated_desc" | "updated_asc" | "title_asc" | "title_desc" | "created_desc" | "created_asc"
     ) {
         return Err(validation("笔记排序方式无效"));
     }

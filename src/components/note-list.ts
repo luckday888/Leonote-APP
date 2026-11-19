@@ -1,14 +1,23 @@
-// 笔记列表：置顶分组、游标增量渲染、空状态与滚动加载
+// 笔记列表：摘要/紧凑视图、置顶分组、行内操作、游标增量渲染与滚动加载
 
 import { el, clear } from '../core/dom';
 import { toRelativeTime } from '../core/time';
 import type { Note } from '../ipc/notes';
+import { attachDropdown, type Dropdown } from './dropdown';
 
 export interface NoteListActions {
   onSelect(note: Note): void;
   onCreate(): void;
   onLoadMore(): Promise<void>;
+  onMove?(note: Note): void;
+  onDuplicate?(note: Note): void;
+  onExport?(note: Note): void;
+  onShare?(note: Note): void;
+  onDelete?(note: Note): void;
+  canManage?(note: Note): boolean;
 }
+
+export type NoteListViewMode = 'summary' | 'list';
 
 /** 笔记列表组件，数据请求由工作台视图完成 */
 export class NoteListView {
@@ -18,15 +27,15 @@ export class NoteListView {
   private loading = false;
   private observer: IntersectionObserver;
   private sentinel: HTMLElement | null = null;
+  private dropdowns: Dropdown[] = [];
+  private viewMode: NoteListViewMode = 'summary';
 
   constructor(
     private readonly container: HTMLElement,
     private readonly actions: NoteListActions,
   ) {
     this.observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        this.startLoadMore();
-      }
+      if (entries.some((entry) => entry.isIntersecting)) this.startLoadMore();
     }, { root: container, rootMargin: '160px' });
   }
 
@@ -59,8 +68,19 @@ export class NoteListView {
     }
   }
 
+  setViewMode(mode: NoteListViewMode): void {
+    this.viewMode = mode;
+    this.container.classList.toggle('note-list-compact', mode === 'list');
+    this.render();
+  }
+
+  getViewMode(): NoteListViewMode {
+    return this.viewMode;
+  }
+
   destroy(): void {
     this.observer.disconnect();
+    this.destroyDropdowns();
     clear(this.container);
   }
 
@@ -74,8 +94,14 @@ export class NoteListView {
     });
   }
 
+  private destroyDropdowns(): void {
+    for (const dropdown of this.dropdowns) dropdown.destroy();
+    this.dropdowns = [];
+  }
+
   private render(): void {
     if (this.sentinel) this.observer.unobserve(this.sentinel);
+    this.destroyDropdowns();
     const scrollTop = this.container.scrollTop;
     clear(this.container);
 
@@ -98,17 +124,13 @@ export class NoteListView {
         pinnedRendered = true;
       }
       if (!note.is_pinned && !regularRendered) {
-        this.container.appendChild(
-          el('div', { class: 'note-list-section' }, pinnedRendered ? '其他' : '笔记'),
-        );
+        this.container.appendChild(el('div', { class: 'note-list-section' }, pinnedRendered ? '其他' : '笔记'));
         regularRendered = true;
       }
       this.container.appendChild(this.renderNote(note));
     }
 
-    if (this.loading) {
-      this.container.appendChild(el('div', { class: 'note-list-loading' }, '加载中…'));
-    }
+    if (this.loading) this.container.appendChild(el('div', { class: 'note-list-loading' }, '加载中…'));
     if (this.hasMore) {
       this.sentinel = el('div', { class: 'note-list-sentinel', 'aria-hidden': 'true' });
       this.container.appendChild(this.sentinel);
@@ -121,21 +143,30 @@ export class NoteListView {
 
   private renderNote(note: Note): HTMLElement {
     const card = el('article', {
-      class: `note-card${note.pid === this.selectedPid ? ' is-selected' : ''}`,
+      class: `note-card${note.pid === this.selectedPid ? ' is-selected' : ''}${this.viewMode === 'list' ? ' is-compact' : ''}`,
       role: 'option',
       tabindex: '0',
       'aria-selected': String(note.pid === this.selectedPid),
+      'aria-haspopup': 'menu',
+      title: '右键或 Shift+F10 查看操作',
     });
     card.dataset.notePid = note.pid;
     const top = el('div', { class: 'note-card-top' });
     if (note.is_pinned) top.appendChild(el('span', { class: 'note-pin', title: '置顶' }, '◆'));
     top.appendChild(el('span', { class: 'note-card-title' }, note.title.trim() || '无标题'));
+    const more = el('button', { class: 'note-card-more', type: 'button', 'aria-label': `笔记操作：${note.title || '无标题'}` }, '⋯');
+    top.appendChild(more);
+    const manageable = this.actions.canManage?.(note) ?? true;
+    this.dropdowns.push(attachDropdown(more, () => [
+      { key: 'move', label: '移动到笔记本…', disabled: !manageable || !this.actions.onMove, onSelect: () => this.actions.onMove?.(note) },
+      { key: 'copy', label: '复制到笔记本…', disabled: !manageable || !this.actions.onDuplicate, onSelect: () => this.actions.onDuplicate?.(note) },
+      { key: 'export', label: '导出 Markdown / HTML / PDF…', disabled: !manageable || !this.actions.onExport, onSelect: () => this.actions.onExport?.(note) },
+      { key: 'share', label: '分享…', disabled: !manageable || !this.actions.onShare, onSelect: () => this.actions.onShare?.(note) },
+      { key: 'delete', label: '移入回收站', danger: true, disabled: !manageable || !this.actions.onDelete, onSelect: () => this.actions.onDelete?.(note) },
+    ]));
     const summary = el('p', { class: 'note-card-summary' });
-    if (note.search_snippet !== undefined) {
-      appendSafeSnippet(summary, note.search_snippet);
-    } else {
-      summary.textContent = note.summary || '暂无内容';
-    }
+    if (note.search_snippet !== undefined) appendSafeSnippet(summary, note.search_snippet);
+    else summary.textContent = note.summary || '暂无内容';
     const foot = el('div', { class: 'note-card-foot' });
     foot.append(
       el('time', { datetime: note.updated_at }, toRelativeTime(note.updated_at)),
@@ -144,14 +175,22 @@ export class NoteListView {
     card.append(top, summary, foot);
     const select = (): void => this.actions.onSelect(note);
     card.addEventListener('mousedown', (event) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || (event.target as HTMLElement).closest('.note-card-more')) return;
       event.preventDefault();
       select();
+    });
+    card.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      more.click();
     });
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         select();
+      }
+      if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
+        event.preventDefault();
+        more.click();
       }
     });
     return card;
@@ -182,12 +221,10 @@ function appendSafeSnippet(container: HTMLElement, snippet: string): void {
 
 function deduplicate(notes: Note[]): Note[] {
   const seenPids = new Set<string>();
-  const seenTitles = new Set<string>();
   return notes.filter((note) => {
-    const title = note.title.trim() || '无标题';
-    if (seenPids.has(note.pid) || seenTitles.has(title)) return false;
+    // 标题允许重复，只能按外部 PID 去重，避免误删同名笔记。
+    if (seenPids.has(note.pid)) return false;
     seenPids.add(note.pid);
-    seenTitles.add(title);
     return true;
   });
 }

@@ -103,8 +103,10 @@ export async function renderPreferences(
   const notesSort = selectInput('preferences-notes-sort', [
     ['updated_desc', '最近更新优先'],
     ['updated_asc', '最早更新优先'],
-    ['title_asc', '标题升序'],
     ['created_desc', '最近创建优先'],
+    ['created_asc', '最早创建优先'],
+    ['title_asc', '标题升序'],
+    ['title_desc', '标题降序'],
   ]);
   fieldset.appendChild(fieldRow('笔记排序', '应用到笔记列表的默认排列顺序。', notesSort));
 

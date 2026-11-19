@@ -347,12 +347,61 @@
 
 .note-card-title {
   min-width: 0;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
   font-size: 14px;
   font-weight: 600;
+}
+
+.note-card-more {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  margin: -6px -6px -6px 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0;
+}
+
+.note-card:hover .note-card-more,
+.note-card:focus-within .note-card-more,
+.note-card-more:focus-visible {
+  opacity: 1;
+}
+
+.note-card-more:hover {
+  background: var(--bg-subtle);
+  color: var(--text);
+}
+
+.note-card.is-compact {
+  padding: var(--space-2) var(--space-3);
+}
+
+.note-card.is-compact .note-card-summary {
+  display: none;
+}
+
+.note-card.is-compact .note-card-foot {
+  margin-top: var(--space-1);
+}
+
+.note-view-mode {
+  width: auto;
+  min-width: 40px;
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.export-format-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
 }
 
 .note-pin {

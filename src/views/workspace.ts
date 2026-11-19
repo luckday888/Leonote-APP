@@ -193,6 +193,11 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   const listPane = el('section', { class: 'pane pane-list' });
   const listHead = el('div', { class: 'pane-head' });
   const listTitle = el('span', { class: 'pane-title' }, WORKSPACE_TEXT.allNotes);
+  const viewModeButton = el('button', {
+    class: 'pane-add-button note-view-mode',
+    'aria-label': '切换为紧凑列表',
+    title: '切换摘要 / 紧凑列表',
+  }, '紧凑');
   const sortButton = el('button', {
     class: 'pane-add-button',
     'aria-label': '笔记排序',
@@ -205,7 +210,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     el('option', { value: 'tag' }, '当前标签'),
   );
   searchScopeSelect.hidden = true;
-  listHead.append(listTitle, searchScopeSelect, sortButton);
+  listHead.append(listTitle, searchScopeSelect, viewModeButton, sortButton);
   const listBody = el('div', { class: 'list-body', role: 'listbox' });
   listPane.append(listHead, listBody);
 
@@ -251,6 +256,26 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     onSelect: (note) => selectNote(note),
     onCreate: () => createNote(),
     onLoadMore: () => loadNextPage(),
+    onMove: (note) => moveNote(note),
+    onDuplicate: (note) => duplicateNote(note),
+    onExport: (note) => openNoteExport(note),
+    onShare: (note) => openShare('note', note.pid, note.title || '无标题'),
+    onDelete: (note) => trashNote(note),
+    canManage: (note) => notebooks.find((item) => item.pid === note.notebook_pid)?.shared_role === 'none',
+  });
+  noteList.setViewMode(localStorage.getItem('leonote.notes.view-mode') === 'list' ? 'list' : 'summary');
+  const syncViewModeButton = (): void => {
+    const compact = noteList.getViewMode() === 'list';
+    viewModeButton.textContent = compact ? '摘要' : '紧凑';
+    viewModeButton.setAttribute('aria-label', compact ? '切换为摘要列表' : '切换为紧凑列表');
+    viewModeButton.setAttribute('aria-pressed', String(compact));
+  };
+  syncViewModeButton();
+  viewModeButton.addEventListener('click', () => {
+    const mode = noteList.getViewMode() === 'list' ? 'summary' : 'list';
+    noteList.setViewMode(mode);
+    localStorage.setItem('leonote.notes.view-mode', mode);
+    syncViewModeButton();
   });
 
   function exitTrashMode(): void {
@@ -941,6 +966,45 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     });
   };
 
+  const duplicateNote = (note: Note): void => {
+    const targets = notebooks.filter((item) => item.shared_role === 'none');
+    openTargetNotebookDialog(note.title || '无标题', targets, (targetPid) => {
+      void (async () => {
+        try {
+          const source = await noteContentGet(note.pid);
+          const created = await noteCreate(targetPid, source.content_type);
+          await noteSaveContent({
+            pid: created.pid,
+            baseVersion: created.version,
+            title: `${source.title.trim() || '无标题'} 副本`,
+            content: source.content,
+            contentType: source.content_type,
+          });
+          if (note.tag_pids.length > 0) await noteSetTags(created.pid, note.tag_pids);
+          await loadNotes();
+          toast('笔记已复制', 'success');
+        } catch (err) {
+          showError(err);
+        }
+      })();
+    }, '复制');
+  };
+
+  const openNoteExport = (note: Note): void => {
+    const content = el('div', { class: 'export-format-list' });
+    const close = openModal({ title: `导出笔记：${note.title || '无标题'}`, content });
+    for (const [format, label] of [['markdown', 'Markdown'], ['html', 'HTML'], ['pdf', 'PDF']] as const) {
+      const button = el('button', { class: 'secondary', type: 'button' }, label);
+      button.addEventListener('click', () => {
+        close();
+        void exportNote(note.pid, note.title, format).then((result) => {
+          if (result) toast('导出文件已保存', 'success');
+        }).catch(showError);
+      });
+      content.appendChild(button);
+    }
+  };
+
   const pinNote = async (note: Note): Promise<void> => {
     try {
       const result = await notePin(note.pid, !note.is_pinned);
@@ -1165,7 +1229,9 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       item('updated_desc', '最近更新优先'),
       item('updated_asc', '最早更新优先'),
       item('created_desc', '最近创建优先'),
+      item('created_asc', '最早创建优先'),
       item('title_asc', '标题升序'),
+      item('title_desc', '标题降序'),
     ];
   });
   const treeResizer = attachPaneResizer(treeSeparator, treePane, {
@@ -1409,6 +1475,7 @@ function openTargetNotebookDialog(
   noteTitle: string,
   targets: Notebook[],
   onSubmit: (notebookPid: string) => void,
+  action: '移动' | '复制' = '移动',
 ): void {
   const form = el('form', { class: 'notebook-form' });
   const label = el('label', { class: 'form-label' }, '目标笔记本');
@@ -1419,10 +1486,10 @@ function openTargetNotebookDialog(
   label.appendChild(select);
   const actions = el('div', { class: 'modal-actions' });
   const cancel = el('button', { type: 'button' }, '取消');
-  const submit = el('button', { class: 'primary', type: 'submit' }, '移动');
+  const submit = el('button', { class: 'primary', type: 'submit' }, action);
   actions.append(cancel, submit);
   form.append(label, actions);
-  const close = openModal({ title: `移动笔记：${noteTitle}`, content: form });
+  const close = openModal({ title: `${action}笔记：${noteTitle}`, content: form });
   cancel.addEventListener('click', close);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -1474,7 +1541,8 @@ async function searchWithOfflineFallback(
 
 function readNotesSort(): NotesSort {
   const value = localStorage.getItem('leonote.notes.sort');
-  return value === 'updated_asc' || value === 'title_asc' || value === 'created_desc'
+  return value === 'updated_asc' || value === 'title_asc' || value === 'title_desc'
+    || value === 'created_desc' || value === 'created_asc'
     ? value
     : 'updated_desc';
 }

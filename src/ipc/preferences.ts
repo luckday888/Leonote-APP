@@ -4,7 +4,7 @@ import { call } from './client';
 
 export type DefaultEditor = 'html' | 'markdown';
 export type PreferenceTheme = 'system' | 'light' | 'dark';
-export type PreferenceNotesSort = 'updated_desc' | 'updated_asc' | 'title_asc' | 'created_desc';
+export type PreferenceNotesSort = 'updated_desc' | 'updated_asc' | 'title_asc' | 'title_desc' | 'created_desc' | 'created_asc';
 
 /** 服务端完整偏好 DTO；最近笔记本不由七项设置表单修改。 */
 export interface Preferences {
