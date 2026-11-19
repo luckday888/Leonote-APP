@@ -16,6 +16,12 @@ pub mod sync;
 
 /// 应用启动入口：初始化各模块、注册命令、启动窗口与托盘
 pub fn run() {
+    // Linux WebKitGTK 的 DMA-BUF 合成在部分桌面环境只输出白屏，默认回退到软件绘制。
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
     // 以 Builder 方式组装，后续按模块逐步接入插件与命令
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
