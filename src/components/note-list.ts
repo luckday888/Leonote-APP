@@ -143,7 +143,11 @@ export class NoteListView {
     );
     card.append(top, summary, foot);
     const select = (): void => this.actions.onSelect(note);
-    card.addEventListener('click', select);
+    card.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      select();
+    });
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
