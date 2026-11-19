@@ -28,8 +28,10 @@ RUN printf 'Acquire::Retries "5";\n' > /etc/apt/apt.conf.d/80-retries \
        curl \
        dbus-x11 \
        desktop-file-utils \
+       dpkg-dev \
        file \
        fonts-noto-cjk \
+       libfuse2 \
        git \
        gnome-keyring \
        imagemagick \
@@ -49,6 +51,7 @@ RUN printf 'Acquire::Retries "5";\n' > /etc/apt/apt.conf.d/80-retries \
        patchelf \
        pkg-config \
        xauth \
+       xdg-utils \
        xdotool \
        xvfb \
        xz-utils \
