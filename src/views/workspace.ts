@@ -103,7 +103,9 @@ function themeMenu(onChanged?: (theme: Theme) => void): HTMLElement {
 /** 顶栏用户菜单 */
 function userMenu(session: SessionInfo, beforeLogout: () => Promise<boolean>): HTMLElement {
   const btn = el('button', { class: 'user-menu-btn', 'aria-label': '用户菜单' });
-  btn.textContent = session.user?.username || '未登录';
+  const username = session.user?.username || '未登录';
+  btn.textContent = username.trim().charAt(0).toUpperCase() || 'L';
+  btn.title = username;
 
   const dd = attachDropdown(btn, () => {
     const items: MenuItem[] = [
@@ -145,15 +147,19 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   clear(root);
 
   const page = el('div', { class: 'workspace' });
-  const topbar = el('div', { class: 'topbar' });
-  const logo = el('div', { class: 'topbar-logo' }, 'Leonote');
+  const topbar = el('div', { class: 'topbar topbar--split' });
+  const logo = el('div', { class: 'topbar-logo brand' });
+  logo.append(el('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'L'), 'Leonote');
   const search = el('input', {
-    class: 'topbar-search',
+    class: 'topbar-search-input',
     type: 'text',
-    placeholder: '搜索标题与正文（Ctrl/⌘K）',
+    placeholder: '搜索标题与正文…',
+    'aria-label': '全局搜索',
   });
-  const newNoteButton = el('button', { class: 'primary' }, '新建笔记');
-  const exportBatchButton = el('button', {}, '导出');
+  const searchWrap = el('div', { class: 'topbar-search' });
+  searchWrap.append(search, el('span', { class: 'search-kbd', 'aria-hidden': 'true' }, 'Ctrl K'));
+  const newNoteButton = el('button', { class: 'primary new-btn' }, '＋ 新建笔记');
+  const exportBatchButton = el('button', { class: 'topbar-action' }, '导出');
   const conflictButton = el('button', { class: 'topbar-icon-btn' }, '冲突中心');
   const writingButton = el('button', {
     class: 'topbar-icon-btn writing-toggle',
@@ -162,10 +168,10 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     title: '写作模式（Ctrl/⌘+E）',
   }, '写作');
   const syncHost = el('div', { class: 'sync-host' });
-  topbar.append(
-    logo,
-    search,
-    newNoteButton,
+  const topbarLeft = el('div', { class: 'topbar-left' });
+  topbarLeft.append(logo, newNoteButton);
+  const topbarRight = el('div', { class: 'topbar-right' });
+  topbarRight.append(
     exportBatchButton,
     conflictButton,
     writingButton,
@@ -178,6 +184,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     }),
     userMenu(session, async () => !activeEditor || activeEditor.flush()),
   );
+  topbar.append(topbarLeft, searchWrap, topbarRight);
   page.appendChild(topbar);
 
   const main = el('div', { class: 'workspace-main' });

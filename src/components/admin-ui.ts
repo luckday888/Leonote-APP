@@ -113,13 +113,14 @@ export class AdminCursorPager {
 export function createAdminStyles(): HTMLStyleElement {
   const style = el('style');
   style.textContent = `
-.admin-app{height:100%;overflow:auto;background:var(--bg-app);color:var(--text);padding:24px}
-.admin-shell{max-width:1440px;margin:0 auto}
-.admin-header{display:flex;align-items:center;gap:16px;margin-bottom:20px}
-.admin-header h1{margin:0;font-size:24px}.admin-header .admin-spacer{flex:1}
-.admin-tabs{display:flex;gap:8px;border-bottom:1px solid var(--border);margin-bottom:20px;overflow:auto}
-.admin-tab{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:10px 18px;white-space:nowrap}
-.admin-tab.is-active{border-bottom-color:var(--c-primary);color:var(--c-primary)}
+.admin-app{height:100%;overflow:auto;background:var(--bg-app);color:var(--text)}
+.admin-shell{min-height:100%;display:grid;grid-template-columns:210px minmax(0,1fr);grid-template-rows:auto 1fr}
+.admin-header{grid-column:1/-1;display:flex;align-items:center;gap:16px;min-height:64px;padding:0 24px;border-bottom:1px solid var(--border);background:var(--bg-surface)}
+.admin-header h1{margin:0;font-size:22px}.admin-header .admin-spacer{flex:1}
+.admin-tabs{display:flex;flex-direction:column;gap:5px;padding:18px 12px;border-right:1px solid var(--border);background:var(--bg-surface);overflow:auto}
+.admin-tab{border:0;border-radius:8px;background:transparent;padding:10px 14px;white-space:nowrap;text-align:left;color:var(--text-subtle)}
+.admin-tab:hover{background:var(--bg-subtle);color:var(--text)}.admin-tab.is-active{background:var(--c-primary-weak);color:var(--c-primary);font-weight:500}
+.admin-shell>div:last-child{width:100%;max-width:1280px;min-width:0;padding:28px 32px 60px}
 .admin-panel{min-width:0}.admin-toolbar{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .admin-toolbar label,.admin-dialog-form label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--text-subtle)}
 .admin-toolbar input,.admin-toolbar select{min-width:150px}.admin-toolbar .admin-grow{flex:1;min-width:220px}
@@ -150,7 +151,7 @@ export function createAdminStyles(): HTMLStyleElement {
 .admin-rejected{margin-top:8px;color:var(--c-danger);font-size:12px}.admin-rejected .admin-chip{margin:3px}
 .admin-detail{font-family:var(--font-mono,monospace);font-size:12px;white-space:pre-wrap;min-width:220px}.admin-selection{display:flex;align-items:center;gap:10px;margin-bottom:12px}
 .admin-audit-filter input[type=datetime-local]{min-width:205px}.admin-self{font-size:12px;color:var(--text-muted)}
-@media(max-width:760px){.admin-app{padding:14px}.admin-header{flex-wrap:wrap}.admin-field{grid-template-columns:1fr}.admin-field-label{padding-top:0}.admin-toolbar{align-items:stretch}.admin-toolbar label{width:100%}.admin-toolbar input,.admin-toolbar select{width:100%}}
+@media(max-width:760px){.admin-shell{grid-template-columns:1fr}.admin-tabs{flex-direction:row;border-right:0;border-bottom:1px solid var(--border);padding:8px 12px}.admin-header{flex-wrap:wrap;padding:10px 14px}.admin-shell>div:last-child{padding:20px 14px 40px}.admin-field{grid-template-columns:1fr}.admin-field-label{padding-top:0}.admin-toolbar{align-items:stretch}.admin-toolbar label{width:100%}.admin-toolbar input,.admin-toolbar select{width:100%}}
 `;
   return style;
 }

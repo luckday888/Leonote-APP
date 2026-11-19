@@ -16,6 +16,7 @@ import {
 } from '../ipc/auth';
 import { errorText } from '../core/messages';
 import { el, clear } from '../core/dom';
+import { setTheme } from '../core/theme';
 import { openConfirm } from '../components/modal';
 
 /** 表单字段标签 */
@@ -41,16 +42,21 @@ function fieldError(): HTMLElement {
 export function renderLogin(root: HTMLElement, session: SessionInfo): void {
   clear(root);
 
-  const card = el('div', { class: 'auth' });
+  const card = el('div', { class: 'auth auth-page' });
+  const main = el('main', { class: 'auth-main' });
   const box = el('div', { class: 'auth-card' });
+  const heading = el('h1', {}, session.server_url ? '欢迎回来' : '连接 Leonote');
+  const subtitle = el('p', { class: 'auth-sub' }, session.server_url
+    ? '登录你的 Leonote 账号继续记录'
+    : `服务器：${session.server_url || '未配置'}`);
 
-  box.append(el('h1', {}, 'Leonote'));
-  box.append(el('p', { class: 'muted' }, `服务器：${session.server_url || '未配置'}`));
+  box.append(heading, subtitle);
+  main.append(authThemeControls(), box);
+  card.append(authAside(), main);
 
   // 服务器未配置：先展示配置表单
   if (!session.server_url) {
     box.append(renderServerSetup(root));
-    card.appendChild(box);
     root.appendChild(card);
     return;
   }
@@ -66,22 +72,74 @@ export function renderLogin(root: HTMLElement, session: SessionInfo): void {
   const panel = el('div');
   box.append(panel);
 
-  const switchTab = (active: HTMLElement, renderPanel: () => HTMLElement): void => {
-    for (const t of [tabLogin, tabRegister, tabForgot]) t.classList.remove('active');
+  const switchTab = (
+    active: HTMLElement,
+    title: string,
+    description: string,
+    renderPanel: () => HTMLElement,
+  ): void => {
+    for (const t of [tabLogin, tabRegister, tabForgot]) {
+      t.classList.remove('active');
+      t.setAttribute('aria-selected', 'false');
+    }
     active.classList.add('active');
+    active.setAttribute('aria-selected', 'true');
+    heading.textContent = title;
+    subtitle.textContent = description;
     clear(panel);
     panel.appendChild(renderPanel());
   };
 
-  tabLogin.addEventListener('click', () => switchTab(tabLogin, () => loginForm()));
-  tabRegister.addEventListener('click', () => switchTab(tabRegister, () => registerForm()));
-  tabForgot.addEventListener('click', () => switchTab(tabForgot, () => forgotForm(() => tabLogin.click())));
+  tabLogin.addEventListener('click', () => switchTab(
+    tabLogin, '欢迎回来', '登录你的 Leonote 账号继续记录', () => loginForm(),
+  ));
+  tabRegister.addEventListener('click', () => switchTab(
+    tabRegister, '创建账号', '注册后即可在多端同步你的笔记', () => registerForm(),
+  ));
+  tabForgot.addEventListener('click', () => switchTab(
+    tabForgot, '找回密码', '填写注册邮箱，获取一次性重置链接', () => forgotForm(() => tabLogin.click()),
+  ));
 
   // 默认渲染登录面板
+  tabLogin.setAttribute('aria-selected', 'true');
   panel.appendChild(loginForm());
 
-  card.appendChild(box);
   root.appendChild(card);
+}
+
+/** 登录页品牌区只承载产品信息，不包含任何模拟操作。 */
+function authAside(): HTMLElement {
+  const aside = el('aside', { class: 'auth-aside' });
+  const brand = el('div', { class: 'brand' });
+  brand.append(el('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'L'), 'Leonote 云笔记');
+  const message = el('div');
+  message.append(el('h2', {}, '把知识，整理成可信的第二大脑。'));
+  const points = el('div', { class: 'aside-points' });
+  for (const text of [
+    '笔记本 / 笔记 / 标签三级组织，层级清晰',
+    '富文本白名单净化、可吊销令牌，安全基线内置',
+    '本地优先、多端增量同步，冲突不丢数据',
+  ]) {
+    points.appendChild(el('div', { class: 'aside-point' }, text));
+  }
+  message.appendChild(points);
+  aside.append(brand, message, el('div', { class: 'auth-aside-foot' }, '自托管部署 · 数据始终在你自己的服务器上'));
+  return aside;
+}
+
+function authThemeControls(): HTMLElement {
+  const controls = el('div', { class: 'auth-theme-controls', role: 'group', 'aria-label': '界面主题' });
+  for (const [theme, label] of [['light', '浅色主题'], ['dark', '深色主题']] as const) {
+    const button = el('button', {
+      class: 'topbar-icon-btn',
+      type: 'button',
+      title: label,
+      'aria-label': label,
+    }, theme === 'light' ? '浅色' : '深色');
+    button.addEventListener('click', () => setTheme(theme));
+    controls.appendChild(button);
+  }
+  return controls;
 }
 
 /** 服务器配置表单（登录页内嵌，地址保存后刷新到登录表单） */
