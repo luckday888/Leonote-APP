@@ -1201,6 +1201,11 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     onSyncNow: async () => {
       const result = await syncNow();
       await Promise.all([refreshTree(), loadTags()]);
+      if (result.state === 'error' || result.state === 'offline') {
+        toast(result.last_error || '同步未完成，请稍后重试', 'error');
+      } else {
+        toast('同步完成', 'success');
+      }
       return result;
     },
     onError: showError,

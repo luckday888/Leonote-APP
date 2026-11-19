@@ -124,7 +124,10 @@ export class SyncStatusBadge {
     this.element.dataset.state = state;
     this.badge.dataset.state = state;
     this.stateLabel.textContent = STATE_LABELS[state];
-    this.lastSync.textContent = `最后同步：${formatLastSync(this.status.last_sync_at)}`;
+    const lastSyncText = formatLastSync(this.status.last_sync_at);
+    this.lastSync.textContent = `最后同步：${lastSyncText}`;
+    const statusText = `${STATE_LABELS[state]}，最后同步：${lastSyncText}`;
+    this.badge.setAttribute('aria-label', errorMessage ? `${statusText}，${errorMessage}` : statusText);
     if (this.status.last_sync_at) {
       this.lastSync.dateTime = this.status.last_sync_at;
     } else {
