@@ -593,6 +593,11 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     localStorage.setItem('leonote.notes.sort', notesSort);
     localStorage.setItem('leonote.notes.page-size', String(pageSize));
     localStorage.setItem('leonote.editor.default', preferences.default_editor);
+    void activeEditor?.applyPreferences({
+      markdownLivePreview: preferences.markdown_live_preview,
+      richTextToolbarItems: preferences.richtext_toolbar_items,
+      richTextToolbarIconSize: preferences.richtext_toolbar_icon_size,
+    }).catch(showError);
     void loadNotes();
   };
 
@@ -786,6 +791,8 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
         } : undefined,
         onTrash: canManage ? () => trashNote(note) : undefined,
         isPinned: note.is_pinned,
+        createdAt: note.created_at,
+        notebookName: notebooks.find((item) => item.pid === note.notebook_pid)?.title,
         markdownLivePreview: workspacePreferences?.markdown_live_preview,
         richTextToolbarItems: workspacePreferences?.richtext_toolbar_items,
         richTextToolbarIconSize: workspacePreferences?.richtext_toolbar_icon_size,

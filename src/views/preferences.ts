@@ -14,20 +14,9 @@ import {
   type SavePreferencesInput,
 } from '../ipc/preferences';
 
-export const DEFAULT_RICHTEXT_TOOLBAR_ITEMS: readonly string[] = [
-  'undo', 'redo', '|',
-  'blocks', 'fontfamily', 'fontsize',
-  'bold', 'italic', 'underline', 'strikethrough', 'superscript', 'subscript',
-  'forecolor', 'backcolor', 'removeformat',
-  'lealign',
-  'bullist', 'numlist', 'outdent', 'indent',
-  'lequote', 'lecode', 'hr',
-  'link', 'unlink', 'leimage', 'leattachment', 'table',
-  'searchreplace', 'charmap', 'insertdatetime', 'nonbreaking',
-  'visualblocks', 'preview', 'fullscreen', 'help',
-];
+import { DEFAULT_RICHTEXT_TOOLBAR_ITEMS, RICHTEXT_TOOL_NAMES } from '../components/rich-text-tools';
 
-const RICHTEXT_TOOLBAR_TOOLS = DEFAULT_RICHTEXT_TOOLBAR_ITEMS.filter((item) => item !== '|');
+const RICHTEXT_TOOLBAR_TOOLS = RICHTEXT_TOOL_NAMES;
 
 export type PreferenceField = keyof SavePreferencesInput;
 export type PreferenceChange = PreferenceField | 'refresh';

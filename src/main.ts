@@ -11,6 +11,7 @@ import './styles/base.css';
 import './styles/components.css';
 import './styles/auth.css';
 import './styles/workspace.css';
+import './styles/editor-enhancements.css';
 import './styles/settings.css';
 import './styles/modules.css';
 

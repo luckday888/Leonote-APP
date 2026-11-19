@@ -1,22 +1,31 @@
-// 笔记编辑会话：标题、TinyMCE、1.5 秒防抖与串行版本保存
+// 笔记编辑会话：双类型转换、完整工具、标题/标签、上传等待与串行版本保存
 
 import { el, clear } from '../core/dom';
 import type { ClientError } from '../ipc/client';
-import type { Note, NoteContent } from '../ipc/notes';
+import type { Note, NoteContent, NoteContentType } from '../ipc/notes';
 import type { Tag } from '../ipc/tags';
 import type { FileMetadata } from '../ipc/files';
 import type { ExportFormat } from '../ipc/export';
 import { TagPicker } from './tag-picker';
 import { attachDropdown, type Dropdown } from './dropdown';
-import { RichTextEditor } from './editor-rich';
+import { RichTextEditor, type EditorHeading, type RichTextEditorOptions } from './editor-rich';
 import { MarkdownEditor } from './editor-markdown';
+import { htmlToMarkdown, markdownToHtml } from './editor-conversion';
 import { SaveStatus } from './save-status';
+import { openConfirm, openModal } from './modal';
 
 interface TextEditor {
   getContent(): string;
   setContent(content: string): void;
-  insertImage?(url: string): void;
-  insertAttachment?(file: FileMetadata): void;
+  insertImage(url: string): void;
+  insertAttachment(file: FileMetadata): void;
+  pickImage(): void;
+  pickAttachment(): void;
+  getHeadings(): EditorHeading[];
+  scrollToHeading(index: number): void;
+  focus(): void;
+  waitForUploads(): Promise<boolean>;
+  setLivePreview?(enabled: boolean): void;
   destroy(): void;
 }
 
@@ -26,7 +35,7 @@ export interface NoteEditorCallbacks {
     baseVersion: number;
     title: string;
     content: string;
-    contentType: NoteContent['content_type'];
+    contentType: NoteContentType;
   }): Promise<Note>;
   onError(error: ClientError): void;
   onConflict?(local: { title: string; content: string; baseVersion: number }): void;
@@ -48,6 +57,14 @@ export interface NoteEditorCallbacks {
   markdownLivePreview?: boolean;
   richTextToolbarItems?: string[];
   richTextToolbarIconSize?: number;
+  createdAt?: string;
+  notebookName?: string;
+}
+
+interface EditorPreferences {
+  markdownLivePreview?: boolean;
+  richTextToolbarItems?: string[];
+  richTextToolbarIconSize?: number;
 }
 
 /** 一篇笔记的完整编辑会话 */
@@ -60,20 +77,31 @@ export class NoteEditor {
   private conflicted = false;
   private saveFailed = false;
   private destroyed = false;
+  private suspendEditorEvents = false;
+  private switching = false;
+  private switchSequence = 0;
   private status!: SaveStatus;
   private titleInput!: HTMLInputElement;
   private tagPicker: TagPicker | null = null;
   private actionsDropdown: Dropdown | null = null;
   private attachments: FileMetadata[] = [];
   private attachmentList: HTMLElement | null = null;
+  private typeButtons = new Map<NoteContentType, HTMLButtonElement>();
+  private toolbarItems?: string[];
+  private toolbarIconSize?: number;
+  private markdownLivePreview?: boolean;
 
   private constructor(
     private readonly container: HTMLElement,
     private content: NoteContent,
-    private readonly rich: TextEditor,
+    private rich: TextEditor,
+    private readonly richHost: HTMLElement,
     private readonly callbacks: NoteEditorCallbacks,
   ) {
     this.version = content.version;
+    this.toolbarItems = callbacks.richTextToolbarItems ? [...callbacks.richTextToolbarItems] : undefined;
+    this.toolbarIconSize = callbacks.richTextToolbarIconSize;
+    this.markdownLivePreview = callbacks.markdownLivePreview;
   }
 
   static async create(
@@ -86,15 +114,28 @@ export class NoteEditor {
     const bar = el('div', { class: 'editor-bar' });
     const status = new SaveStatus();
     const more = el('button', { class: 'editor-more', 'aria-label': '笔记更多操作' }, '⋯');
-    const uploadButton = el('button', { class: 'editor-upload', type: 'button' }, '图片');
+    const uploadButton = el('button', { class: 'editor-upload', type: 'button', title: '上传图片（支持粘贴/拖拽）' }, '图片');
     uploadButton.disabled = !callbacks.onUploadImage;
-    const attachmentButton = el('button', { class: 'editor-upload', type: 'button' }, '附件');
+    const attachmentButton = el('button', { class: 'editor-upload', type: 'button', title: '上传附件' }, '附件');
     attachmentButton.disabled = !callbacks.onUploadAttachment;
+    const tocButton = el('button', { class: 'editor-upload', type: 'button', title: '笔记目录' }, '目录');
+    const infoButton = el('button', { class: 'editor-upload', type: 'button', title: '笔记信息' }, '信息');
+    const saveButton = el('button', { class: 'editor-upload', type: 'button', title: '保存（Ctrl/⌘+S）' }, '保存');
     const historyButton = el('button', { class: 'editor-upload', type: 'button' }, '历史');
     historyButton.disabled = !callbacks.onHistory;
     const shareButton = el('button', { class: 'editor-upload', type: 'button' }, '分享');
     shareButton.disabled = !callbacks.onShare;
-    bar.append(status.element, uploadButton, attachmentButton, historyButton, shareButton, more);
+    const typeGroup = el('div', { class: 'editor-type-group', role: 'group', 'aria-label': '编辑器类型' });
+    const typeButtons = new Map<NoteContentType, HTMLButtonElement>();
+    for (const [type, label] of [['html', '富文本'], ['markdown', 'Markdown']] as const) {
+      const button = el('button', { class: 'editor-type-button', type: 'button', 'data-note-type': type, 'aria-pressed': 'false' }, label);
+      typeButtons.set(type, button);
+      typeGroup.appendChild(button);
+    }
+    bar.append(
+      status.element, typeGroup, uploadButton, attachmentButton, tocButton,
+      infoButton, saveButton, historyButton, shareButton, more,
+    );
     const title = el('input', {
       class: 'note-title-input',
       type: 'text',
@@ -102,40 +143,36 @@ export class NoteEditor {
       'aria-label': '笔记标题',
     });
     title.value = content.title;
-    const tags = el('div', { class: 'note-meta-row' }, '标签将在 C2-5 接入');
+    const tags = el('div', { class: 'note-meta-row' });
     const attachmentList = el('div', { class: 'attachment-list' });
     const richHost = el('div', { class: 'editor-rich-host' });
     page.append(bar, title, tags, attachmentList, richHost);
     container.appendChild(page);
 
     let rich: TextEditor;
+    let instance: NoteEditor;
+    const options = editorOptions(content.content, callbacks, () => instance.markDirty(), () => {
+      void instance.flush();
+    });
+    options.onUploadImage = callbacks.onUploadImage ? (file) => instance.uploadImage(file) : undefined;
+    options.onUploadAttachment = callbacks.onUploadAttachment ? (file) => instance.uploadAttachment(file) : undefined;
     try {
-      const editorOptions = {
-        initialContent: content.content,
-        onChange: () => instance.markDirty(),
-        onSaveShortcut: () => {
-          void instance.flush();
-        },
-        onUploadImage: callbacks.onUploadImage ? (file: File) => instance.uploadImage(file) : undefined,
-        onUploadError: callbacks.onError,
-        previewEnabled: callbacks.markdownLivePreview,
-        toolbarItems: callbacks.richTextToolbarItems,
-        toolbarIconSize: callbacks.richTextToolbarIconSize,
-      };
       rich = content.content_type === 'markdown'
-        ? await MarkdownEditor.create(richHost, editorOptions)
-        : await RichTextEditor.create(richHost, editorOptions);
-    } catch (err) {
+        ? await MarkdownEditor.create(richHost, options)
+        : await RichTextEditor.create(richHost, options);
+    } catch (error) {
       clear(container);
-      throw err;
+      throw error;
     }
 
-    const instance = new NoteEditor(container, content, rich, callbacks);
+    instance = new NoteEditor(container, content, rich, richHost, callbacks);
     instance.titleInput = title;
     instance.status = status;
+    instance.typeButtons = typeButtons;
     instance.attachments = [...(callbacks.attachments ?? [])];
     instance.attachmentList = attachmentList;
     instance.renderAttachments();
+    instance.syncTypeButtons();
     instance.actionsDropdown = attachDropdown(more, () => [
       { key: 'move', label: '移动到笔记本…', disabled: !callbacks.onMove, onSelect: () => callbacks.onMove?.() },
       { key: 'pin', label: callbacks.isPinned ? '取消置顶' : '置顶', disabled: !callbacks.onPin, onSelect: () => callbacks.onPin?.() },
@@ -155,63 +192,78 @@ export class NoteEditor {
     } else {
       tags.textContent = '标签不可用';
     }
-    uploadButton.addEventListener('click', () => {
-      const picker = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp' });
-      picker.addEventListener('change', () => {
-        const file = picker.files?.[0];
-        if (file) {
-          void instance.uploadImage(file).then((url) => {
-            instance.rich.insertImage?.(url);
-          }).catch(() => undefined);
-        }
-      });
-      picker.click();
-    });
-    attachmentButton.addEventListener('click', () => {
-      const picker = el('input', { type: 'file' });
-      picker.addEventListener('change', () => {
-        const file = picker.files?.[0];
-        if (file) {
-          void instance.uploadAttachment(file).then((metadata) => {
-            instance.rich.insertAttachment?.(metadata);
-          }).catch(() => undefined);
-        }
-      });
-      picker.click();
-    });
+    uploadButton.addEventListener('click', () => instance.rich.pickImage());
+    attachmentButton.addEventListener('click', () => instance.rich.pickAttachment());
+    tocButton.addEventListener('click', () => instance.openToc());
+    infoButton.addEventListener('click', () => instance.openInfo());
+    saveButton.addEventListener('click', () => void instance.flush());
     historyButton.addEventListener('click', () => callbacks.onHistory?.());
     shareButton.addEventListener('click', () => callbacks.onShare?.());
     title.addEventListener('input', () => instance.markDirty());
+    for (const [type, button] of typeButtons) {
+      button.addEventListener('click', () => instance.requestSwitchType(type));
+    }
     return instance;
   }
 
   hasUnsavedChanges(): boolean {
-    return this.activeRevision !== this.savedRevision || this.conflicted || this.saveFailed;
+    return this.switching || this.activeRevision !== this.savedRevision || this.conflicted || this.saveFailed;
   }
 
-  /** 刷新所有未保存修改；冲突或失败时返回 false 并保留编辑会话 */
-  async flush(): Promise<boolean> {
-    if (this.destroyed) return true;
-    this.saveFailed = false;
-    window.clearTimeout(this.saveTimer);
-    if (this.savePromise) await this.savePromise;
-    while (this.activeRevision !== this.savedRevision && !this.conflicted && !this.saveFailed) {
-      await this.saveNow();
+  focus(): void {
+    this.rich.focus();
+  }
+
+  /** 偏好保存后立即应用；富文本工具变化时保留当前正文并重建编辑器 */
+  async applyPreferences(preferences: EditorPreferences): Promise<void> {
+    if (this.destroyed) return;
+    if (preferences.markdownLivePreview !== undefined) {
+      this.markdownLivePreview = preferences.markdownLivePreview;
+      this.rich.setLivePreview?.(preferences.markdownLivePreview);
     }
-    return this.activeRevision === this.savedRevision && !this.conflicted && !this.saveFailed;
+    const nextItems = preferences.richTextToolbarItems ?? this.toolbarItems;
+    const nextSize = preferences.richTextToolbarIconSize ?? this.toolbarIconSize;
+    if (this.content.content_type === 'markdown') {
+      this.toolbarItems = nextItems ? [...nextItems] : undefined;
+      this.toolbarIconSize = nextSize;
+      return;
+    }
+    const itemsChanged = JSON.stringify(nextItems ?? null) !== JSON.stringify(this.toolbarItems ?? null);
+    const sizeChanged = nextSize !== this.toolbarIconSize;
+    if (!itemsChanged && !sizeChanged) return;
+    const previousItems = this.toolbarItems;
+    const previousSize = this.toolbarIconSize;
+    if (!(await this.rich.waitForUploads())) {
+      throw new Error('请先完成或重试失败的上传，再更新工具栏');
+    }
+    const body = this.rich.getContent();
+    this.suspendEditorEvents = true;
+    try {
+      this.rich.destroy();
+      this.toolbarItems = nextItems ? [...nextItems] : undefined;
+      this.toolbarIconSize = nextSize;
+      this.rich = await this.createEditor('html', body);
+    } catch (error) {
+      this.toolbarItems = previousItems;
+      this.toolbarIconSize = previousSize;
+      this.rich = await this.createEditor('html', body);
+      this.callbacks.onError(asClientError(error, '工具栏更新失败，已恢复原编辑器'));
+    } finally {
+      this.suspendEditorEvents = false;
+    }
   }
 
   /** 用服务器版本替换冲突现场，调用方需先保留需要的本地副本 */
   replaceWithServer(content: NoteContent): void {
-    this.content = content;
-    this.version = content.version;
-    this.titleInput.value = content.title;
-    this.rich.setContent(content.content);
-    this.activeRevision = 0;
-    this.savedRevision = 0;
-    this.conflicted = false;
-    this.saveFailed = false;
-    this.status.update('clean');
+    if (this.content.content_type === content.content_type) {
+      this.content = content;
+      this.version = content.version;
+      this.titleInput.value = content.title;
+      this.rich.setContent(content.content);
+      this.resetRevisions();
+      return;
+    }
+    void this.replaceEditorWithServer(content);
   }
 
   /** 仅在草稿安全保存后销毁；返回 false 时保留当前页面 */
@@ -219,12 +271,195 @@ export class NoteEditor {
     const clean = await this.flush();
     if (!clean) return false;
     this.destroyed = true;
+    this.switchSequence += 1;
     window.clearTimeout(this.saveTimer);
     this.tagPicker?.destroy();
     this.actionsDropdown?.destroy();
     this.rich.destroy();
     clear(this.container);
     return true;
+  }
+
+  async flush(): Promise<boolean> {
+    if (this.destroyed) return true;
+    if (this.switching) return false;
+    this.saveFailed = false;
+    window.clearTimeout(this.saveTimer);
+    if (this.savePromise) await this.savePromise;
+    const uploadsReady = await this.rich.waitForUploads();
+    if (!uploadsReady) {
+      this.saveFailed = true;
+      this.status.update('error');
+      this.callbacks.onError({ code: 'UPLOAD_PENDING', message: '请先完成或重试失败的上传，再保存笔记' });
+      return false;
+    }
+    while (this.activeRevision !== this.savedRevision && !this.conflicted && !this.saveFailed) {
+      await this.saveNow();
+    }
+    return this.activeRevision === this.savedRevision && !this.conflicted && !this.saveFailed;
+  }
+
+  private requestSwitchType(nextType: NoteContentType): void {
+    if (nextType === this.content.content_type || this.switching || this.destroyed) return;
+    const run = (): void => {
+      void this.switchType(nextType).catch((error: unknown) => {
+        this.callbacks.onError(asClientError(error, '格式转换失败，原内容已保留'));
+      });
+    };
+    if (this.rich.getContent().trim()) {
+      openConfirm({
+        title: '切换编辑器类型',
+        message: '富文本与 Markdown 的格式互不兼容，切换后当前内容的排版可能变化，确定切换吗？',
+        confirmText: '切换并转换正文',
+        onConfirm: run,
+      });
+    } else {
+      run();
+    }
+  }
+
+  private async switchType(nextType: NoteContentType): Promise<void> {
+    if (this.savePromise) await this.savePromise;
+    if (!(await this.rich.waitForUploads())) {
+      throw new Error('请先完成或重试失败的上传，再切换编辑器类型');
+    }
+    const sequence = ++this.switchSequence;
+    const revision = this.activeRevision;
+    const originalType = this.content.content_type;
+    const originalBody = this.rich.getContent();
+    this.switching = true;
+    this.status.update('saving');
+    try {
+      const converted = nextType === 'markdown'
+        ? await htmlToMarkdown(originalBody)
+        : await markdownToHtml(originalBody);
+      if (this.destroyed || sequence !== this.switchSequence || revision !== this.activeRevision) {
+        throw new Error('转换期间检测到新的输入，已取消转换并保留当前内容');
+      }
+      this.suspendEditorEvents = true;
+      this.rich.destroy();
+      try {
+        this.rich = await this.createEditor(nextType, converted);
+      } catch (error) {
+        // 新编辑器创建失败时按原类型恢复，绝不让旧正文随失败一起丢失。
+        this.rich = await this.createEditor(originalType, originalBody);
+        throw error;
+      } finally {
+        this.suspendEditorEvents = false;
+      }
+      this.content = { ...this.content, content_type: nextType, content: converted };
+      this.syncTypeButtons();
+      this.status.update('dirty');
+      this.markDirty();
+    } finally {
+      this.switching = false;
+    }
+  }
+
+  private async replaceEditorWithServer(content: NoteContent): Promise<void> {
+    const sequence = ++this.switchSequence;
+    const originalType = this.content.content_type;
+    const originalBody = this.rich.getContent();
+    this.suspendEditorEvents = true;
+    try {
+      this.rich.destroy();
+      this.rich = await this.createEditor(content.content_type, content.content);
+      if (sequence !== this.switchSequence || this.destroyed) return;
+      this.content = content;
+      this.version = content.version;
+      this.titleInput.value = content.title;
+      this.syncTypeButtons();
+      this.resetRevisions();
+    } catch (error) {
+      this.rich = await this.createEditor(originalType, originalBody);
+      this.callbacks.onError(asClientError(error, '服务器版本加载失败，已恢复当前编辑器'));
+    } finally {
+      this.suspendEditorEvents = false;
+    }
+  }
+
+  private createEditor(type: NoteContentType, initialContent: string): Promise<TextEditor> {
+    const options = editorOptions(initialContent, this.callbacks, () => this.markDirty(), () => {
+      void this.flush();
+    });
+    options.toolbarItems = this.toolbarItems;
+    options.toolbarIconSize = this.toolbarIconSize;
+    options.previewEnabled = this.markdownLivePreview;
+    options.onUploadImage = this.callbacks.onUploadImage ? (file) => this.uploadImage(file) : undefined;
+    options.onUploadAttachment = this.callbacks.onUploadAttachment ? (file) => this.uploadAttachment(file) : undefined;
+    return type === 'markdown'
+      ? MarkdownEditor.create(this.richHost, options)
+      : RichTextEditor.create(this.richHost, options);
+  }
+
+  private syncTypeButtons(): void {
+    for (const [type, button] of this.typeButtons) {
+      const active = type === this.content.content_type;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  private openToc(): void {
+    const content = el('div', { class: 'note-toc-panel' });
+    const headings = this.rich.getHeadings();
+    if (headings.length === 0) {
+      content.appendChild(el('p', { class: 'muted' }, '暂无标题'));
+    } else {
+      const close = openModal({ title: '笔记目录', content });
+      headings.forEach((heading, index) => {
+        const button = el('button', {
+          class: 'note-toc-item',
+          type: 'button',
+          style: `padding-left:${12 + (heading.level - 1) * 16}px`,
+          title: heading.text,
+        }, heading.text);
+        button.addEventListener('click', () => {
+          close();
+          this.rich.scrollToHeading(index);
+        });
+        content.appendChild(button);
+      });
+      return;
+    }
+    openModal({ title: '笔记目录', content });
+  }
+
+  private openInfo(): void {
+    const content = el('div', { class: 'note-info-grid' });
+    const rows: Array<[string, string]> = [
+      ['创建时间', formatDateTime(this.callbacks.createdAt)],
+      ['更新时间', formatDateTime(this.content.updated_at)],
+      ['内容类型', this.content.content_type === 'markdown' ? 'Markdown' : '富文本 HTML'],
+      ['当前版本', String(this.version)],
+      ['所属笔记本', this.callbacks.notebookName || '当前笔记本'],
+      ['正文字符数', String(this.rich.getContent().length)],
+    ];
+    for (const [label, value] of rows) {
+      content.append(el('span', { class: 'note-info-label' }, label), el('span', { class: 'note-info-value' }, value));
+    }
+    openModal({ title: '笔记信息', content });
+  }
+
+  private resetRevisions(): void {
+    this.activeRevision = 0;
+    this.savedRevision = 0;
+    this.conflicted = false;
+    this.saveFailed = false;
+    this.status.update('clean');
+  }
+
+  private renderAttachments(): void {
+    if (!this.attachmentList) return;
+    clear(this.attachmentList);
+    for (const file of this.attachments) {
+      const card = el('div', { class: 'attachment-card' });
+      card.appendChild(el('span', {}, `附件：${file.original_name}`));
+      const download = el('button', { type: 'button' }, '下载');
+      download.addEventListener('click', () => this.callbacks.onDownloadAttachment?.(file));
+      card.appendChild(download);
+      this.attachmentList.appendChild(card);
+    }
   }
 
   private async uploadAttachment(file: File): Promise<FileMetadata> {
@@ -234,26 +469,12 @@ export class NoteEditor {
       const metadata = await this.callbacks.onUploadAttachment(file);
       this.attachments.push(metadata);
       this.renderAttachments();
-      this.status.update('saved');
       this.markDirty();
       return metadata;
-    } catch (err) {
+    } catch (error) {
       this.status.update('error');
-      this.callbacks.onError(err as ClientError);
-      throw err;
-    }
-  }
-
-  private renderAttachments(): void {
-    if (!this.attachmentList) return;
-    clear(this.attachmentList);
-    for (const file of this.attachments) {
-      const card = el('div', { class: 'attachment-card' });
-      card.appendChild(el('span', {}, `📎 ${file.original_name}`));
-      const download = el('button', { type: 'button' }, '下载');
-      download.addEventListener('click', () => this.callbacks.onDownloadAttachment?.(file));
-      card.appendChild(download);
-      this.attachmentList.appendChild(card);
+      this.callbacks.onError(error as ClientError);
+      throw error;
     }
   }
 
@@ -262,18 +483,17 @@ export class NoteEditor {
     this.status.update('uploading');
     try {
       const url = await this.callbacks.onUploadImage(file);
-      this.status.update('saved');
       this.markDirty();
       return url;
-    } catch (err) {
+    } catch (error) {
       this.status.update('error');
-      this.callbacks.onError(err as ClientError);
-      throw err;
+      this.callbacks.onError(error as ClientError);
+      throw error;
     }
   }
 
   private markDirty(): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.suspendEditorEvents) return;
     this.activeRevision += 1;
     this.conflicted = false;
     this.saveFailed = false;
@@ -289,6 +509,7 @@ export class NoteEditor {
     const revision = this.activeRevision;
     const title = this.titleInput.value;
     const body = this.rich.getContent();
+    const contentType = this.content.content_type;
     this.status.update('saving');
     this.savePromise = (async () => {
       try {
@@ -297,13 +518,14 @@ export class NoteEditor {
           baseVersion: this.version,
           title,
           content: body,
-          contentType: this.content.content_type,
+          contentType,
         });
         this.version = saved.version;
+        this.content = { ...this.content, ...saved, content: body, content_type: contentType };
         this.savedRevision = Math.max(this.savedRevision, revision);
         if (this.activeRevision === this.savedRevision) this.status.update('saved');
-      } catch (err) {
-        const clientError = err as ClientError;
+      } catch (error) {
+        const clientError = error as ClientError;
         if (clientError.code === 'CONFLICT_VERSION') {
           this.conflicted = true;
           this.status.update('conflict');
@@ -319,4 +541,36 @@ export class NoteEditor {
     });
     return this.savePromise;
   }
+}
+
+function editorOptions(
+  initialContent: string,
+  callbacks: NoteEditorCallbacks,
+  onChange: () => void,
+  onSaveShortcut: () => void,
+): RichTextEditorOptions & { previewEnabled?: boolean } {
+  return {
+    initialContent,
+    onChange,
+    onSaveShortcut,
+    onUploadImage: callbacks.onUploadImage,
+    onUploadAttachment: callbacks.onUploadAttachment,
+    onUploadError: callbacks.onError,
+    previewEnabled: callbacks.markdownLivePreview,
+    toolbarItems: callbacks.richTextToolbarItems,
+    toolbarIconSize: callbacks.richTextToolbarIconSize,
+  };
+}
+
+function asClientError(error: unknown, fallback: string): ClientError {
+  if (error && typeof error === 'object' && 'code' in error && 'message' in error) {
+    return error as ClientError;
+  }
+  return { code: 'EDITOR_CONVERSION_FAILED', message: error instanceof Error ? error.message : fallback };
+}
+
+function formatDateTime(value?: string): string {
+  if (!value) return '未知';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
 }
