@@ -15,6 +15,12 @@ use crate::state::AppState;
 use crate::sync::outbound::new_temp_pid;
 
 #[derive(Debug, Deserialize)]
+pub struct TodoJsonWriteRequest {
+    pub destination: String,
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct TodoListRequest {
     #[serde(default = "default_status")]
     pub status: String,
@@ -99,6 +105,28 @@ enum FolderFilter {
     All,
     Uncategorized,
     Folder(String),
+}
+
+#[tauri::command]
+pub fn todo_json_write(req: TodoJsonWriteRequest) -> Result<Value, SerializableError> {
+    let destination = std::path::PathBuf::from(req.destination.trim());
+    if !destination.is_absolute() {
+        return Err(SerializableError::new(
+            "VALIDATION_FAILED",
+            "导出路径必须是绝对路径",
+        ));
+    }
+    let bytes = req.content.as_bytes();
+    if bytes.len() > 64 * 1024 * 1024 {
+        return Err(SerializableError::new(
+            "VALIDATION_FAILED",
+            "Todo 导出内容不能超过 64MB",
+        ));
+    }
+    std::fs::write(&destination, bytes).map_err(|error| {
+        SerializableError::new("STORAGE", format!("写入 Todo 导出文件失败：{error}"))
+    })?;
+    Ok(serde_json::json!({ "bytes": bytes.len() }))
 }
 
 #[tauri::command]
@@ -614,7 +642,10 @@ fn validate_folder_parent(
             ));
         }
         if !visited.insert(candidate.to_string()) {
-            return Err(domain_error("CYCLE_DETECTED", "文件夹层级存在循环，无法移动"));
+            return Err(domain_error(
+                "CYCLE_DETECTED",
+                "文件夹层级存在循环，无法移动",
+            ));
         }
         let folder = folders
             .iter()
@@ -664,7 +695,9 @@ fn update_create_operation(
     let create = db::outbound_latest_open_for(conn, op_type, pid)?
         .ok_or_else(|| ClientError::Storage("本地创建正在发送，请稍后重试".to_string()))?;
     if !db::outbound_update_open(conn, create.id, ref_pid, &payload, &now())? {
-        return Err(ClientError::Storage("本地创建正在发送，请稍后重试".to_string()));
+        return Err(ClientError::Storage(
+            "本地创建正在发送，请稍后重试".to_string(),
+        ));
     }
     Ok(())
 }
@@ -679,7 +712,9 @@ fn upsert_open_operation(
 ) -> Result<(), ClientError> {
     if let Some(existing) = db::outbound_latest_open_for(conn, op_type, pid)? {
         if !db::outbound_update_open(conn, existing.id, ref_pid, &payload, &now())? {
-            return Err(ClientError::Storage("上一操作正在发送，请稍后重试".to_string()));
+            return Err(ClientError::Storage(
+                "上一操作正在发送，请稍后重试".to_string(),
+            ));
         }
     } else {
         enqueue_operation(conn, op_type, object_type, pid, ref_pid, payload)?;
@@ -834,7 +869,12 @@ fn validate_todo_title(raw: &str) -> Result<&str, SerializableError> {
 }
 
 fn validate_folder_title(raw: &str) -> Result<&str, SerializableError> {
-    validate_title(raw, 200, "文件夹名称不能为空", "文件夹名称不能超过 200 个字符")
+    validate_title(
+        raw,
+        200,
+        "文件夹名称不能为空",
+        "文件夹名称不能超过 200 个字符",
+    )
 }
 
 fn validate_title<'a>(
@@ -894,7 +934,13 @@ mod tests {
     fn pid_accepts_only_server_or_temp_shape() {
         assert!(validate_pid("01HF7Y3M4Q9N2P8R5T6V7W8X9Y").is_ok());
         assert!(validate_pid("t_01HF7Y3M4Q9N2P8R5T6V7W8X9Y").is_ok());
-        for invalid in ["", " ", "../todos", "t_short", "01HF7Y3M4Q9N2P8R5T6V7W8X9Y/extra"] {
+        for invalid in [
+            "",
+            " ",
+            "../todos",
+            "t_short",
+            "01HF7Y3M4Q9N2P8R5T6V7W8X9Y/extra",
+        ] {
             assert!(validate_pid(invalid).is_err());
         }
         assert_eq!(validate_optional_pid(Some("")).unwrap(), None);

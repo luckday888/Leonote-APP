@@ -15,6 +15,7 @@ import {
   todoFolderMove,
   todoFolderTree,
   todoFolderUpdate,
+  todoJsonExport,
   todoToggle,
   todoUpdate,
   todosList,
@@ -56,6 +57,10 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   const toolbar = el('div', { class: 'todo-toolbar' });
   const listTitle = el('h2', { class: 'todo-list-title' }, '全部事项');
   const newTodoButton = el('button', { class: 'primary', type: 'button' }, '新建事项');
+  const importButton = el('button', { class: 'secondary', type: 'button' }, '导入 JSON');
+  const exportButton = el('button', { class: 'secondary', type: 'button' }, '导出 JSON');
+  const duplicateFolderButton = el('button', { class: 'secondary', type: 'button', disabled: 'true' }, '复制文件夹');
+  const importInput = el('input', { type: 'file', accept: '.json,application/json', hidden: 'true' });
   const statusSelect = el('select', { class: 'select todo-select', 'aria-label': '按完成状态筛选' });
   appendOptions(statusSelect, [
     ['open', '待完成'],
@@ -70,13 +75,13 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   ]);
   const filters = el('div', { class: 'todo-filters' });
   filters.append(statusSelect, sortSelect);
-  toolbar.append(listTitle, filters, newTodoButton);
+  toolbar.append(listTitle, filters, duplicateFolderButton, importButton, exportButton, newTodoButton);
   const loading = el('div', { class: 'todo-loading', role: 'status' }, '加载中…');
   loading.hidden = true;
   const empty = el('div', { class: 'todo-empty' });
   empty.hidden = true;
   const listBody = el('div', { class: 'todo-list', 'aria-live': 'polite' });
-  content.append(toolbar, loading, empty, listBody);
+  content.append(toolbar, loading, empty, listBody, importInput);
   page.append(sidebar, content);
   root.appendChild(page);
 
@@ -175,6 +180,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   }
 
   function renderAll(): void {
+    duplicateFolderButton.disabled = !selectedFolder;
     renderFolderTree();
     renderList();
   }
@@ -256,6 +262,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
         { key: 'create', label: '新建子文件夹', onSelect: () => openFolderNameDialog(null, folder) },
         { key: 'rename', label: '重命名', onSelect: () => openFolderNameDialog(folder, null) },
         { key: 'move', label: '移动到…', onSelect: () => openFolderMoveDialog(folder) },
+        { key: 'duplicate', label: '递归复制', onSelect: () => duplicateFolder(folder) },
         { key: 'delete', label: '删除文件夹', danger: true, onSelect: () => confirmDeleteFolder(folder) },
       ]));
       row.appendChild(more);
@@ -624,6 +631,107 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     });
   }
 
+  async function copyFolderTree(
+    source: TodoFolder,
+    sourceFolders: TodoFolder[],
+    sourceTodos: Todo[],
+    parentPid: string | null,
+    titleOverride?: string,
+    ancestors = new Set<string>(),
+  ): Promise<{ folders: number; todos: number }> {
+    if (ancestors.has(source.pid)) throw new Error('文件夹层级存在循环，已停止导入');
+    const nextAncestors = new Set(ancestors);
+    nextAncestors.add(source.pid);
+    const created = await todoFolderCreate(titleOverride ?? source.title, parentPid, source.sort_order);
+    const counts = { folders: 1, todos: 0 };
+    for (const todo of sourceTodos.filter((item) => item.folder_pid === source.pid)) {
+      await todoCreate({
+        folderPid: created.pid,
+        title: todo.title,
+        note: todo.note,
+        done: todo.done,
+        priority: todo.priority,
+        dueAt: todo.due_at,
+        sortOrder: todo.sort_order,
+      });
+      counts.todos += 1;
+    }
+    for (const child of sourceFolders.filter((item) => item.parent_pid === source.pid)) {
+      const nested = await copyFolderTree(child, sourceFolders, sourceTodos, created.pid, undefined, nextAncestors);
+      counts.folders += nested.folders;
+      counts.todos += nested.todos;
+    }
+    return counts;
+  }
+
+  function duplicateFolder(folder: TodoFolder): void {
+    void (async () => {
+      try {
+        const counts = await copyFolderTree(folder, folders, todos, folder.parent_pid, `${folder.title} 副本`);
+        if (!destroyed) await reload();
+        toast(`已复制 ${counts.folders} 个文件夹、${counts.todos} 项事项`, 'success');
+      } catch (error) {
+        showError(error);
+      }
+    })();
+  }
+
+  function exportTodos(): void {
+    void (async () => {
+      exportButton.disabled = true;
+      try {
+        const bytes = await todoJsonExport({
+          version: 1,
+          exported_at: new Date().toISOString(),
+          folders,
+          todos,
+        });
+        if (bytes !== null) toast(`Todo JSON 已导出（${bytes} 字节）`, 'success');
+      } catch (error) {
+        showError(error);
+      } finally {
+        exportButton.disabled = false;
+      }
+    })();
+  }
+
+  function importTodos(file: File): void {
+    void (async () => {
+      importButton.disabled = true;
+      try {
+        if (file.size > 64 * 1024 * 1024) throw new Error('Todo JSON 不能超过 64MB');
+        const data = parseTodoJson(await file.text());
+        const roots = data.folders.filter((folder) => folder.parent_pid === null);
+        const counts = { folders: 0, todos: 0 };
+        for (const rootFolder of roots) {
+          const nested = await copyFolderTree(rootFolder, data.folders, data.todos, null);
+          counts.folders += nested.folders;
+          counts.todos += nested.todos;
+        }
+        const uncategorized = data.todos.filter((todo) => todo.folder_pid === null);
+        for (const todo of uncategorized) {
+          await todoCreate({
+            folderPid: null,
+            title: todo.title,
+            note: todo.note,
+            done: todo.done,
+            priority: todo.priority,
+            dueAt: todo.due_at,
+            sortOrder: todo.sort_order,
+          });
+          counts.todos += 1;
+        }
+        if (!destroyed) await reload();
+        toast(`已导入 ${counts.folders} 个文件夹、${counts.todos} 项事项`, 'success');
+      } catch (error) {
+        showError(error);
+      } finally {
+        importButton.disabled = false;
+        importInput.value = '';
+      }
+    })();
+  }
+
   function confirmDeleteFolder(folder: TodoFolder): void {
     openViewConfirm({
       title: '删除文件夹',
@@ -659,6 +767,16 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   });
   newTodoButton.addEventListener('click', () => openTodoEditor(null));
   newFolderButton.addEventListener('click', () => openFolderNameDialog(null, null));
+  importButton.addEventListener('click', () => importInput.click());
+  exportButton.addEventListener('click', exportTodos);
+  duplicateFolderButton.addEventListener('click', () => {
+    const folder = folders.find((item) => item.pid === selectedFolder);
+    if (folder) duplicateFolder(folder);
+  });
+  importInput.addEventListener('change', () => {
+    const file = importInput.files?.[0];
+    if (file) importTodos(file);
+  });
 
   renderAll();
   void reload();
@@ -673,6 +791,106 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     listView.destroy();
     clear(root);
   };
+}
+
+function parseTodoJson(text: string): { folders: TodoFolder[]; todos: Todo[] } {
+  const raw = asRecord(JSON.parse(text) as unknown, 'Todo JSON 根节点必须是对象');
+  if (raw.version !== 1) throw new Error('仅支持 version=1 的 Todo JSON');
+  if (!Array.isArray(raw.folders) || !Array.isArray(raw.todos)) {
+    throw new Error('Todo JSON 必须包含 folders 和 todos 数组');
+  }
+  if (raw.folders.length > 5000 || raw.todos.length > 20000) {
+    throw new Error('Todo JSON 超出 5000 个文件夹或 20000 项事项的限制');
+  }
+  if (raw.folders.length === 0 && raw.todos.length === 0) throw new Error('Todo JSON 没有可导入内容');
+  const folders = raw.folders.map((value, index): TodoFolder => {
+    const item = asRecord(value, `folders[${index}] 必须是对象`);
+    return {
+      pid: requiredText(item.pid, `folders[${index}].pid`, 200),
+      parent_pid: nullableText(item.parent_pid, `folders[${index}].parent_pid`, 200),
+      title: requiredText(item.title, `folders[${index}].title`, 200),
+      sort_order: integerValue(item.sort_order, `folders[${index}].sort_order`),
+      created_at: optionalText(item.created_at, `folders[${index}].created_at`),
+      updated_at: optionalText(item.updated_at, `folders[${index}].updated_at`),
+      deleted_at: null,
+    };
+  });
+  const folderPids = new Set<string>();
+  for (const folder of folders) {
+    if (folderPids.has(folder.pid)) throw new Error(`文件夹 PID 重复：${folder.pid}`);
+    folderPids.add(folder.pid);
+  }
+  const byPid = new Map(folders.map((folder) => [folder.pid, folder]));
+  for (const folder of folders) {
+    if (folder.parent_pid !== null && !folderPids.has(folder.parent_pid)) {
+      throw new Error(`文件夹 ${folder.title} 的父级不存在`);
+    }
+    const visited = new Set<string>();
+    let current: TodoFolder | undefined = folder;
+    while (current?.parent_pid) {
+      if (visited.has(current.pid)) throw new Error(`文件夹 ${folder.title} 的层级存在循环`);
+      visited.add(current.pid);
+      current = byPid.get(current.parent_pid);
+    }
+  }
+  const todos = raw.todos.map((value, index): Todo => {
+    const item = asRecord(value, `todos[${index}] 必须是对象`);
+    const folderPid = nullableText(item.folder_pid, `todos[${index}].folder_pid`, 200);
+    if (folderPid !== null && !folderPids.has(folderPid)) {
+      throw new Error(`todos[${index}] 引用了不存在的文件夹`);
+    }
+    if (typeof item.done !== 'boolean') throw new Error(`todos[${index}].done 必须是布尔值`);
+    const priority = integerValue(item.priority, `todos[${index}].priority`);
+    if (priority < 0 || priority > 3) throw new Error(`todos[${index}].priority 必须在 0 到 3 之间`);
+    const dueAt = nullableText(item.due_at, `todos[${index}].due_at`, 100);
+    if (dueAt !== null && Number.isNaN(Date.parse(dueAt))) throw new Error(`todos[${index}].due_at 无效`);
+    return {
+      pid: requiredText(item.pid, `todos[${index}].pid`, 200),
+      folder_pid: folderPid,
+      title: requiredText(item.title, `todos[${index}].title`, 500),
+      note: nullableText(item.note, `todos[${index}].note`, 100_000),
+      done: item.done,
+      priority,
+      due_at: dueAt,
+      sort_order: integerValue(item.sort_order, `todos[${index}].sort_order`),
+      created_at: optionalText(item.created_at, `todos[${index}].created_at`),
+      updated_at: optionalText(item.updated_at, `todos[${index}].updated_at`),
+      deleted_at: null,
+    };
+  });
+  const todoPids = new Set<string>();
+  for (const todo of todos) {
+    if (todoPids.has(todo.pid)) throw new Error(`事项 PID 重复：${todo.pid}`);
+    todoPids.add(todo.pid);
+  }
+  return { folders, todos };
+}
+
+function asRecord(value: unknown, message: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(message);
+  return value as Record<string, unknown>;
+}
+
+function requiredText(value: unknown, field: string, maxLength: number): string {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${field} 不能为空`);
+  if (value.length > maxLength) throw new Error(`${field} 超过长度限制`);
+  return value;
+}
+
+function nullableText(value: unknown, field: string, maxLength: number): string | null {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value !== 'string') throw new Error(`${field} 必须是字符串或 null`);
+  if (value.length > maxLength) throw new Error(`${field} 超过长度限制`);
+  return value;
+}
+
+function optionalText(value: unknown, field: string): string {
+  return nullableText(value, field, 100) ?? '';
+}
+
+function integerValue(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new Error(`${field} 必须是整数`);
+  return value;
 }
 
 function appendOptions(select: HTMLSelectElement, options: Array<[string, string]>): void {

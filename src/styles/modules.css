@@ -44,6 +44,10 @@
   border-bottom: 1px solid var(--border);
 }
 
+.todo-toolbar {
+  flex-wrap: wrap;
+}
+
 .todo-sidebar-title,
 .todo-list-title {
   flex: 1;

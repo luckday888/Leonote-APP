@@ -160,6 +160,7 @@ pub fn run() {
             commands::sync::conflict_resolve,
             commands::sync::search_local,
             commands::todos::todo_folder_tree,
+            commands::todos::todo_json_write,
             commands::todos::todos_list,
             commands::todos::todo_create,
             commands::todos::todo_update,

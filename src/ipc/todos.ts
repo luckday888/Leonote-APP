@@ -1,6 +1,7 @@
 // Todo 清单 IPC 薄封装：字段与 Rust 请求 DTO 一一对应，视图不得直接 invoke
 
 import { call } from './client';
+import { save } from '@tauri-apps/plugin-dialog';
 
 export type TodoStatus = 'open' | 'done' | 'all';
 
@@ -42,6 +43,13 @@ export interface DeleteResult {
   deleted: boolean;
 }
 
+export interface TodoJsonExport {
+  version: 1;
+  exported_at: string;
+  folders: TodoFolder[];
+  todos: Todo[];
+}
+
 export interface TodoListOptions {
   status?: TodoStatus;
   /** undefined/null 为全部；空串为未分类；其他值为指定文件夹及子孙 */
@@ -59,6 +67,18 @@ export interface TodoDraft {
 }
 
 export type TodoUpdateDraft = Omit<TodoDraft, 'done'>;
+
+export async function todoJsonExport(data: TodoJsonExport): Promise<number | null> {
+  const destination = await save({
+    defaultPath: 'leonote-todos.json',
+    filters: [{ name: 'Todo JSON', extensions: ['json'] }],
+  });
+  if (!destination) return null;
+  const result = await call<{ bytes: number }>('todo_json_write', {
+    req: { destination, content: JSON.stringify(data, null, 2) },
+  });
+  return result.bytes;
+}
 
 export function todoFolderTree(): Promise<TodoFolderTree> {
   return call<TodoFolderTree>('todo_folder_tree');
