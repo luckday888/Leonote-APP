@@ -177,10 +177,13 @@ function appendSafeSnippet(container: HTMLElement, snippet: string): void {
 }
 
 function deduplicate(notes: Note[]): Note[] {
-  const seen = new Set<string>();
+  const seenPids = new Set<string>();
+  const seenTitles = new Set<string>();
   return notes.filter((note) => {
-    if (seen.has(note.pid)) return false;
-    seen.add(note.pid);
+    const title = note.title.trim() || '无标题';
+    if (seenPids.has(note.pid) || seenTitles.has(title)) return false;
+    seenPids.add(note.pid);
+    seenTitles.add(title);
     return true;
   });
 }
