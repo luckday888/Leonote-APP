@@ -5,10 +5,11 @@ import { initRouter } from './router';
 import { appInit } from './ipc/session';
 import { applyTheme } from './core/theme';
 
-// 全局样式（tokens → base → components → auth → workspace）
+// 全局样式（tokens → base → components → shell → auth → workspace）
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/components.css';
+import './styles/shell.css';
 import './styles/auth.css';
 import './styles/workspace.css';
 import './styles/editor-enhancements.css';
