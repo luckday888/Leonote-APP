@@ -75,6 +75,7 @@ export function openExportMenu(ctx) {
       if (type === 'jpg') {
         // jpg 默认不透明底；库 jpg 走 _image(format='image/jpg', name, transparent, ...)
         dataURL = await mm.export(type, false, title, false);
+        dataURL = await toJpegDataUrl(dataURL);
       } else if (type === 'png') {
         dataURL = await mm.export(type, false, title, false);
       } else if (type === 'pdf') {
@@ -105,9 +106,31 @@ export function openExportMenu(ctx) {
   }
 }
 
+// 库的 JPG 导出使用非标准 mime "image/jpg"，canvas.toDataURL 会回退成 PNG，
+// 导致 .jpg 文件里其实是 PNG。这里把结果统一转码回真正的 JPEG。
+async function toJpegDataUrl(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string') return dataUrl;
+  if (dataUrl.startsWith('data:image/jpeg')) return dataUrl;
+  const image = new Image();
+  image.src = dataUrl;
+  await new Promise((resolve, reject) => {
+    image.onload = resolve;
+    image.onerror = () => reject(new Error('JPG 转码失败：图片解码错误'));
+  });
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth || image.width;
+  canvas.height = image.naturalHeight || image.height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('JPG 转码失败：画布上下文不可用');
+  // JPG 不支持透明，先铺白底再绘制，避免透明区域变黑。
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0);
+  return canvas.toDataURL('image/jpeg');
+}
+
 // 各格式的产物说明
-export function hintOf(type) {
-  switch (type) {
+export function hintOf(type) {  switch (type) {
     case 'png': return 'PNG 位图，适合直接插入文档或分享';
     case 'jpg': return 'JPG 位图，体积更小，不支持透明背景';
     case 'svg': return 'SVG 矢量图，可无损缩放，适合二次编辑';
