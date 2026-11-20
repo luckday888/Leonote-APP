@@ -1,7 +1,7 @@
 // 文件 IPC：pid 协议地址与图片上传
 
 import { call } from './client';
-import { save } from '@tauri-apps/plugin-dialog';
+import { pickSavePath } from '../components/save-dialog';
 
 export interface FileMetadata {
   pid: string;
@@ -34,7 +34,11 @@ export async function uploadAvatar(file: File): Promise<FileMetadata> {
 }
 
 export async function downloadFile(pid: string, suggestedName: string): Promise<{ bytes: number; destination: string } | null> {
-  const destination = await save({ defaultPath: suggestedName });
+  const destination = await pickSavePath({
+    title: '下载文件',
+    fileName: suggestedName,
+    filter: '附件',
+  });
   if (!destination) return null;
   return call('download_file', { req: { pid, destination } });
 }

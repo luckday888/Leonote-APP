@@ -1,7 +1,7 @@
 // 导出 IPC：原生保存对话框、单篇/批量导出与 PDF 任务
 
-import { save } from '@tauri-apps/plugin-dialog';
 import { call } from './client';
+import { pickSavePath } from '../components/save-dialog';
 import type { NoteContentType } from './notes';
 
 export type ExportFormat = 'markdown' | 'html' | 'pdf';
@@ -29,7 +29,11 @@ export async function exportNote(
   format: ExportFormat,
 ): Promise<{ bytes: number; destination: string } | null> {
   const extension = format === 'markdown' ? 'md' : format;
-  const destination = await save({ defaultPath: `${safeFileName(title || '无标题')}.${extension}` });
+  const destination = await pickSavePath({
+    title: '导出笔记',
+    fileName: `${safeFileName(title || '无标题')}.${extension}`,
+    filter: extension.toUpperCase(),
+  });
   if (!destination) return null;
   return call('export_notes', { req: { pid, format, destination } });
 }
@@ -37,7 +41,11 @@ export async function exportNote(
 export async function exportBatch(
   input: { notebookPid?: string; notePids?: string[]; format: ExportFormat },
 ): Promise<{ result: ExportBatchResult; destination: string } | null> {
-  const destination = await save({ defaultPath: '笔记导出.zip' });
+  const destination = await pickSavePath({
+    title: '批量导出笔记',
+    fileName: '笔记导出.zip',
+    filter: 'ZIP',
+  });
   if (!destination) return null;
   const result = await call<ExportBatchResult>('export_batch_start', {
     req: {

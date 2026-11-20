@@ -1,7 +1,7 @@
 // Todo 清单 IPC 薄封装：字段与 Rust 请求 DTO 一一对应，视图不得直接 invoke
 
 import { call } from './client';
-import { save } from '@tauri-apps/plugin-dialog';
+import { pickSavePath } from '../components/save-dialog';
 
 export type TodoStatus = 'open' | 'done' | 'all';
 
@@ -69,9 +69,10 @@ export interface TodoDraft {
 export type TodoUpdateDraft = Omit<TodoDraft, 'done'>;
 
 export async function todoJsonExport(data: TodoJsonExport): Promise<number | null> {
-  const destination = await save({
-    defaultPath: 'leonote-todos.json',
-    filters: [{ name: 'Todo JSON', extensions: ['json'] }],
+  const destination = await pickSavePath({
+    title: '导出 Todo JSON',
+    fileName: 'leonote-todos.json',
+    filter: 'Todo JSON',
   });
   if (!destination) return null;
   const result = await call<{ bytes: number }>('todo_json_write', {

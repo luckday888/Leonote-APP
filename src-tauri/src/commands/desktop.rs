@@ -35,6 +35,38 @@ pub struct ShareLinkRequest {
     pub value: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct SaveLocation {
+    /// 默认保存目录（用户主目录下的 Downloads 或主目录本身）。
+    pub directory: String,
+    /// 常用子目录，供前端一键切换。
+    pub suggestions: Vec<String>,
+}
+
+/// 返回默认保存目录；Tauri 原生保存对话框在 Linux 上会阻塞应用事件循环，
+/// 桌面端改用应用内对话框，因此由 Rust 提供目录信息。
+#[tauri::command]
+pub fn desktop_save_location() -> Result<SaveLocation, SerializableError> {
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| SerializableError::new("STORAGE", "无法确定用户主目录"))?;
+    let downloads = home.join("Downloads");
+    let has_downloads = downloads.is_dir();
+    let directory = if has_downloads {
+        downloads.clone()
+    } else {
+        home.clone()
+    };
+    let mut suggestions = vec![home.to_string_lossy().into_owned()];
+    if has_downloads {
+        suggestions.insert(0, downloads.to_string_lossy().into_owned());
+    }
+    Ok(SaveLocation {
+        directory: directory.to_string_lossy().into_owned(),
+        suggestions,
+    })
+}
+
 #[tauri::command]
 pub fn desktop_get_settings(
     app: AppHandle,
