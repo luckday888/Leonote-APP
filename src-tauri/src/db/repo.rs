@@ -1001,7 +1001,8 @@ pub fn outbound_list(conn: &Connection) -> Result<Vec<OutboundOpRecord>, ClientE
     rows.collect::<Result<Vec<_>, _>>().map_err(db_err)
 }
 
-/// 原子认领 FIFO 队头；前一项失败或未到期时不会越过它执行后一项
+/// 原子认领 FIFO 队头；前一项失败或未到期时不会越过它执行后一项。
+/// 永久失败项（failed 且无下次尝试时间）保留现场供人工重试，但不再占用队头。
 pub fn outbound_claim_next(
     conn: &Connection,
     now: &str,
@@ -1015,10 +1016,13 @@ pub fn outbound_claim_next(
                  WHERE id = (
                        SELECT id FROM outbound_ops
                        WHERE status != 'conflict'
+                         AND NOT (status = 'failed' AND next_attempt_at IS NULL)
                        ORDER BY id ASC LIMIT 1
                  )
-                 AND status IN ('pending', 'failed')
-                 AND (next_attempt_at IS NULL OR next_attempt_at <= ?1)",
+                 AND (
+                       status = 'pending'
+                       OR (status = 'failed' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1)
+                 )",
                 [now],
                 row_to_outbound,
             )
@@ -1111,10 +1115,16 @@ pub fn outbound_recover_sending(conn: &Connection, recovered_at: &str) -> Result
     .map_err(db_err)
 }
 
-/// 返回待同步徽标使用的未完成出站总数
+/// 返回待同步徽标使用的未完成出站总数；永久失败项不再阻塞队列，不计入待出站
 pub fn outbound_pending_count(conn: &Connection) -> Result<i64, ClientError> {
-    conn.query_row("SELECT COUNT(*) FROM outbound_ops", [], |row| row.get(0))
-        .map_err(db_err)
+    conn.query_row(
+        "SELECT COUNT(*) FROM outbound_ops
+         WHERE status != 'conflict'
+           AND NOT (status = 'failed' AND next_attempt_at IS NULL)",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(db_err)
 }
 
 /// 查找某对象尚未完成的最新同类操作，用于合并连续保存，避免旧版本重复回放
@@ -2580,6 +2590,21 @@ mod tests {
         assert!(outbound_claim_next(&conn, "2026-01-01T00:00:03Z").unwrap().is_none());
         outbound_retry(&conn, first, "2026-01-01T00:00:04Z").unwrap();
         assert_eq!(outbound_claim_next(&conn, "2026-01-01T00:00:05Z").unwrap().unwrap().id, first);
+    }
+
+    #[test]
+    fn outbound_permanent_failure_head_does_not_block_later_operations() {
+        let conn = test_conn();
+        let first = outbound_enqueue(&conn, &sample_op("note", "t_first")).unwrap();
+        let second = outbound_enqueue(&conn, &sample_op("note", "t_second")).unwrap();
+        assert_eq!(outbound_claim_next(&conn, "2026-01-01T00:00:01Z").unwrap().unwrap().id, first);
+        // 永久失败：没有下次尝试时间。
+        outbound_mark_failed(&conn, first, "rejected", "2026-01-01T00:00:02Z", None).unwrap();
+        assert_eq!(outbound_claim_next(&conn, "2026-01-01T00:00:03Z").unwrap().unwrap().id, second);
+        // 永久失败项保留现场但不再计入待出站。
+        assert_eq!(outbound_pending_count(&conn).unwrap(), 1);
+        outbound_retry(&conn, first, "2026-01-01T00:00:04Z").unwrap();
+        assert_eq!(outbound_pending_count(&conn).unwrap(), 2);
     }
 
     #[test]
