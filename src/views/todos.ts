@@ -6,6 +6,9 @@ import { TodoListView } from '../components/todo-list';
 import { toast } from '../components/toast';
 import { clear, el } from '../core/dom';
 import { errorText } from '../core/messages';
+import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { iconButton } from '../components/icons';
+import { navigate } from '../router';
 import type { ClientError } from '../ipc/client';
 import {
   todoCreate,
@@ -41,25 +44,21 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   clear(root);
 
   const page = el('section', { class: 'todo-page', 'aria-label': 'Todo 清单' });
-  const sidebar = el('aside', { class: 'todo-sidebar' });
-  const sidebarHead = el('div', { class: 'todo-sidebar-head' });
-  const newFolderButton = el('button', {
-    class: 'todo-add-folder',
-    type: 'button',
-    title: '新建文件夹',
-    'aria-label': '新建文件夹',
-  }, '+');
-  sidebarHead.append(el('h2', { class: 'todo-sidebar-title' }, 'Todo 清单'), newFolderButton);
+  const sidebar = el('aside', { class: 'app-secondary-nav todo-sidebar' });
+  const sidebarHead = el('div', { class: 'nav-section-head' });
+  const newFolderButton = iconButton('plus', '新建文件夹', { className: 'icon-button small', size: 15 });
+  sidebarHead.appendChild(el('span', { class: 'nav-section-title' }, '文件夹'));
+  sidebarHead.appendChild(newFolderButton);
   const folderTreeNode = el('div', { class: 'todo-folder-tree', role: 'tree' });
   sidebar.append(sidebarHead, folderTreeNode);
 
   const content = el('section', { class: 'todo-content' });
   const toolbar = el('div', { class: 'todo-toolbar' });
   const listTitle = el('h2', { class: 'todo-list-title' }, '全部事项');
-  const newTodoButton = el('button', { class: 'primary', type: 'button' }, '新建事项');
-  const importButton = el('button', { class: 'secondary', type: 'button' }, '导入 JSON');
-  const exportButton = el('button', { class: 'secondary', type: 'button' }, '导出 JSON');
-  const duplicateFolderButton = el('button', { class: 'secondary', type: 'button', disabled: 'true' }, '复制文件夹');
+  const newTodoButton = el('button', { class: 'button button-primary', type: 'button' }, '新建事项');
+  const importButton = el('button', { class: 'button button-secondary', type: 'button' }, '导入 JSON');
+  const exportButton = el('button', { class: 'button button-secondary', type: 'button' }, '导出 JSON');
+  const duplicateFolderButton = el('button', { class: 'button button-secondary', type: 'button', disabled: 'true' }, '复制文件夹');
   const importInput = el('input', { type: 'file', accept: '.json,application/json', hidden: 'true' });
   const statusSelect = el('select', { class: 'select todo-select', 'aria-label': '按完成状态筛选' });
   appendOptions(statusSelect, [
@@ -82,7 +81,18 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   empty.hidden = true;
   const listBody = el('div', { class: 'todo-list', 'aria-live': 'polite' });
   content.append(toolbar, loading, empty, listBody, importInput);
-  page.append(sidebar, content);
+
+  const shell = createAppShell({
+    active: 'todos',
+    title: 'Todo',
+    subtitle: '文件夹 · 状态筛选 · JSON 导入导出',
+    nav: sidebar,
+    mainClass: 'app-main-subtle',
+    onNavigate: (path) => navigate(path),
+    userMenuItems: sharedUserMenuItems(),
+  });
+  shell.main.appendChild(content);
+  page.appendChild(shell.element);
   root.appendChild(page);
 
   let folders: TodoFolder[] = [];

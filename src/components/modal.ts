@@ -2,6 +2,7 @@
 // 约束：open 返回 close 函数；关闭时恢复焦点、移除监听
 
 import { el } from '../core/dom';
+import { icon } from './icons';
 
 /** Modal 选项 */
 export interface ModalOptions {
@@ -26,7 +27,8 @@ export function openModal(opts: ModalOptions): () => void {
   // 标题栏
   const header = el('div', { class: 'modal-header' });
   header.append(el('h2', {}, opts.title));
-  const closeBtn = el('button', { class: 'modal-close', 'aria-label': '关闭' }, '×');
+  const closeBtn = el('button', { class: 'modal-close icon-button', 'aria-label': '关闭' });
+  closeBtn.appendChild(icon('close', 18));
   header.appendChild(closeBtn);
 
   const body = el('div', { class: 'modal-body' });

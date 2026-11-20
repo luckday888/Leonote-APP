@@ -1,7 +1,8 @@
-// Toast 轻提示：全局单例容器，自动消失
+// Toast 轻提示：全局单例容器，右下角堆叠，自动消失
 // 约束：销毁时移除节点与定时器；不入 store（瞬态 UI）
 
 import { el } from '../core/dom';
+import { icon } from './icons';
 
 /** toast 类型 */
 export type ToastType = 'success' | 'error' | 'info';
@@ -14,7 +15,7 @@ const TOAST_DURATION = 3000;
 
 function ensureContainer(): HTMLElement {
   if (!container || !container.isConnected) {
-    container = el('div', { class: 'toast-container', role: 'status', 'aria-live': 'polite' });
+    container = el('div', { class: 'toast-region', role: 'status', 'aria-live': 'polite' });
     document.body.appendChild(container);
   }
   return container;
@@ -22,7 +23,9 @@ function ensureContainer(): HTMLElement {
 
 /** 显示一条 toast，返回移除函数（供测试/特殊场景提前关闭） */
 export function toast(message: string, type: ToastType = 'info'): () => void {
-  const box = el('div', { class: `toast toast-${type}` }, message);
+  const box = el('div', { class: `toast toast-${type}` });
+  box.appendChild(icon(type === 'error' ? 'alert' : type === 'success' ? 'check' : 'info', 17));
+  box.appendChild(el('span', {}, message));
   ensureContainer().appendChild(box);
 
   // 入场动画

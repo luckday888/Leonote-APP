@@ -2,6 +2,9 @@
 
 import { clear, el } from '../core/dom';
 import { errorText } from '../core/messages';
+import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { icon } from '../components/icons';
+import { navigate } from '../router';
 import type { ClientError } from '../ipc/client';
 import { notebookTree } from '../ipc/notebooks';
 import {
@@ -21,11 +24,30 @@ export interface ImportViewOptions {
 const DOCUMENT_EXTENSIONS = ['.md', '.markdown', '.html', '.htm'];
 const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
 
+/** 导入流程三步：选择文档 → 确认选项 → 查看结果 */
+type ImportStep = 'select' | 'confirm' | 'result';
+
 export function renderImport(root: HTMLElement, options: ImportViewOptions = {}): void {
   clear(root);
   const page = el('section', { class: 'import-view' });
+
+  const stepper = el('div', { class: 'stepper' });
+  const stepNodes = new Map<ImportStep, HTMLElement>();
+  const stepLabels: Array<[ImportStep, string]> = [
+    ['select', '选择文档'],
+    ['confirm', '确认选项'],
+    ['result', '查看结果'],
+  ];
+  for (const [id, label] of stepLabels) {
+    const step = el('div', { class: 'step', 'data-step': id });
+    step.appendChild(el('span', { class: 'step-number' }, String(stepLabels.findIndex(([key]) => key === id) + 1)));
+    step.appendChild(el('span', { class: 'step-label' }, label));
+    stepNodes.set(id, step);
+    stepper.appendChild(step);
+  }
+
   const form = el('form', { class: 'import-form' });
-  const notebookSelect = el('select', { class: 'import-notebook-select', required: 'true' });
+  const notebookSelect = el('select', { class: 'select import-notebook-select', required: 'true' });
   notebookSelect.appendChild(el('option', { value: '' }, '正在加载笔记本…'));
   notebookSelect.disabled = true;
 
@@ -41,20 +63,55 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
   const importImages = el('input', { type: 'checkbox', class: 'import-images-checkbox' });
   importImages.checked = true;
   const selectionSummary = el('p', { class: 'import-selection-summary muted' }, '尚未选择文档');
+  const fileList = el('div', { class: 'import-selection' });
   const status = el('p', { class: 'import-status', role: 'status' });
   const error = el('p', { class: 'field-error', role: 'alert' });
-  const submit = el('button', { type: 'submit', class: 'primary' }, '开始导入');
-  const clearSelection = el('button', { type: 'button' }, '清空选择');
+  const submit = el('button', { type: 'submit', class: 'button button-primary' }, '确认选项');
+  const clearSelection = el('button', { type: 'button', class: 'button button-secondary' }, '清空选择');
   const report = el('div', { class: 'import-report', 'aria-live': 'polite' });
 
   let documents: ImportFileSelection[] = [];
   let assets: ImportFileSelection[] = [];
   let notebooksReady = false;
+  let step: ImportStep = 'select';
+
+  const setStep = (next: ImportStep): void => {
+    step = next;
+    const order = stepLabels.map(([id]) => id);
+    const current = order.indexOf(next);
+    for (const [id, node] of stepNodes) {
+      const index = order.indexOf(id);
+      node.classList.toggle('active', index === current);
+      node.classList.toggle('done', index < current);
+    }
+    form.hidden = next !== 'select' && next !== 'confirm';
+    report.hidden = next !== 'result';
+    fileList.hidden = next !== 'select';
+    clearSelection.hidden = next !== 'select';
+    submit.textContent = next === 'select' ? '下一步：确认选项' : '开始导入';
+  };
 
   const updateSummary = (): void => {
     selectionSummary.textContent = `已选择 ${documents.length} 个文档、${assets.length} 个图片资源`;
     submit.disabled = documents.length === 0 || !notebooksReady || !notebookSelect.value;
     assetInput.disabled = !importImages.checked;
+    renderFileList();
+  };
+
+  const renderFileList = (): void => {
+    clear(fileList);
+    if (documents.length === 0) return;
+    for (const selection of documents) {
+      const row = el('div', { class: 'file-row' });
+      row.appendChild(icon('fileText', 18));
+      const main = el('div', { class: 'file-row-main' });
+      main.append(
+        el('strong', {}, selection.relativePath || selection.file.name),
+        el('small', {}, `${formatBytes(selection.file.size)} · ${selection.file.type || '未知类型'}`),
+      );
+      row.appendChild(main);
+      fileList.appendChild(row);
+    }
   };
 
   const addDocuments = (selections: ImportFileSelection[]): void => {
@@ -112,9 +169,10 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
   const actions = el('div', { class: 'import-actions' });
   actions.append(submit, clearSelection);
   form.append(
-    notebookField,
     documentsField,
     folderField,
+    fileList,
+    notebookField,
     imageToggle,
     assetsField,
     selectionSummary,
@@ -122,13 +180,29 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
     status,
     error,
   );
-  page.append(
-    el('h1', {}, '导入笔记'),
-    el('p', { class: 'muted' }, '支持 Markdown、HTML 批量导入。单次最多 50 个文档、200 张图片，总大小不超过 64MB。'),
-    form,
-    report,
+
+  const container = el('div', { class: 'page-container' });
+  const heading = el('div', { class: 'page-heading' });
+  const headingText = el('div', { class: 'page-heading-text' });
+  headingText.append(
+    el('h2', {}, '导入笔记'),
+    el('p', {}, '支持 Markdown、HTML 批量导入。单次最多 50 个文档、200 张图片，总大小不超过 64MB。'),
   );
+  heading.appendChild(headingText);
+  container.append(heading, stepper, form, report);
+
+  const shell = createAppShell({
+    active: 'import',
+    title: '导入笔记',
+    subtitle: '选择文档 → 确认选项 → 查看结果',
+    mainClass: 'app-main-subtle',
+    onNavigate: (path) => navigate(path),
+    userMenuItems: sharedUserMenuItems(),
+  });
+  shell.main.appendChild(container);
+  page.appendChild(shell.element);
   root.appendChild(page);
+  setStep('select');
 
   void notebookTree()
     .then(({ notebooks }) => {
@@ -172,6 +246,11 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
       error.textContent = '一次最多携带 200 个图片资源';
       return;
     }
+    // 第一步只做校验与跳转，实际导入在确认步骤执行
+    if (step === 'select') {
+      setStep('confirm');
+      return;
+    }
     submit.disabled = true;
     clearSelection.disabled = true;
     status.textContent = '正在读取文件并导入，请稍候…';
@@ -183,6 +262,7 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
     }).then((result) => {
       status.textContent = '';
       renderImportReport(report, result);
+      setStep('result');
       options.onComplete?.(result);
     }).catch((reason: unknown) => {
       status.textContent = '';
@@ -194,6 +274,13 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
   });
 
   updateSummary();
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes)) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function fileSelections(files: FileList | null): ImportFileSelection[] {
