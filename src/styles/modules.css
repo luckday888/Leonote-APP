@@ -467,6 +467,20 @@
   font-size: 11px;
 }
 
+.share-back-button {
+  flex: 0 0 auto;
+  padding-inline: 10px;
+  color: var(--text-secondary);
+}
+
+.share-view-gate-foot {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
 .share-print-button {
   margin-left: auto;
 }

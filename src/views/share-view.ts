@@ -2,7 +2,9 @@
 // 服务端 HTML 不信任直接挂载，统一经 DOMParser 解析后按标签/属性/URL 白名单重建。
 
 import { clear, el } from '../core/dom';
+import { icon } from '../components/icons';
 import type { ClientError } from '../ipc/client';
+import { getSession, navigate } from '../router';
 import {
   shareTokenFromInput,
   shareViewServerUrl,
@@ -283,6 +285,7 @@ export function renderShareView(
 
 function topbar(): HTMLElement {
   const header = el('header', { class: 'share-view-topbar' });
+  header.appendChild(backLink());
   const brand = el('div', { class: 'share-brand' });
   brand.appendChild(el('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'L'));
   brand.appendChild(el('span', {}, 'Leonote'));
@@ -291,6 +294,20 @@ function topbar(): HTMLElement {
   print.addEventListener('click', () => window.print());
   header.appendChild(print);
   return header;
+}
+
+/** 返回入口：登录态回工作台，未登录态回登录页，避免应用内打开分享后无法离开 */
+function backLink(): HTMLElement {
+  const loggedIn = getSession().logged_in;
+  const back = el('button', {
+    type: 'button',
+    class: 'button button-ghost share-back-button',
+    'aria-label': loggedIn ? '返回工作台' : '返回登录',
+  });
+  back.appendChild(icon('arrowLeft', 16));
+  back.appendChild(el('span', {}, loggedIn ? '返回工作台' : '返回登录'));
+  back.addEventListener('click', () => navigate('/'));
+  return back;
 }
 
 function gate(title: string, description: string): HTMLElement {
@@ -303,6 +320,9 @@ function gateNode(content: HTMLElement): HTMLElement {
   const outer = el('div', { class: 'share-view-gate' });
   const card = el('section', { class: 'share-view-gate-card' });
   card.appendChild(content);
+  const foot = el('div', { class: 'share-view-gate-foot' });
+  foot.appendChild(backLink());
+  card.appendChild(foot);
   outer.appendChild(card);
   return outer;
 }
