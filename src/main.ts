@@ -14,7 +14,7 @@ import './styles/workspace.css';
 import './styles/editor-enhancements.css';
 import './styles/settings.css';
 import './styles/modules.css';
-import './styles/redesign.css';
+import './styles/save-dialog.css';
 
 // 主题防闪烁：在首帧渲染前根据偏好/系统设置 data-theme
 applyTheme();
