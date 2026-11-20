@@ -275,6 +275,135 @@
   resize: vertical;
 }
 
+/* ---- 完整日期时间选择器 ---- */
+.date-time-picker {
+  position: relative;
+  display: grid;
+}
+
+.date-time-picker-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.date-time-picker-input {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.date-time-picker-trigger {
+  flex: 0 0 auto;
+}
+
+.date-time-picker-overlay {
+  position: fixed;
+  /* 需高于模态框遮罩（z-index 9000），否则浮层会被遮住。 */
+  z-index: 9100;
+  width: min(300px, calc(100vw - 24px));
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.date-time-picker-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.date-time-picker-month {
+  flex: 1;
+  text-align: center;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.date-time-picker-weekdays,
+.date-time-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.date-time-picker-weekday {
+  padding: 4px 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.date-time-picker-cell {
+  display: grid;
+  place-items: center;
+  min-height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.date-time-picker-cell:hover:not(.is-empty) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.date-time-picker-cell.is-empty {
+  pointer-events: none;
+}
+
+.date-time-picker-cell.is-today {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.date-time-picker-cell.is-selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-primary);
+  font-weight: 600;
+}
+
+.date-time-picker-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.date-time-picker-time-label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.date-time-picker-hour,
+.date-time-picker-minute {
+  width: 62px;
+  min-height: 32px;
+  padding: 4px 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.date-time-picker-time-sep {
+  color: var(--text-muted);
+}
+
+.date-time-picker-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
 /* 导入 */
 .import-view {
   height: 100%;

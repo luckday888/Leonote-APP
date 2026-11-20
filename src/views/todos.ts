@@ -2,6 +2,7 @@
 
 import { attachDropdown, type Dropdown } from '../components/dropdown';
 import { openConfirm, openModal, type ModalOptions } from '../components/modal';
+import { createDateTimePicker } from '../components/date-time-picker';
 import { TodoListView } from '../components/todo-list';
 import { toast } from '../components/toast';
 import { clear, el } from '../core/dom';
@@ -459,12 +460,12 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       ?? (selectedFolder === null || selectedFolder === '' ? '' : selectedFolder);
     if (!folderSelect.value) folderSelect.value = '';
 
-    const dueInput = el('input', {
-      class: 'input',
-      type: 'datetime-local',
-      'aria-label': '截止时间',
+    const duePicker = createDateTimePicker({
+      value: toDateTimeInput(todo?.due_at ?? null),
+      label: '截止时间',
+      onChange: () => undefined,
     });
-    dueInput.value = toDateTimeInput(todo?.due_at ?? null);
+    const dueInput = duePicker.element;
     const prioritySelect = el('select', { class: 'select', 'aria-label': '优先级' });
     appendOptions(prioritySelect, [
       ['0', '无优先级'],
@@ -505,7 +506,11 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     const submit = el('button', { class: 'primary', type: 'submit' }, todo ? '保存' : '创建');
     actions.append(cancel, submit);
     form.appendChild(actions);
-    const close = openViewModal({ title: todo ? '编辑 Todo 事项' : '新建 Todo 事项', content: form });
+    const close = openViewModal({
+      title: todo ? '编辑 Todo 事项' : '新建 Todo 事项',
+      content: form,
+      onClose: () => duePicker.destroy(),
+    });
     cancel.addEventListener('click', close);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -528,7 +533,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
             title,
             note: noteInput.value.length > 0 ? noteInput.value : null,
             priority: Number(prioritySelect.value),
-            dueAt: fromDateTimeInput(dueInput.value),
+            dueAt: fromDateTimeInput(duePicker.value()),
             sortOrder,
           };
           const saved = todo
