@@ -583,6 +583,7 @@ pub async fn all_mindmap_folders(
 }
 
 /// 导图全量初始化：先取列表，再逐对象 GET 详情补 data，绝不把列表项当完整快照。
+/// 单个导图详情读取失败只跳过该条并记录警告，避免一个坏对象阻断整体对账。
 pub async fn all_mindmaps_with_data(
     client: &ApiClient,
 ) -> Result<Vec<MindmapSnapshot>, SyncError> {
@@ -592,7 +593,10 @@ pub async fn all_mindmaps_with_data(
         .mindmaps;
     let mut result = Vec::with_capacity(list.len());
     for item in list {
-        result.push(mindmap_snapshot(client, &item.pid).await?);
+        match mindmap_snapshot(client, &item.pid).await {
+            Ok(snapshot) => result.push(snapshot),
+            Err(error) => log::warn!("跳过读取失败的导图 {}：{}", item.pid, error),
+        }
     }
     Ok(result)
 }
