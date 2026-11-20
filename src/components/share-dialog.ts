@@ -51,12 +51,18 @@ export function openShareDialog(options: ShareDialogOptions): () => void {
     if (!link) {
       const createButton = el('button', { class: 'primary' }, '创建分享链接');
       createButton.addEventListener('click', () => {
+        createButton.disabled = true;
+        createButton.textContent = '创建中…';
         void create({
           targetType: options.targetType,
           targetPid: options.targetPid,
           shareType: 'link',
           password: password.value || undefined,
           expiresAt: fromLocalInput(expiry.value),
+        }).finally(() => {
+          if (!createButton.isConnected) return;
+          createButton.disabled = false;
+          createButton.textContent = '创建分享链接';
         });
       });
       section.appendChild(createButton);
@@ -105,12 +111,18 @@ export function openShareDialog(options: ShareDialogOptions): () => void {
     );
     const add = el('button', { class: 'primary' }, '添加授权');
     add.addEventListener('click', () => {
+      add.disabled = true;
+      add.textContent = '授权中…';
       void create({
         targetType: options.targetType,
         targetPid: options.targetPid,
         shareType: 'user',
         toEmail: email.value.trim(),
         permission: permission.value as SharePermission,
+      }).finally(() => {
+        if (!add.isConnected) return;
+        add.disabled = false;
+        add.textContent = '添加授权';
       });
     });
     section.append(email, permission, add);
