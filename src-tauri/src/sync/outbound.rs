@@ -416,12 +416,15 @@ async fn execute_rest(client: &ApiClient, op: &OutboundOp) -> Result<Value, Sync
         O::FileUploadImage | O::FileUploadAttachment | O::FileUploadAvatar => {
             upload_pending(client, op).await
         }
-        O::TodoUpdate | O::TodoFolderUpdate | O::MindmapFolderUpdate => {
-            Err(SyncError::UnsupportedOperation(format!(
-                "{} 需要 PATCH，现有 ApiClient 未公开该方法",
-                op.op_type
-            )))
-        }
+        O::TodoUpdate => Ok(client
+            .patch(&api::object_path("/todos", pid()?)?, payload)
+            .await?),
+        O::TodoFolderUpdate => Ok(client
+            .patch(&api::object_path("/todo-folders", pid()?)?, payload)
+            .await?),
+        O::MindmapFolderUpdate => Ok(client
+            .patch(&api::object_path("/mindmap-folders", pid()?)?, payload)
+            .await?),
         O::Unknown => Err(SyncError::UnsupportedOperation(format!(
             "未知出站操作 {}",
             op.op_type
