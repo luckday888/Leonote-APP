@@ -14,6 +14,8 @@ let demoActive = false;
 let mindMap = null;
 let demoPlugin = null;
 let fallbackHost = null;
+// 演示期间屏蔽原生全屏退出：WebKitGTK 的退出全屏在 Tauri 窗口里会结束进程。
+let restoreFullscreenExit = null;
 
 // 打开/关闭演示模式；ctx 需提供 getMindMap()、markDirty()
 export function toggleDemonstrate(ctx) {
@@ -42,9 +44,12 @@ function enterDemonstrate(ctx) {
       mindMap.on('exit_demonstrate', onDemoExit);
       // 桌面 WebKit 的原生全屏会退出进程；仅演示使用窗口内固定定位画布。
       installWindowedDemonstrate();
-      // 插件公开 enter() 依赖原生 fullscreenchange；桌面窗口内演示直接初始化。
-      if (typeof demoPlugin._enter === 'function') demoPlugin._enter();
-      else demoPlugin.enter();
+      // 插件公开 enter() 会调 webkitRequestFullScreen 并绑定 fullscreenchange，
+      // 二者在桌面 WebKit 都会导致进程退出；这里只走 _enter() 完成初始化。
+      if (typeof demoPlugin._enter !== 'function') {
+        throw new Error('演示插件不支持窗口内演示');
+      }
+      demoPlugin._enter();
       renderDemoUI();
       document.addEventListener('click', onDemoClick);
     } catch (err) {
@@ -61,9 +66,43 @@ function installWindowedDemonstrate() {
   if (!fallbackHost) return;
   fallbackHost.classList.add('mindmap-demo-windowed');
   document.body.classList.add('mindmap-demo-active');
+  blockFullscreenExit();
+}
+
+// 屏蔽 document 上的原生全屏 API：桌面 WebKit 的请求/退出全屏在 Tauri 窗口里
+// 会结束原生进程，演示模式改用窗口内固定定位画布，不触碰全屏。
+function blockFullscreenExit() {
+  if (restoreFullscreenExit) return;
+  const saved = [];
+  const exitKeys = ['exitFullscreen', 'webkitExitFullscreen', 'mozCancelFullScreen', 'msExitFullscreen'];
+  const requestKeys = ['requestFullScreen', 'webkitRequestFullScreen', 'mozRequestFullScreen', 'msRequestFullscreen'];
+  for (const key of [...exitKeys, ...requestKeys]) {
+    const original = document[key];
+    if (typeof original !== 'function') continue;
+    saved.push([key, original]);
+    try {
+      document[key] = () => undefined;
+    } catch {
+      // 只读属性无法覆盖时忽略：此时未进入全屏，原生全屏调用不会被触发。
+    }
+  }
+  restoreFullscreenExit = () => {
+    for (const [key, original] of saved) {
+      try {
+        document[key] = original;
+      } catch {
+        // 恢复失败不影响后续流程。
+      }
+    }
+    restoreFullscreenExit = null;
+  };
 }
 
 function removeWindowedDemonstrate() {
+  if (restoreFullscreenExit) {
+    restoreFullscreenExit();
+    restoreFullscreenExit = null;
+  }
   if (!fallbackHost) return;
   fallbackHost.classList.remove('mindmap-demo-windowed');
   document.body.classList.remove('mindmap-demo-active');
