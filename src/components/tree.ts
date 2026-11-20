@@ -4,6 +4,7 @@ import { el, clear } from '../core/dom';
 import { WORKSPACE_TEXT } from '../core/messages';
 import type { Notebook } from '../ipc/notebooks';
 import { attachDropdown, type Dropdown } from './dropdown';
+import { icon } from './icons';
 
 const EXPANDED_STORAGE_KEY = 'leonote.notebook.expanded';
 
@@ -51,15 +52,12 @@ export class NotebookTreeView {
 
     const tree = el('div', { class: 'notebook-tree', role: 'tree' });
     const allRow = el('button', {
-      class: `notebook-row notebook-all${this.selectedPid === null ? ' is-selected' : ''}`,
+      class: `nav-item notebook-all${this.selectedPid === null ? ' is-selected' : ''}`,
       role: 'treeitem',
       'aria-selected': String(this.selectedPid === null),
     });
-    allRow.append(
-      el('span', { class: 'notebook-spacer' }),
-      el('span', { class: 'notebook-icon' }, '▤'),
-      el('span', { class: 'notebook-name' }, WORKSPACE_TEXT.allNotes),
-    );
+    allRow.appendChild(icon('notes', 17));
+    allRow.appendChild(el('span', { class: 'nav-item-label' }, WORKSPACE_TEXT.allNotes));
     allRow.addEventListener('click', () => this.actions.onSelect(null));
     tree.appendChild(allRow);
 
@@ -72,7 +70,9 @@ export class NotebookTreeView {
 
   private renderGroup(title: string, notebooks: Notebook[], shared: boolean): HTMLElement {
     const section = el('section', { class: 'notebook-group' });
-    section.appendChild(el('h3', { class: 'notebook-group-title' }, title));
+    const head = el('div', { class: 'nav-section-head' });
+    head.appendChild(el('span', { class: 'nav-section-title' }, title));
+    section.appendChild(head);
     if (notebooks.length === 0) {
       section.appendChild(
         el(
@@ -140,20 +140,22 @@ export class NotebookTreeView {
   private renderRow(notebook: Notebook, depth: number, hasChildren: boolean): HTMLElement {
     const selected = notebook.pid === this.selectedPid;
     const row = el('div', {
-      class: `notebook-row${selected ? ' is-selected' : ''}`,
+      class: `nav-tree-row notebook-row${selected ? ' is-selected' : ''}`,
       role: 'treeitem',
       'aria-selected': String(selected),
       'aria-level': String(depth + 1),
     });
     row.style.setProperty('--tree-depth', String(depth));
 
+    const selectButton = el('button', { class: 'nav-item notebook-select' });
     if (hasChildren) {
       const expanded = this.expanded.has(notebook.pid);
       row.setAttribute('aria-expanded', String(expanded));
       const toggle = el('button', {
         class: 'notebook-toggle',
         'aria-label': expanded ? WORKSPACE_TEXT.collapse : WORKSPACE_TEXT.expand,
-      }, expanded ? '▾' : '▸');
+      });
+      toggle.appendChild(icon(expanded ? 'chevronDown' : 'chevronRight', 13));
       toggle.addEventListener('click', (event) => {
         event.stopPropagation();
         if (expanded) this.expanded.delete(notebook.pid);
@@ -161,16 +163,13 @@ export class NotebookTreeView {
         writeExpanded(this.expanded);
         this.render();
       });
-      row.appendChild(toggle);
+      selectButton.appendChild(toggle);
     } else {
-      row.appendChild(el('span', { class: 'notebook-spacer' }));
+      selectButton.appendChild(el('span', { class: 'notebook-spacer' }));
     }
 
-    const selectButton = el('button', { class: 'notebook-select' });
-    selectButton.append(
-      el('span', { class: 'notebook-icon' }, notebook.shared_role === 'none' ? '▱' : '♧'),
-      el('span', { class: 'notebook-name' }, notebook.title),
-    );
+    selectButton.appendChild(icon('folder', 16));
+    selectButton.appendChild(el('span', { class: 'nav-item-label' }, notebook.title));
     if (notebook.shared_role !== 'none') {
       selectButton.appendChild(
         el(
@@ -180,16 +179,17 @@ export class NotebookTreeView {
         ),
       );
     } else if (notebook.note_count > 0) {
-      selectButton.appendChild(el('span', { class: 'notebook-count' }, String(notebook.note_count)));
+      selectButton.appendChild(el('span', { class: 'nav-item-count' }, String(notebook.note_count)));
     }
     selectButton.addEventListener('click', () => this.actions.onSelect(notebook.pid));
     row.appendChild(selectButton);
 
     if (notebook.shared_role === 'none') {
       const more = el('button', {
-        class: 'notebook-more',
+        class: 'icon-button small nav-item-more notebook-more',
         'aria-label': `${WORKSPACE_TEXT.moreActions}：${notebook.title}`,
-      }, '⋯');
+      });
+      more.appendChild(icon('more', 14));
       this.dropdowns.push(attachDropdown(more, () => [
         {
           key: 'create-child',

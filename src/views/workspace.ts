@@ -55,14 +55,15 @@ import {
 import { setSession, navigate } from '../router';
 import { el, clear } from '../core/dom';
 import { errorText, WORKSPACE_TEXT } from '../core/messages';
-import { attachDropdown, type Dropdown, type MenuItem } from '../components/dropdown';
+import { attachDropdown, type Dropdown } from '../components/dropdown';
 import { openModal, openConfirm } from '../components/modal';
+import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { icon, iconButton } from '../components/icons';
 import { NotebookTreeView } from '../components/tree';
 import { NoteListView } from '../components/note-list';
 import { NoteEditor } from '../components/note-editor';
 import { openConflictDialog } from '../components/conflict-dialog';
 import { openDesktopSettings } from '../components/desktop-settings';
-import { openShareLinkDialog } from '../components/share-link';
 import { desktopLaunchArgs, desktopOpenShare } from '../ipc/desktop';
 import { onDesktopEvent } from '../core/desktop-events';
 import { ConflictCenter } from '../components/conflict-center';
@@ -82,8 +83,8 @@ import {
 
 /** 主题切换菜单（亮/暗/跟随系统） */
 function themeMenu(onChanged?: (theme: Theme) => void): HTMLElement {
-  const btn = el('button', { class: 'topbar-icon-btn', 'aria-label': '切换主题' });
-  btn.textContent = '主题';
+  const btn = iconButton('sun', '切换主题', { className: 'icon-button' });
+  btn.title = '切换主题';
 
   let dd: Dropdown | null = null;
   dd = attachDropdown(btn, () => {
@@ -100,123 +101,77 @@ function themeMenu(onChanged?: (theme: Theme) => void): HTMLElement {
   return btn;
 }
 
-/** 顶栏用户菜单 */
-function userMenu(session: SessionInfo, beforeLogout: () => Promise<boolean>): HTMLElement {
-  const btn = el('button', { class: 'user-menu-btn', 'aria-label': '用户菜单' });
-  const username = session.user?.username || '未登录';
-  btn.textContent = username.trim().charAt(0).toUpperCase() || 'L';
-  btn.title = username;
-
-  const dd = attachDropdown(btn, () => {
-    const items: MenuItem[] = [
-      { key: 'todos', label: 'Todo 清单', onSelect: () => navigate('/todos') },
-      { key: 'mindmaps', label: '思维导图', onSelect: () => navigate('/mindmaps') },
-      { key: 'import', label: '导入笔记', onSelect: () => navigate('/import') },
-      { key: 'share-link', label: '打开分享链接', onSelect: openShareLinkDialog },
-      { key: 'desktop', label: '桌面设置与更新', onSelect: () => void openDesktopSettings().catch(showError) },
-      { key: 'preferences', label: '个人偏好', onSelect: () => navigate('/preferences') },
-      { key: 'account', label: '账号与安全', onSelect: () => navigate('/account') },
-    ];
-    if (session.user?.is_admin) {
-      items.push({ key: 'admin', label: '管理后台', onSelect: () => navigate('/admin') });
-    }
-    items.push({
-      key: 'logout',
-      label: '退出登录',
-      danger: true,
-      onSelect: () => {
-        void (async () => {
-          if (!(await beforeLogout())) {
-            toast('当前笔记尚未安全保存，已取消退出', 'error');
-            return;
-          }
-          const next = await logout();
-          setSession(next);
-          toast('已退出登录', 'success');
-        })();
-      },
-    });
-    return items;
-  });
-  void dd;
-  return btn;
-}
-
 /** 渲染工作台并接入笔记本树 */
 export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => void {
   clear(root);
 
   const page = el('div', { class: 'workspace' });
-  const topbar = el('div', { class: 'topbar topbar--split' });
-  const logo = el('div', { class: 'topbar-logo brand' });
-  logo.append(el('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'L'), 'Leonote');
+
   const search = el('input', {
     class: 'topbar-search-input',
-    type: 'text',
+    type: 'search',
     placeholder: '搜索标题与正文…',
     'aria-label': '全局搜索',
   });
-  const searchWrap = el('div', { class: 'topbar-search' });
-  searchWrap.append(search, el('span', { class: 'search-kbd', 'aria-hidden': 'true' }, 'Ctrl K'));
-  const newNoteButton = el('button', { class: 'primary new-btn' }, '＋ 新建笔记');
-  const exportBatchButton = el('button', { class: 'topbar-action' }, '导出');
-  const conflictButton = el('button', { class: 'topbar-icon-btn' }, '冲突中心');
-  const writingButton = el('button', {
-    class: 'topbar-icon-btn writing-toggle',
-    'aria-label': '写作模式',
-    'aria-pressed': 'false',
-    title: '写作模式（Ctrl/⌘+E）',
-  }, '写作');
+  const newNoteButton = el('button', { class: 'button button-primary' });
+  newNoteButton.appendChild(icon('plus', 16));
+  newNoteButton.appendChild(el('span', {}, '新建笔记'));
+  const exportBatchButton = el('button', { class: 'button button-secondary' });
+  exportBatchButton.appendChild(icon('download', 16));
+  exportBatchButton.appendChild(el('span', { class: 'button-label-optional' }, '导出'));
+  const conflictButton = iconButton('alert', '同步冲突', { className: 'icon-button' });
+  const writingButton = iconButton('writing', '写作模式', { className: 'icon-button writing-toggle' });
+  writingButton.setAttribute('aria-pressed', 'false');
+  writingButton.title = '写作模式（Ctrl/⌘+E）';
   const syncHost = el('div', { class: 'sync-host' });
-  const topbarLeft = el('div', { class: 'topbar-left' });
-  topbarLeft.append(logo, newNoteButton);
-  const topbarRight = el('div', { class: 'topbar-right' });
-  topbarRight.append(
-    exportBatchButton,
-    conflictButton,
-    writingButton,
-    syncHost,
-    themeMenu((theme) => {
+
+  // 二级导航：笔记本树 + 标签 + 回收站入口
+  const secondaryNav = el('aside', { class: 'app-secondary-nav', 'aria-label': '笔记导航' });
+  const treeHead = el('div', { class: 'nav-section-head' });
+  treeHead.appendChild(el('span', { class: 'nav-section-title' }, '笔记本'));
+  const newNotebookButton = iconButton('plus', WORKSPACE_TEXT.newNotebook, { className: 'icon-button small', size: 15 });
+  treeHead.appendChild(newNotebookButton);
+  const treeBody = el('div', { class: 'tree-body' });
+  const tagsSection = el('section', { class: 'workspace-tags' });
+  const trashEntry = el('button', { class: 'nav-item trash-entry' });
+  trashEntry.appendChild(icon('trash', 17));
+  trashEntry.appendChild(el('span', { class: 'nav-item-label' }, '回收站'));
+  const navTop = el('section', { class: 'nav-section' });
+  navTop.append(treeHead, treeBody, tagsSection, trashEntry);
+  secondaryNav.appendChild(navTop);
+
+  const shell = createAppShell({
+    active: 'notes',
+    title: '笔记',
+    subtitle: '笔记本 · 标签 · 双向格式转换',
+    isAdmin: Boolean(session.user?.is_admin),
+    search,
+    nav: secondaryNav,
+    actions: [exportBatchButton, conflictButton, writingButton, syncHost, themeMenu((theme) => {
       if (workspacePreferences) {
         workspacePreferences.theme = theme;
         void saveWorkspacePreferences().catch(showError);
       }
-    }),
-    userMenu(session, async () => !activeEditor || activeEditor.flush()),
-  );
-  topbar.append(topbarLeft, searchWrap, topbarRight);
-  page.appendChild(topbar);
+    })],
+    onNavigate: (path) => navigate(path),
+    onLogout: () => void logoutFromWorkspace(),
+    userMenuItems: [
+      ...sharedUserMenuItems(),
+      { key: 'desktop', label: '桌面设置与更新', onSelect: () => void openDesktopSettings().catch(showError) },
+    ],
+  });
 
-  const main = el('div', { class: 'workspace-main' });
-  const treePane = el('aside', { class: 'pane pane-tree' });
-  const treeHead = el('div', { class: 'pane-head' });
-  const newNotebookButton = el('button', {
-    class: 'pane-add-button',
-    'aria-label': WORKSPACE_TEXT.newNotebook,
-    title: WORKSPACE_TEXT.newNotebook,
-  }, '+');
-  treeHead.append(
-    el('span', { class: 'pane-title' }, WORKSPACE_TEXT.notebooks),
-    newNotebookButton,
-  );
-  const treeBody = el('div', { class: 'tree-body' });
-  const tagsSection = el('section', { class: 'workspace-tags' });
-  const trashEntry = el('button', { class: 'trash-entry' }, '回收站');
-  treePane.append(treeHead, treeBody, tagsSection, trashEntry);
+  const main = shell.main;
+  main.classList.add('app-main-subtle', 'full-bleed');
 
-  const listPane = el('section', { class: 'pane pane-list' });
-  const listHead = el('div', { class: 'pane-head' });
-  const listTitle = el('span', { class: 'pane-title' }, WORKSPACE_TEXT.allNotes);
-  const viewModeButton = el('button', {
-    class: 'pane-add-button note-view-mode',
-    'aria-label': '切换为紧凑列表',
-    title: '切换摘要 / 紧凑列表',
-  }, '紧凑');
-  const sortButton = el('button', {
-    class: 'pane-add-button',
-    'aria-label': '笔记排序',
-    title: '笔记排序',
-  }, '↕');
+  const workspaceLayout = el('div', { class: 'workspace-layout' });
+  const listPane = el('section', { class: 'note-list-panel' });
+  const listHead = el('div', { class: 'note-list-head' });
+  const listTitleRow = el('div', { class: 'note-list-title-row' });
+  const listTitle = el('h2', {}, WORKSPACE_TEXT.allNotes);
+  listTitleRow.appendChild(listTitle);
+  const viewModeButton = iconButton('list', '切换为紧凑列表', { className: 'icon-button small', size: 15 });
+  const sortButton = iconButton('sort', '笔记排序', { className: 'icon-button small', size: 15 });
   const searchScopeSelect = el('select', { class: 'select search-scope', 'aria-label': '搜索范围' });
   searchScopeSelect.append(
     el('option', { value: 'all' }, '全部'),
@@ -224,22 +179,35 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     el('option', { value: 'tag' }, '当前标签'),
   );
   searchScopeSelect.hidden = true;
-  listHead.append(listTitle, searchScopeSelect, viewModeButton, sortButton);
-  const listBody = el('div', { class: 'list-body', role: 'listbox' });
+  listTitleRow.append(searchScopeSelect, viewModeButton, sortButton);
+  const listToolbar = el('div', { class: 'note-list-toolbar' });
+  listToolbar.appendChild(newNoteButton);
+  listHead.append(listTitleRow, listToolbar);
+  const listBody = el('div', { class: 'note-list-scroll', role: 'listbox' });
   listPane.append(listHead, listBody);
+  const listSeparator = el('div', { class: 'pane-separator' });
 
-  const editorPane = el('section', { class: 'pane pane-editor' });
-  const welcome = el('div', { class: 'editor-welcome' });
+  const editorPane = el('section', { class: 'editor-panel' });
+  const editorTop = el('div', { class: 'editor-top' });
+  const listBack = iconButton('arrowLeft', '返回笔记列表', { className: 'icon-button small compact-list-back' });
+  const breadcrumb = el('div', { class: 'editor-breadcrumb' });
+  breadcrumb.appendChild(el('span', {}, '笔记'));
+  editorTop.append(listBack, breadcrumb);
+  const editorHost = el('div', { class: 'editor-host' });
+  const welcome = el('div', { class: 'empty-state' });
+  const welcomeIcon = el('div', { class: 'empty-state-icon' });
+  welcomeIcon.appendChild(icon('notes', 24));
   welcome.append(
-    el('h2', {}, '欢迎使用 Leonote'),
+    welcomeIcon,
+    el('h3', {}, '欢迎使用 Leonote'),
     el('p', { class: 'muted' }, '从左侧选择或新建一篇笔记开始记录。'),
   );
-  editorPane.appendChild(welcome);
+  editorHost.appendChild(welcome);
+  editorPane.append(editorTop, editorHost);
 
-  const treeSeparator = el('div', { class: 'pane-separator' });
-  const listSeparator = el('div', { class: 'pane-separator' });
-  main.append(treePane, treeSeparator, listPane, listSeparator, editorPane);
-  page.appendChild(main);
+  workspaceLayout.append(listPane, listSeparator, editorPane);
+  main.appendChild(workspaceLayout);
+  page.appendChild(shell.element);
   root.appendChild(page);
   const writingHotZone = el('button', {
     class: 'writing-hotzone',
@@ -248,6 +216,11 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     title: '显示笔记列表',
   });
   page.appendChild(writingHotZone);
+
+  // 窄窗口下列表与编辑器互斥显示
+  listBack.addEventListener('click', () => {
+    workspaceLayout.classList.add('show-list');
+  });
 
   let notebooks: Notebook[] = [];
   let tags: Tag[] = [];
@@ -272,6 +245,16 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   let pageSize = readPageSize();
   let workspacePreferences: Preferences | null = null;
 
+  const logoutFromWorkspace = async (): Promise<void> => {
+    if (activeEditor && !(await activeEditor.flush())) {
+      toast('当前笔记尚未安全保存，已取消退出', 'error');
+      return;
+    }
+    const next = await logout();
+    setSession(next);
+    toast('已退出登录', 'success');
+  };
+
   const tagDropdowns: Dropdown[] = [];
   const noteList = new NoteListView(listBody, {
     onSelect: (note) => selectNote(note),
@@ -287,9 +270,9 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   noteList.setViewMode(localStorage.getItem('leonote.notes.view-mode') === 'list' ? 'list' : 'summary');
   const syncViewModeButton = (): void => {
     const compact = noteList.getViewMode() === 'list';
-    viewModeButton.textContent = compact ? '摘要' : '紧凑';
     viewModeButton.setAttribute('aria-label', compact ? '切换为摘要列表' : '切换为紧凑列表');
     viewModeButton.setAttribute('aria-pressed', String(compact));
+    viewModeButton.classList.toggle('active', compact);
   };
   syncViewModeButton();
   viewModeButton.addEventListener('click', () => {
@@ -322,9 +305,9 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     writingMode = enabled;
     page.classList.toggle('is-writing-mode', enabled);
     page.classList.remove('is-writing-peek');
-    writingButton.textContent = enabled ? '退出写作' : '写作';
     writingButton.setAttribute('aria-label', enabled ? '退出写作模式' : '写作模式');
     writingButton.setAttribute('aria-pressed', String(enabled));
+    writingButton.classList.toggle('active', enabled);
   };
   const toggleWritingMode = (): void => {
     applyWritingMode(!writingMode);
@@ -815,8 +798,9 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       activeNotePid = null;
     }
 
-    clear(editorPane);
-    editorPane.appendChild(el('div', { class: 'empty-hint' }, '正文加载中…'));
+    clear(editorHost);
+    editorHost.appendChild(el('div', { class: 'empty-hint' }, '正文加载中…'));
+    workspaceLayout.classList.remove('show-list');
     try {
       const content = await noteContentGet(note.pid);
       if (sequence !== editorSequence) return;
@@ -824,7 +808,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       if (sequence !== editorSequence) return;
       const canManage = notebooks.find((item) => item.pid === note.notebook_pid)?.shared_role !== 'read'
         && notebooks.find((item) => item.pid === note.notebook_pid)?.shared_role === 'none';
-      const editor = await NoteEditor.create(editorPane, content, {
+      const editor = await NoteEditor.create(editorHost, content, {
         onSave: (input) => noteSaveContent(input),
         onConflict: (local) => handleConflict(note, local),
         onUploadImage: canManage ? async (file) => {
@@ -1147,20 +1131,23 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   };
 
   function renderEditorPlaceholder(note?: Note): void {
-    clear(editorPane);
-    const welcome = el('div', { class: 'editor-welcome' });
+    clear(editorHost);
+    const welcome = el('div', { class: 'empty-state' });
+    const iconBox = el('div', { class: 'empty-state-icon' });
+    iconBox.appendChild(icon('notes', 24));
+    welcome.appendChild(iconBox);
     if (note) {
       welcome.append(
-        el('h2', {}, note.title.trim() || '无标题'),
-        el('p', { class: 'muted' }, `${note.content_type === 'markdown' ? 'Markdown' : '富文本'} · 编辑器将在 C2-3 接入`),
+        el('h3', {}, note.title.trim() || '无标题'),
+        el('p', { class: 'muted' }, note.content_type === 'markdown' ? 'Markdown 笔记' : '富文本笔记'),
       );
     } else {
       welcome.append(
-        el('h2', {}, '欢迎使用 Leonote'),
+        el('h3', {}, '欢迎使用 Leonote'),
         el('p', { class: 'muted' }, '从左侧选择或新建一篇笔记开始记录。'),
       );
     }
-    editorPane.appendChild(welcome);
+    editorHost.appendChild(welcome);
   }
 
   const createNotebook = (parent: Notebook | null): void => {
@@ -1357,12 +1344,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       item('title_desc', '标题降序'),
     ];
   });
-  const treeResizer = attachPaneResizer(treeSeparator, treePane, {
-    min: 180,
-    max: 360,
-    storageKey: 'leonote.pane.tree-width',
-    ariaLabel: '调整笔记本栏宽度',
-  });
   const listResizer = attachPaneResizer(listSeparator, listPane, {
     min: 240,
     max: 480,
@@ -1497,7 +1478,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     tree.destroy();
     noteList.destroy();
     for (const dropdown of tagDropdowns) dropdown.destroy();
-    treeResizer.destroy();
     listResizer.destroy();
     exportDropdown.destroy();
     sortDropdown.destroy();

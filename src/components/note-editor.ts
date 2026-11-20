@@ -13,6 +13,7 @@ import { MarkdownEditor } from './editor-markdown';
 import { htmlToMarkdown, markdownToHtml } from './editor-conversion';
 import { SaveStatus } from './save-status';
 import { openConfirm, openModal } from './modal';
+import { iconButton } from './icons';
 
 interface TextEditor {
   getContent(): string;
@@ -113,17 +114,17 @@ export class NoteEditor {
     const page = el('div', { class: 'note-editor' });
     const bar = el('div', { class: 'editor-bar' });
     const status = new SaveStatus();
-    const more = el('button', { class: 'editor-more', 'aria-label': '笔记更多操作' }, '⋯');
-    const uploadButton = el('button', { class: 'editor-upload', type: 'button', title: '上传图片（支持粘贴/拖拽）' }, '图片');
+    const more = iconButton('more', '笔记更多操作', { className: 'icon-button small editor-more' });
+    const uploadButton = iconButton('image', '上传图片（支持粘贴/拖拽）', { className: 'icon-button small editor-upload', size: 15 });
     uploadButton.disabled = !callbacks.onUploadImage;
-    const attachmentButton = el('button', { class: 'editor-upload', type: 'button', title: '上传附件' }, '附件');
+    const attachmentButton = iconButton('paperclip', '上传附件', { className: 'icon-button small editor-upload', size: 15 });
     attachmentButton.disabled = !callbacks.onUploadAttachment;
-    const tocButton = el('button', { class: 'editor-upload', type: 'button', title: '笔记目录' }, '目录');
-    const infoButton = el('button', { class: 'editor-upload', type: 'button', title: '笔记信息' }, '信息');
-    const saveButton = el('button', { class: 'editor-upload', type: 'button', title: '保存（Ctrl/⌘+S）' }, '保存');
-    const historyButton = el('button', { class: 'editor-upload', type: 'button' }, '历史');
+    const tocButton = iconButton('toc', '笔记目录', { className: 'icon-button small editor-upload', size: 15 });
+    const infoButton = iconButton('info', '笔记信息', { className: 'icon-button small editor-upload', size: 15 });
+    const saveButton = iconButton('save', '保存（Ctrl/⌘+S）', { className: 'icon-button small editor-upload', size: 15 });
+    const historyButton = iconButton('history', '历史版本', { className: 'icon-button small editor-upload', size: 15 });
     historyButton.disabled = !callbacks.onHistory;
-    const shareButton = el('button', { class: 'editor-upload', type: 'button' }, '分享');
+    const shareButton = iconButton('share', '分享笔记', { className: 'icon-button small editor-upload', size: 15 });
     shareButton.disabled = !callbacks.onShare;
     const typeGroup = el('div', { class: 'editor-type-group', role: 'group', 'aria-label': '编辑器类型' });
     const typeButtons = new Map<NoteContentType, HTMLButtonElement>();

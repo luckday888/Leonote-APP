@@ -2,6 +2,7 @@
 
 import { el } from '../core/dom';
 import { onSyncStatus, type Unsubscribe } from '../core/events';
+import { icon } from './icons';
 import type { SyncState, SyncStatus } from '../ipc/sync';
 
 export interface SyncStatusBadgeOptions {
@@ -27,28 +28,30 @@ const STATE_LABELS: Record<SyncState, string> = {
 
 /** 顶栏同步状态组件；destroy 会退订 Tauri 事件并移除节点 */
 export class SyncStatusBadge {
-  readonly element: HTMLElement;
+  readonly element: HTMLButtonElement;
 
   private readonly badge: HTMLElement;
   private readonly stateLabel: HTMLElement;
   private readonly lastSync: HTMLTimeElement;
   private readonly pending: HTMLElement;
   private readonly error: HTMLElement;
-  private readonly syncButton: HTMLButtonElement;
   private readonly unlisten: Unsubscribe;
   private status: SyncStatus;
   private syncing = false;
   private destroyed = false;
-
   constructor(private readonly options: SyncStatusBadgeOptions) {
     this.status = options.initialStatus ?? DEFAULT_STATUS;
-    this.element = el('div', { class: 'sync-status', 'data-state': this.status.state });
-    this.badge = el('span', {
+    this.element = el('button', {
+      class: 'sync-status',
+      'data-state': this.status.state,
+      type: 'button',
+      'aria-label': '立即同步',
+    });    this.badge = el('span', {
       class: 'sync-status-badge',
       role: 'status',
       'aria-live': 'polite',
     });
-    this.stateLabel = el('span', { class: 'sync-status-state' });
+    this.stateLabel = el('span', { class: 'sync-status-state sync-label' });
     this.badge.append(
       el('span', { class: 'sync-status-dot', 'aria-hidden': 'true' }),
       this.stateLabel,
@@ -59,15 +62,11 @@ export class SyncStatusBadge {
     this.pending = el('span', { class: 'sync-status-pending' });
     meta.append(this.lastSync, this.pending);
 
-    this.syncButton = el('button', {
-      class: 'sync-status-now',
-      type: 'button',
-      'aria-label': '立即同步',
-    }, '立即同步');
     this.error = el('span', { class: 'sync-status-error', role: 'alert' });
-    this.element.append(this.badge, meta, this.syncButton, this.error);
+    this.element.append(this.badge, meta, this.error);
+    this.element.appendChild(icon('cloud', 17));
 
-    this.syncButton.addEventListener('click', () => {
+    this.element.addEventListener('click', () => {
       void this.runSync();
     });
     this.unlisten = onSyncStatus((status) => this.update(status), options.onError);
@@ -137,8 +136,13 @@ export class SyncStatusBadge {
     this.pending.hidden = this.status.pending_outbound === 0;
     this.error.textContent = errorMessage ?? '';
     this.error.hidden = !errorMessage;
-    this.syncButton.disabled = this.syncing || state === 'pulling' || state === 'pushing';
-    this.syncButton.textContent = this.syncing ? '同步中…' : '立即同步';
+    this.element.disabled = this.syncing || state === 'pulling' || state === 'pushing';
+    this.element.classList.toggle('syncing', this.syncing);
+    this.stateLabel.textContent = this.syncing
+      ? '同步中…'
+      : this.status.last_sync_at
+        ? `已同步 · ${formatLastSync(this.status.last_sync_at)}`
+        : STATE_LABELS[state];
   }
 }
 
