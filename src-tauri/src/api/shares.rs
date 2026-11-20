@@ -101,19 +101,41 @@ impl ApiClient {
 
     /// 创建链接或指定用户分享
     pub async fn share_create(&self, input: &CreateShare) -> Result<Share, ClientError> {
-        self.post(
-            "/shares",
-            &serde_json::json!({
-                "target_type": input.target_type,
-                "target_pid": input.target_pid,
-                "share_type": input.share_type,
-                "password": input.password,
-                "expires_at": input.expires_at,
-                "to_email": input.to_email,
-                "permission": input.permission,
-            }),
-        )
-        .await
+        let mut share: Share = self
+            .post(
+                "/shares",
+                &serde_json::json!({
+                    "target_type": input.target_type,
+                    "target_pid": input.target_pid,
+                    "share_type": input.share_type,
+                    "password": input.password,
+                    "expires_at": input.expires_at,
+                    "to_email": input.to_email,
+                    "permission": input.permission,
+                }),
+            )
+            .await?;
+        // 服务端创建接口只返回 PID、URL、密码标记和过期时间，缺状态与类型。
+        // 客户端按完整分享记录渲染列表，这里用请求参数补齐缺失字段。
+        if share.target_type.is_empty() {
+            share.target_type = input.target_type.clone();
+        }
+        if share.target_pid.is_empty() {
+            share.target_pid = input.target_pid.clone();
+        }
+        if share.share_type.is_empty() {
+            share.share_type = input.share_type.clone();
+        }
+        if share.to_email.is_none() {
+            share.to_email = input.to_email.clone();
+        }
+        if share.permission.is_empty() {
+            share.permission = input.permission.clone().unwrap_or_else(|| "read".to_string());
+        }
+        if share.status.is_empty() {
+            share.status = "active".to_string();
+        }
+        Ok(share)
     }
 
     /// 更新分享权限、过期或密码
