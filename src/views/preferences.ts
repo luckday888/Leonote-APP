@@ -2,6 +2,9 @@
 
 import { clear, el } from '../core/dom';
 import { errorText } from '../core/messages';
+import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { icon } from '../components/icons';
+import { navigate } from '../router';
 import type { ClientError } from '../ipc/client';
 import {
   preferencesGet,
@@ -35,7 +38,12 @@ export interface PreferencesOptions {
   onError?(error: ClientError): void;
   /** 首次读取本地缓存后是否尝试在线刷新，默认 false。 */
   refreshOnline?: boolean;
+  /** 展示的偏好分组，默认展示全部。 */
+  section?: PreferenceSection;
 }
+
+/** 偏好分组：通用 / 编辑器 */
+export type PreferenceSection = 'general' | 'editor';
 
 export interface PreferencesView {
   /** 当前完整 DTO 的副本，包含未在表单中编辑的 last_notebook_pid。 */
@@ -69,18 +77,26 @@ export async function renderPreferences(
   clear(root);
   const page = el('section', { class: 'preferences-view', 'aria-label': '个人偏好' });
   const heading = el('div', { class: 'preferences-heading' });
+  const preferenceSection = options.section ?? 'general';
+  const isEditor = preferenceSection === 'editor';
   heading.append(
-    el('h1', {}, '个人偏好'),
+    el('h1', {}, isEditor ? '编辑器偏好' : '通用偏好'),
     el('p', { class: 'muted' }, '设置立即在本机生效，并通过后台同步到其他设备。'),
   );
   const form = el('form', { class: 'preferences-form' });
   const fieldset = el('fieldset', { class: 'preferences-fields' });
+  // 编辑器相关字段单独成组，通用偏好页不展示
+  const editorFieldset = el('fieldset', { class: 'preferences-fields preferences-editor-fields' });
+  const showEditor = preferenceSection === 'editor';
+  const showGeneral = !showEditor;
+  fieldset.hidden = !showGeneral;
+  editorFieldset.hidden = !showEditor;
 
   const defaultEditor = selectInput('preferences-default-editor', [
     ['html', '富文本'],
     ['markdown', 'Markdown'],
   ]);
-  fieldset.appendChild(fieldRow('默认编辑器', '新建笔记时使用的编辑器。', defaultEditor));
+  editorFieldset.appendChild(fieldRow('默认编辑器', '新建笔记时使用的编辑器。', defaultEditor));
 
   const theme = selectInput('preferences-theme', [
     ['system', '跟随系统'],
@@ -120,14 +136,14 @@ export async function renderPreferences(
     id: 'preferences-markdown-preview',
     type: 'checkbox',
   });
-  fieldset.appendChild(fieldRow(
+  editorFieldset.appendChild(fieldRow(
     'Markdown 实时预览',
     '开启后 Markdown 编辑器使用原文与预览双栏布局。',
     markdownPreview,
   ));
 
   const toolbarSection = el('section', { class: 'preferences-toolbar-settings' });
-  const toolbarHeading = el('div', { class: 'preferences-field-heading' });
+  const toolbarHeading = el('div', { class: 'preferences-toolbar-heading' });
   toolbarHeading.append(
     el('h2', {}, '富文本工具栏'),
     el('p', { class: 'muted' }, '设置图标大小和有序按钮清单；留空按钮清单可清空工具栏。'),
@@ -157,16 +173,57 @@ export async function renderPreferences(
   );
   const resetToolbar = el('button', { type: 'button', class: 'secondary' }, '恢复默认工具栏');
   toolbarSection.append(toolbarHeading, iconRow, toolbarItems, toolbarHint, toolbarNames, resetToolbar);
-  fieldset.appendChild(toolbarSection);
+  editorFieldset.appendChild(toolbarSection);
 
   const errorBox = el('div', { class: 'error preferences-error', role: 'alert' });
   const status = el('div', { class: 'status preferences-status', role: 'status' }, '修改后自动保存');
-  const saveButton = el('button', { type: 'submit', class: 'primary' }, '保存设置');
-  const refreshButton = el('button', { type: 'button', class: 'secondary' }, '从服务器刷新');
+  const saveButton = el('button', { type: 'submit', class: 'button button-primary' }, '保存设置');
+  const refreshButton = el('button', { type: 'button', class: 'button button-secondary' }, '从服务器刷新');
   const actions = el('div', { class: 'preferences-actions' });
   actions.append(saveButton, refreshButton, status);
-  form.append(fieldset, errorBox, actions);
-  page.append(heading, form);
+  form.append(fieldset, editorFieldset, errorBox, actions);
+
+  // 二级导航：偏好分组，与管理后台保持同一种导航形态
+  const nav = el('aside', { class: 'app-secondary-nav', 'aria-label': '设置导航' });
+  const navSection = el('section', { class: 'nav-section' });
+  navSection.appendChild(el('div', { class: 'nav-section-head' }, '个人偏好'));
+  const navItem = (label: string, active: boolean, path?: string, iconName?: string): HTMLElement => {
+    const item = el('button', { class: `nav-item${active ? ' active' : ''}`, type: 'button' });
+    if (iconName) item.appendChild(icon(iconName, 17));
+    item.appendChild(el('span', { class: 'nav-item-label' }, label));
+    if (path) {
+      item.addEventListener('click', () => navigate(path));
+    } else {
+      item.addEventListener('click', () => {
+        item.scrollIntoView({ block: 'start' });
+      });
+    }
+    return item;
+  };
+  navSection.append(
+    navItem('通用偏好', preferenceSection === 'general', '/preferences', 'settings'),
+    navItem('编辑器偏好', preferenceSection === 'editor', '/preferences-editor', 'edit'),
+    navItem('桌面与同步', false, '/desktop', 'monitor'),
+  );
+  nav.appendChild(navSection);
+  const navAccount = el('section', { class: 'nav-section' });
+  navAccount.appendChild(el('div', { class: 'nav-section-head' }, '账号'));
+  navAccount.appendChild(navItem('账号与安全', false, '/account', 'shield'));
+  nav.appendChild(navAccount);
+
+  const shell = createAppShell({
+    active: 'preferences',
+    title: isEditor ? '编辑器偏好' : '通用偏好',
+    subtitle: '通用 · 编辑器 · 桌面与同步',
+    nav,
+    mainClass: 'app-main-subtle',
+    onNavigate: (path) => navigate(path),
+    userMenuItems: sharedUserMenuItems(),
+  });
+  const container = el('div', { class: 'page-container' });
+  container.append(heading, form);
+  shell.main.appendChild(container);
+  page.appendChild(shell.element);
   root.appendChild(page);
 
   let destroyed = false;
@@ -346,12 +403,14 @@ function selectInput(id: string, options: readonly (readonly [string, string])[]
 }
 
 function fieldRow(label: string, hint: string, control: HTMLElement): HTMLElement {
-  const row = el('div', { class: 'preferences-field' });
+  const row = el('div', { class: 'setting-row' });
+  const main = el('div', { class: 'setting-row-main' });
   const labelElement = el('label', { for: control.id }, label);
   const description = el('p', { class: 'muted' }, hint);
-  const heading = el('div', { class: 'preferences-field-heading' });
-  heading.append(labelElement, description);
-  row.append(heading, control);
+  main.append(labelElement, description);
+  const wrapper = el('div', { class: 'setting-row-control' });
+  wrapper.appendChild(control);
+  row.append(main, wrapper);
   return row;
 }
 

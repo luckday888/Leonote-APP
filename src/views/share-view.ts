@@ -283,11 +283,11 @@ export function renderShareView(
 
 function topbar(): HTMLElement {
   const header = el('header', { class: 'share-view-topbar' });
-  header.append(
-    el('strong', {}, 'Leonote'),
-    el('span', { class: 'share-readonly-badge' }, '链接分享 · 只读'),
-  );
-  const print = el('button', { type: 'button', class: 'share-print-button' }, '打印 / 另存 PDF');
+  const brand = el('div', { class: 'share-brand' });
+  brand.appendChild(el('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'L'));
+  brand.appendChild(el('span', {}, 'Leonote'));
+  header.append(brand, el('span', { class: 'badge badge-accent share-readonly-badge' }, '链接分享 · 只读'));
+  const print = el('button', { type: 'button', class: 'button button-secondary share-print-button' }, '打印 / 另存 PDF');
   print.addEventListener('click', () => window.print());
   header.appendChild(print);
   return header;

@@ -4,6 +4,9 @@ import { clear, el } from '../core/dom';
 import { openConfirm } from '../components/modal';
 import { toast } from '../components/toast';
 import { drawQRCode } from '../components/qr';
+import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { icon } from '../components/icons';
+import { navigate } from '../router';
 import {
   accountProfile,
   accountUpdateUsername,
@@ -38,13 +41,44 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
   let profile: AccountProfile | null = null;
 
   const page = el('div', { class: 'settings-page account-page' });
-  const header = el('header', { class: 'settings-header' });
-  const back = el('button', { type: 'button' }, '← 返回工作台');
-  back.addEventListener('click', options.onBack);
-  header.append(back, el('h1', {}, '账号与安全'));
   const errorBox = el('p', { class: 'error settings-error', role: 'alert' });
   const content = el('div', { class: 'settings-content' });
-  page.append(header, errorBox, content);
+
+  // 二级导航：账号与安全是独立入口，偏好分组保持可达
+  const nav = el('aside', { class: 'app-secondary-nav', 'aria-label': '设置导航' });
+  const navPref = el('section', { class: 'nav-section' });
+  navPref.appendChild(el('div', { class: 'nav-section-head' }, '个人偏好'));
+  const navItem = (label: string, active: boolean, path: string, iconName: string): HTMLElement => {
+    const item = el('button', { class: `nav-item${active ? ' active' : ''}`, type: 'button' });
+    item.appendChild(icon(iconName, 17));
+    item.appendChild(el('span', { class: 'nav-item-label' }, label));
+    item.addEventListener('click', () => navigate(path));
+    return item;
+  };
+  navPref.append(
+    navItem('通用偏好', false, '/preferences', 'settings'),
+    navItem('编辑器偏好', false, '/preferences-editor', 'edit'),
+    navItem('桌面与同步', false, '/desktop', 'monitor'),
+  );
+  nav.appendChild(navPref);
+  const navAccount = el('section', { class: 'nav-section' });
+  navAccount.appendChild(el('div', { class: 'nav-section-head' }, '账号'));
+  navAccount.appendChild(navItem('账号与安全', true, '/account', 'shield'));
+  nav.appendChild(navAccount);
+
+  const shell = createAppShell({
+    active: 'account',
+    title: '账号与安全',
+    subtitle: '资料 · 邮箱 · 密码 · 双重验证 · 设备',
+    nav,
+    mainClass: 'app-main-subtle',
+    onNavigate: (path) => navigate(path),
+    userMenuItems: sharedUserMenuItems(),
+  });
+  const container = el('div', { class: 'page-container' });
+  container.append(errorBox, content);
+  shell.main.appendChild(container);
+  page.appendChild(shell.element);
   root.appendChild(page);
 
   const showError = (error: unknown): void => {

@@ -8,6 +8,9 @@ import { renderAdminSettings } from '../components/admin-settings';
 import { renderAdminAudit } from '../components/admin-audit';
 import { renderAdminTags } from '../components/admin-tags';
 import { createAdminStyles, describeAdminError } from '../components/admin-ui';
+import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { icon } from '../components/icons';
+import { navigate } from '../router';
 
 export type AdminTab = 'users' | 'settings' | 'audit' | 'tags';
 
@@ -20,21 +23,19 @@ export interface AdminViewOptions {
   onReloginRequired?: () => void;
 }
 
-const ADMIN_TABS: Array<{ id: AdminTab; label: string }> = [
-  { id: 'users', label: '用户管理' },
-  { id: 'settings', label: '站点设置' },
-  { id: 'audit', label: '审计日志' },
-  { id: 'tags', label: '标签管理' },
+const ADMIN_TABS: Array<{ id: AdminTab; label: string; icon: string }> = [
+  { id: 'users', label: '用户管理', icon: 'users' },
+  { id: 'settings', label: '站点设置', icon: 'settings' },
+  { id: 'tags', label: '标签管理', icon: 'tag' },
+  { id: 'audit', label: '审计日志', icon: 'history' },
 ];
 
 export function renderAdmin(root: HTMLElement, options: AdminViewOptions = {}): () => void {
   clear(root);
   const style = createAdminStyles();
   const app = el('div', { class: 'admin-app' });
-  const shell = el('div', { class: 'admin-shell' });
   const loading = el('div', { class: 'admin-empty' }, '正在校验管理员权限…');
-  shell.appendChild(loading);
-  app.appendChild(shell);
+  app.appendChild(loading);
   root.append(style, app);
 
   let disposed = false;
@@ -60,7 +61,7 @@ export function renderAdmin(root: HTMLElement, options: AdminViewOptions = {}): 
       renderConsole(actor);
     } catch (error) {
       if (disposed || requestSequence !== sequence) return;
-      clear(shell);
+      clear(app);
       const denied = el('section', { class: 'admin-card' });
       denied.append(
         el('h1', {}, '无法进入管理后台'),
@@ -69,47 +70,51 @@ export function renderAdmin(root: HTMLElement, options: AdminViewOptions = {}): 
       const back = el('button', { type: 'button' }, '返回工作台');
       back.addEventListener('click', exit);
       denied.appendChild(back);
-      shell.appendChild(denied);
+      app.appendChild(denied);
     }
   }
 
   function renderConsole(actor: AdminActor): void {
-    clear(shell);
-    const header = el('header', { class: 'admin-header' });
-    const title = el('div');
-    title.append(
-      el('h1', {}, '管理后台'),
-      el('div', { class: 'muted' }, `${actor.username} · ${actor.email}`),
-    );
-    const spacer = el('div', { class: 'admin-spacer' });
-    const back = el('button', { type: 'button' }, '返回工作台');
-    back.addEventListener('click', exit);
-    header.append(title, spacer, back);
+    clear(app);
 
-    const tabs = el('nav', { class: 'admin-tabs', 'aria-label': '管理后台功能' });
-    const content = el('div');
-    const buttons = new Map<AdminTab, HTMLButtonElement>();
+    // 二级导航：后台四个分区固定顺序，与个人偏好共用同款导航
+    const nav = el('aside', { class: 'app-secondary-nav', 'aria-label': '管理后台导航' });
+    const navSection = el('section', { class: 'nav-section' });
+    navSection.appendChild(el('div', { class: 'nav-section-head' }, '管理后台'));
+    const navItems = new Map<AdminTab, HTMLElement>();
     for (const tab of ADMIN_TABS) {
-      const button = el('button', {
-        type: 'button',
-        class: 'admin-tab',
-        'aria-label': tab.label,
-      }, tab.label);
-      button.addEventListener('click', () => activate(tab.id));
-      buttons.set(tab.id, button);
-      tabs.appendChild(button);
+      const item = el('button', { class: 'nav-item', type: 'button' });
+      item.appendChild(icon(tab.icon, 17));
+      item.appendChild(el('span', { class: 'nav-item-label' }, tab.label));
+      item.addEventListener('click', () => activate(tab.id));
+      navItems.set(tab.id, item);
+      navSection.appendChild(item);
     }
-    shell.append(header, tabs, content);
+    nav.appendChild(navSection);
+
+    const content = el('div', { class: 'admin-content' });
+    const shell = createAppShell({
+      active: 'admin',
+      title: '管理后台',
+      subtitle: `${actor.username} · ${actor.email}`,
+      nav,
+      mainClass: 'app-main-subtle',
+      onNavigate: (path) => navigate(path),
+      userMenuItems: sharedUserMenuItems(),
+    });
+    shell.main.appendChild(content);
+    app.appendChild(shell.element);
 
     function activate(tab: AdminTab): void {
       if (disposed) return;
       activeCleanup?.();
       activeCleanup = undefined;
       activeTab = tab;
-      for (const [id, button] of buttons) {
+      for (const [id, item] of navItems) {
         const selected = id === tab;
-        button.classList.toggle('is-active', selected);
-        button.setAttribute('aria-current', selected ? 'page' : 'false');
+        item.classList.toggle('active', selected);
+        if (selected) item.setAttribute('aria-current', 'page');
+        else item.removeAttribute('aria-current');
       }
       clear(content);
       if (tab === 'users') {

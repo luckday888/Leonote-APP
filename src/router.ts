@@ -11,6 +11,7 @@ import { renderMindmaps } from './views/mindmaps';
 import { renderAdmin } from './views/admin';
 import { renderShareView } from './views/share-view';
 import { renderImport } from './views/import';
+import { renderDesktop } from './views/desktop';
 import { notebookTree } from './ipc/notebooks';
 import { setTheme } from './core/theme';
 import { clear, el } from './core/dom';
@@ -46,7 +47,17 @@ function render(): void {
     ?? (path.startsWith('/s/') ? routes.get('/share') : undefined)
     ?? routes.get('/');
   viewCleanup?.();
-  viewCleanup = handler ? (handler() ?? undefined) : undefined;
+  viewCleanup = undefined;
+  try {
+    viewCleanup = handler ? (handler() ?? undefined) : undefined;
+  } catch (error) {
+    // 视图渲染失败时保留错误信息，避免白屏且无提示
+    clear(root);
+    const message = el('p', { class: 'error settings-error' },
+      error instanceof Error ? `页面加载失败：${error.message}` : '页面加载失败');
+    root.appendChild(message);
+    console.error('路由渲染失败', error);
+  }
 }
 
 /** 初始化路由并渲染初始视图 */
@@ -88,7 +99,10 @@ export function initRouter(session: SessionInfo): void {
     });
   });
 
-  register('/preferences', () => {
+  register('/preferences', () => registerPreferences('general'));
+  register('/preferences-editor', () => registerPreferences('editor'));
+
+  function registerPreferences(section: 'general' | 'editor'): (() => void) | undefined {
     if (!currentSession.logged_in) {
       renderLogin(root, currentSession);
       return;
@@ -102,6 +116,7 @@ export function initRouter(session: SessionInfo): void {
           .filter((notebook) => notebook.shared_role === 'none' && !notebook.deleted_at)
           .map((notebook) => ({ pid: notebook.pid, title: notebook.title })),
         refreshOnline: true,
+        section,
         onChange: (preferences) => setTheme(preferences.theme),
         onError: () => undefined,
       });
@@ -110,24 +125,25 @@ export function initRouter(session: SessionInfo): void {
         return;
       }
       cleanup = () => view.destroy();
-      const header = el('header', { class: 'settings-header' });
-      const back = el('button', { type: 'button' }, '← 返回工作台');
-      back.addEventListener('click', () => navigate('/'));
-      header.appendChild(back);
-      root.querySelector('.preferences-view')?.prepend(header);
     })().catch((error: unknown) => {
       if (cancelled) return;
       clear(root);
       const message = el('p', { class: 'error settings-error' },
         error instanceof Error ? error.message : '个人偏好加载失败');
-      const back = el('button', { type: 'button' }, '返回工作台');
-      back.addEventListener('click', () => navigate('/'));
-      root.append(back, message);
+      root.appendChild(message);
     });
     return () => {
       cancelled = true;
       cleanup?.();
     };
+  }
+
+  register('/desktop', () => {
+    if (!currentSession.logged_in) {
+      renderLogin(root, currentSession);
+      return;
+    }
+    return renderDesktop(root, { onError: () => undefined });
   });
 
   register('/todos', () => {
@@ -136,7 +152,6 @@ export function initRouter(session: SessionInfo): void {
       return;
     }
     const cleanup = renderTodos(root, { onError: () => undefined });
-    prependBack(root, '.todo-page');
     return cleanup;
   });
 
@@ -146,7 +161,6 @@ export function initRouter(session: SessionInfo): void {
       return;
     }
     return renderMindmaps(root, {
-      onExit: () => navigate('/'),
       onError: () => undefined,
     });
   });
@@ -159,13 +173,10 @@ export function initRouter(session: SessionInfo): void {
     if (!currentSession.user?.is_admin) {
       clear(root);
       const message = el('p', { class: 'error settings-error' }, '当前账号没有管理后台权限');
-      const back = el('button', { type: 'button' }, '返回工作台');
-      back.addEventListener('click', () => navigate('/'));
-      root.append(back, message);
+      root.appendChild(message);
       return;
     }
     return renderAdmin(root, {
-      onExit: () => navigate('/'),
       onReloginRequired: () => {
         window.location.hash = '/';
         setSession({ logged_in: false, server_url: currentSession.server_url, user: null });
@@ -185,7 +196,6 @@ export function initRouter(session: SessionInfo): void {
       return;
     }
     renderImport(root, { onComplete: () => undefined });
-    prependBack(root, '.import-view');
   });
 
   // 监听 hash 变化
@@ -212,14 +222,4 @@ export function navigate(path: string): void {
 /** 获取当前会话 */
 export function getSession(): SessionInfo {
   return currentSession;
-}
-
-function prependBack(root: HTMLElement, selector: string): void {
-  const page = root.querySelector(selector);
-  if (!page) return;
-  const header = el('header', { class: 'settings-header module-back-header' });
-  const back = el('button', { type: 'button' }, '← 返回工作台');
-  back.addEventListener('click', () => navigate('/'));
-  header.appendChild(back);
-  page.prepend(header);
 }

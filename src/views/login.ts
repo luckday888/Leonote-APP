@@ -18,6 +18,7 @@ import { errorText } from '../core/messages';
 import { el, clear } from '../core/dom';
 import { setTheme } from '../core/theme';
 import { openConfirm } from '../components/modal';
+import { icon } from '../components/icons';
 
 /** 表单字段标签 */
 function field(label: string, input: HTMLElement): HTMLElement {
@@ -43,14 +44,16 @@ export function renderLogin(root: HTMLElement, session: SessionInfo): void {
   clear(root);
 
   const card = el('div', { class: 'auth auth-page' });
-  const main = el('main', { class: 'auth-main' });
-  const box = el('div', { class: 'auth-card' });
-  const heading = el('h1', {}, session.server_url ? '欢迎回来' : '连接 Leonote');
-  const subtitle = el('p', { class: 'auth-sub' }, session.server_url
+  const main = el('main', { class: 'auth-form-pane' });
+  const box = el('div', { class: 'auth-box' });
+  const heading = el('h2', {}, session.server_url ? '欢迎回来' : '连接 Leonote');
+  const subtitle = el('p', {}, session.server_url
     ? '登录你的 Leonote 账号继续记录'
     : `服务器：${session.server_url || '未配置'}`);
 
-  box.append(heading, subtitle);
+  const header = el('div', { class: 'auth-box-header' });
+  header.append(heading, subtitle);
+  box.appendChild(header);
   main.append(authThemeControls(), box);
   card.append(authAside(), main);
 
@@ -107,35 +110,46 @@ export function renderLogin(root: HTMLElement, session: SessionInfo): void {
   root.appendChild(card);
 }
 
-/** 登录页品牌区只承载产品信息，不包含任何模拟操作。 */
+/** 登录页品牌侧栏：只承载产品信息与卖点，不包含任何模拟操作。 */
 function authAside(): HTMLElement {
-  const aside = el('aside', { class: 'auth-aside' });
-  const brand = el('div', { class: 'brand' });
-  brand.append(el('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'L'), 'Leonote 云笔记');
-  const message = el('div');
-  message.append(el('h2', {}, '把知识，整理成可信的第二大脑。'));
-  const points = el('div', { class: 'aside-points' });
+  const aside = el('aside', { class: 'auth-brand-pane' });
+  const brand = el('div', { class: 'auth-brand' });
+  brand.appendChild(el('span', { class: 'brand-mark', 'aria-hidden': 'true' }, 'L'));
+  brand.appendChild(el('span', {}, 'Leonote'));
+  aside.appendChild(brand);
+
+  const copy = el('div', { class: 'auth-brand-copy' });
+  const badge = el('div', { class: 'badge' }, '自托管 · 本地优先');
+  const title = el('h1', {}, '把知识，整理成可信的第二大脑。');
+  const desc = el('p', {}, '笔记本、笔记与标签三级组织，配合本地优先的增量同步，让内容始终停留在你的设备上。');
+  const features = el('ul', { class: 'auth-feature-list' });
   for (const text of [
     '笔记本 / 笔记 / 标签三级组织，层级清晰',
     '富文本白名单净化、可吊销令牌，安全基线内置',
     '本地优先、多端增量同步，冲突不丢数据',
   ]) {
-    points.appendChild(el('div', { class: 'aside-point' }, text));
+    const item = el('li');
+    item.appendChild(icon('check', 16));
+    item.appendChild(el('span', {}, text));
+    features.appendChild(item);
   }
-  message.appendChild(points);
-  aside.append(brand, message, el('div', { class: 'auth-aside-foot' }, '自托管部署 · 数据始终在你自己的服务器上'));
+  copy.append(badge, title, desc, features);
+  aside.appendChild(copy);
+  aside.appendChild(el('div', { class: 'auth-brand-footer' }, '数据始终在你自己的服务器上'));
+  aside.appendChild(el('div', { class: 'auth-decoration' }));
   return aside;
 }
 
 function authThemeControls(): HTMLElement {
-  const controls = el('div', { class: 'auth-theme-controls', role: 'group', 'aria-label': '界面主题' });
+  const controls = el('div', { class: 'auth-theme', role: 'group', 'aria-label': '界面主题' });
   for (const [theme, label] of [['light', '浅色主题'], ['dark', '深色主题']] as const) {
     const button = el('button', {
-      class: 'topbar-icon-btn',
+      class: 'icon-button',
       type: 'button',
       title: label,
       'aria-label': label,
-    }, theme === 'light' ? '浅色' : '深色');
+    });
+    button.appendChild(icon(theme === 'light' ? 'sun' : 'moon', 18));
     button.addEventListener('click', () => setTheme(theme));
     controls.appendChild(button);
   }

@@ -1,58 +1,158 @@
-/* 认证类页面样式：服务器配置、登录注册（C1 阶段仅有服务器配置） */
+/* 认证页：墨黑品牌侧栏 + 暖纸白表单区，登录 / 注册 / 找回密码 / 服务器配置 */
 
-/* 居中卡片布局 */
-.server-config,
-.auth {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-app);
-  padding: var(--space-5);
-}
-
-.server-config h1 {
-  font-size: 28px;
-  letter-spacing: -0.5px;
-}
-
-.server-config-form,
-.auth-form {
-  width: 100%;
-  max-width: 360px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.server-config-form input {
-  width: 100%;
-}
-
-/* ---- C1-5 登录页 ---- */
-
-.auth-card {
-  width: 100%;
-  max-width: 400px;
+.auth-page {
+  display: grid;
+  grid-template-columns: minmax(340px, .9fr) minmax(500px, 1.1fr);
+  height: 100dvh;
+  min-height: 100dvh;
+  overflow-y: auto;
   background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  padding: var(--space-5);
 }
 
-.auth-card h1 {
-  font-size: 26px;
-  letter-spacing: -0.5px;
-  margin: 0 0 var(--space-2);
+.auth-brand-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 38px 48px;
+  overflow: hidden;
+  background: var(--rail-bg);
+  color: #f0f1eb;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.auth-brand-copy {
+  position: relative;
+  z-index: 1;
+  max-width: 450px;
+  margin: auto 0;
+  padding: 60px 0;
+}
+
+.auth-brand-copy .badge {
+  display: inline-flex;
+  margin-bottom: 24px;
+  background: #34372f;
+  color: #e3b85f;
+}
+
+.auth-brand-copy h1 {
+  margin: 0 0 24px;
+  font-size: clamp(36px, 4.5vw, 60px);
+  font-weight: 550;
+  letter-spacing: -.05em;
+}
+
+.auth-brand-copy > p {
+  max-width: 400px;
+  color: #bbc1b5;
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.auth-feature-list {
+  display: grid;
+  gap: 16px;
+  margin: 36px 0 0;
+  list-style: none;
+}
+
+.auth-feature-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #d7dcd1;
+}
+
+.auth-feature-list svg {
+  color: #e3b85f;
+}
+
+.auth-brand-footer {
+  position: relative;
+  z-index: 1;
+  color: #9ea697;
+  font-size: 12px;
+}
+
+.auth-decoration {
+  position: absolute;
+  right: -110px;
+  bottom: -100px;
+  width: 380px;
+  height: 380px;
+  border: 1px solid #454a3e;
+  border-radius: 50%;
+  opacity: .65;
+}
+
+.auth-decoration::before,
+.auth-decoration::after {
+  content: "";
+  position: absolute;
+  border: 1px solid #454a3e;
+  border-radius: 50%;
+}
+
+.auth-decoration::before {
+  inset: 48px;
+}
+
+.auth-decoration::after {
+  inset: 104px;
+  background: #e3b85f;
+  border: 0;
+  opacity: .8;
+}
+
+.auth-form-pane {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: 64px 40px;
+  background: var(--bg-surface);
+}
+
+.auth-theme {
+  position: absolute;
+  top: 22px;
+  right: 24px;
+  display: flex;
+  gap: 4px;
+}
+
+.auth-box {
+  width: min(100%, 420px);
+}
+
+.auth-box-header {
+  margin-bottom: 30px;
+}
+
+.auth-box h2 {
+  margin: 0 0 10px;
+  font-size: 28px;
+  letter-spacing: -.035em;
+}
+
+.auth-box-header p {
+  color: var(--text-muted);
+  font-size: 14px;
 }
 
 /* Tab 栏 */
 .auth-tabs {
   display: flex;
   gap: var(--space-2);
-  margin: var(--space-4) 0;
+  margin-bottom: var(--space-5);
   border-bottom: 1px solid var(--border);
 }
 
@@ -68,35 +168,44 @@
 }
 
 .auth-tab:hover {
-  color: var(--text);
+  color: var(--text-primary);
 }
 
 .auth-tab.active {
-  color: var(--c-primary);
-  border-bottom-color: var(--c-primary);
-  font-weight: 500;
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
 }
 
-/* 字段 */
-.field {
+/* 表单 */
+.auth-form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 18px;
 }
 
-.field-label {
-  font-size: 13px;
-  color: var(--text-subtle);
+.auth-form .input {
+  min-height: 44px;
 }
 
-.field-error {
-  color: var(--c-danger);
+.auth-form .field {
+  gap: 7px;
+}
+
+.auth-form .field-label {
+  color: var(--text-primary);
   font-size: 13px;
+  font-weight: 600;
+}
+
+.auth-form .field-error {
+  color: var(--danger);
+  font-size: 12px;
   min-height: 1em;
 }
 
-.status {
-  color: var(--c-success);
+.auth-form .status {
+  color: var(--success);
   font-size: 13px;
   min-height: 1em;
 }
@@ -117,4 +226,46 @@
 
 .captcha-row input {
   flex: 1;
+}
+
+/* 服务器配置页 */
+.server-config {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-app);
+  padding: var(--space-5);
+}
+
+.server-config h1 {
+  font-size: 28px;
+  letter-spacing: -.5px;
+}
+
+.server-config-form {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.server-config-form input {
+  width: 100%;
+}
+
+@media (max-width: 860px) {
+  .auth-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auth-brand-pane {
+    display: none;
+  }
+
+  .auth-form-pane {
+    padding: 70px 24px 40px;
+  }
 }

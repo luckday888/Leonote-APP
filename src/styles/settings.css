@@ -2,9 +2,12 @@
 
 .settings-page {
   height: 100%;
-  overflow-y: auto;
-  padding: var(--space-5);
+  overflow: hidden;
   background: var(--bg-app);
+}
+
+.settings-page .app-shell {
+  height: 100%;
 }
 
 .settings-header {
@@ -32,10 +35,184 @@
   gap: var(--space-4);
 }
 
+/* 偏好页面容器 */
+.preferences-view {
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-app);
+}
+
+.preferences-view .app-shell {
+  height: 100%;
+}
+
+.preferences-heading {
+  margin-bottom: var(--space-6);
+}
+
+.preferences-heading h1 {
+  margin: 0 0 var(--space-2);
+  font-size: 24px;
+  letter-spacing: -.02em;
+}
+
+.preferences-form {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.preferences-fields {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.preferences-fields[hidden] {
+  display: none;
+}
+
+.preferences-field-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-height: 72px;
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.preferences-field-row:last-child {
+  border-bottom: 0;
+}
+
+.preferences-field-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.preferences-field-row-main label,
+.preferences-field-row-main strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.preferences-field-row-main p {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.preferences-field-row-control {
+  width: min(280px, 42%);
+  flex: 0 0 auto;
+}
+
+.preferences-field-row-control input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+}
+
+.preferences-toolbar-heading {
+  margin: 0;
+}
+
+.preferences-toolbar-heading h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.preferences-toolbar-heading p {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.preferences-toolbar-settings {
+  display: grid;
+  gap: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.preferences-inline-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: 13px;
+}
+
+.preferences-inline-field input[type="range"] {
+  flex: 1;
+}
+
+.preferences-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.preferences-toolbar-items {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.preferences-toolbar-names code {
+  display: block;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* 开关行 */
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-height: 72px;
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.setting-row:last-child {
+  border-bottom: 0;
+}
+
+.setting-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.setting-row-main label,
+.setting-row-main strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.setting-row-main p {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.setting-row-control {
+  width: min(280px, 42%);
+  flex: 0 0 auto;
+}
+
+.setting-row-control.toggle-control {
+  width: auto;
+}
+
 .settings-card {
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
 }
 
@@ -87,7 +264,7 @@
 .form-label {
   display: grid;
   gap: var(--space-1);
-  color: var(--text-subtle);
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
