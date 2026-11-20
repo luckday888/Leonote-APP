@@ -95,6 +95,18 @@ pub struct DownloadMindmapAttachmentRequest {
     pub destination: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct WriteMindmapExportRequest {
+    pub destination: String,
+    pub data_url: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct WriteMindmapExportResult {
+    pub bytes: usize,
+    pub destination: String,
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct DownloadMindmapAttachmentResult {
     pub bytes: u64,
@@ -738,6 +750,123 @@ pub async fn mindmap_attachment_download(
     })
 }
 
+/// 将编辑器生成的 dataURL 写入用户经原生保存框选择的绝对路径。
+#[tauri::command]
+pub fn mindmap_export_write(req: WriteMindmapExportRequest) -> Result<WriteMindmapExportResult, SerializableError> {
+    let destination = std::path::PathBuf::from(req.destination.trim());
+    if !destination.is_absolute() || destination.is_dir() {
+        return Err(SerializableError::new(
+            "VALIDATION_FAILED",
+            "导图导出路径必须是可写文件的绝对路径",
+        ));
+    }
+    let bytes = decode_export_data_url(&req.data_url)?;
+    std::fs::write(&destination, &bytes).map_err(|error| {
+        SerializableError::new("STORAGE", format!("写入导图导出文件失败：{error}"))
+    })?;
+    Ok(WriteMindmapExportResult {
+        bytes: bytes.len(),
+        destination: destination.to_string_lossy().into_owned(),
+    })
+}
+
+fn decode_export_data_url(input: &str) -> Result<Vec<u8>, SerializableError> {
+    if input.len() > 96 * 1024 * 1024 {
+        return Err(SerializableError::new("VALIDATION_FAILED", "导图导出内容不能超过 64MB"));
+    }
+    let (metadata, payload) = input.split_once(',').ok_or_else(|| {
+        SerializableError::new("VALIDATION_FAILED", "导图导出 dataURL 格式无效")
+    })?;
+    if !metadata.starts_with("data:") {
+        return Err(SerializableError::new("VALIDATION_FAILED", "导图导出内容不是 dataURL"));
+    }
+    let bytes = if metadata.to_ascii_lowercase().ends_with(";base64") {
+        decode_base64(payload)?
+    } else {
+        percent_decode(payload)?
+    };
+    if bytes.len() > 64 * 1024 * 1024 {
+        return Err(SerializableError::new("VALIDATION_FAILED", "导图导出内容不能超过 64MB"));
+    }
+    Ok(bytes)
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, SerializableError> {
+    let clean: Vec<u8> = input.bytes().filter(|byte| !byte.is_ascii_whitespace()).collect();
+    if clean.len() % 4 != 0 {
+        return Err(SerializableError::new("VALIDATION_FAILED", "Base64 导出内容长度无效"));
+    }
+    let mut output = Vec::with_capacity(clean.len() / 4 * 3);
+    let chunk_count = clean.len() / 4;
+    for (index, chunk) in clean.chunks_exact(4).enumerate() {
+        let last = index + 1 == chunk_count;
+        let pad = match (chunk[2], chunk[3]) {
+            (b'=', b'=') => 2,
+            (_, b'=') => 1,
+            (b'=', _) => return Err(SerializableError::new("VALIDATION_FAILED", "Base64 填充位置无效")),
+            _ => 0,
+        };
+        if pad > 0 && !last {
+            return Err(SerializableError::new("VALIDATION_FAILED", "Base64 填充只能出现在末尾"));
+        }
+        let mut values = [0u8; 4];
+        for (offset, byte) in chunk.iter().enumerate() {
+            if *byte == b'=' {
+                if offset < 2 {
+                    return Err(SerializableError::new("VALIDATION_FAILED", "Base64 填充位置无效"));
+                }
+                continue;
+            }
+            values[offset] = match *byte {
+                b'A'..=b'Z' => *byte - b'A',
+                b'a'..=b'z' => *byte - b'a' + 26,
+                b'0'..=b'9' => *byte - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => return Err(SerializableError::new("VALIDATION_FAILED", "Base64 字符无效")),
+            };
+        }
+        output.push((values[0] << 2) | (values[1] >> 4));
+        if pad < 2 {
+            output.push((values[1] << 4) | (values[2] >> 2));
+        }
+        if pad == 0 {
+            output.push((values[2] << 6) | values[3]);
+        }
+    }
+    Ok(output)
+}
+
+fn percent_decode(input: &str) -> Result<Vec<u8>, SerializableError> {
+    let raw = input.as_bytes();
+    let mut output = Vec::with_capacity(raw.len());
+    let mut index = 0;
+    while index < raw.len() {
+        if raw[index] != b'%' {
+            output.push(raw[index]);
+            index += 1;
+            continue;
+        }
+        if index + 2 >= raw.len() {
+            return Err(SerializableError::new("VALIDATION_FAILED", "导出内容转义不完整"));
+        }
+        let high = hex_value(raw[index + 1])?;
+        let low = hex_value(raw[index + 2])?;
+        output.push((high << 4) | low);
+        index += 3;
+    }
+    Ok(output)
+}
+
+fn hex_value(byte: u8) -> Result<u8, SerializableError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        _ => Err(SerializableError::new("VALIDATION_FAILED", "导出内容包含无效转义")),
+    }
+}
+
 fn folder_view(folder: MindmapFolderRecord) -> MindmapFolder {
     MindmapFolder {
         pid: folder.pid,
@@ -1013,4 +1142,28 @@ fn validate_pid(pid: &str) -> Result<(), SerializableError> {
         return Ok(());
     }
     Err(SerializableError::new("VALIDATION_FAILED", "对象标识无效"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_export_data_url;
+
+    #[test]
+    fn export_data_url_decodes_base64_and_percent_text() {
+        assert_eq!(
+            decode_export_data_url("data:text/plain;base64,Zm9vYmFy").unwrap(),
+            b"foobar"
+        );
+        assert_eq!(
+            decode_export_data_url("data:text/plain;charset=utf-8,%E4%B8%AD%E5%BF%83%0A100%25").unwrap(),
+            "中心\n100%".as_bytes()
+        );
+    }
+
+    #[test]
+    fn export_data_url_rejects_invalid_input() {
+        assert!(decode_export_data_url("https://example.com/a").is_err());
+        assert!(decode_export_data_url("data:text/plain;base64,abc").is_err());
+        assert!(decode_export_data_url("data:text/plain,%ZZ").is_err());
+    }
 }

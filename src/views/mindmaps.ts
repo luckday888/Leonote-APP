@@ -1,6 +1,7 @@
 // 思维导图独立视图：文件夹树、导图列表与编辑器均直接消费本地优先 IPC
 // 供工作台或独立路由挂载；返回的清理函数负责退订事件并销毁当前编辑器。
 
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { clear, el } from '../core/dom';
 import { onSyncEvent } from '../core/events';
 import { errorText } from '../core/messages';
@@ -11,6 +12,7 @@ import {
   mindmapAttachmentUpload,
   mindmapCreate,
   mindmapDelete,
+  mindmapExportWrite,
   mindmapFolderCreate,
   mindmapFolderDelete,
   mindmapFolderGet,
@@ -27,6 +29,8 @@ import {
 import { MindmapEditor } from '../components/mindmap-editor';
 import { openConfirm, openModal } from '../components/modal';
 import { toast } from '../components/toast';
+import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { navigate } from '../router';
 
 export interface MindmapsViewOptions {
   onError?(error: ClientError): void;
@@ -52,20 +56,12 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   const page = el('section', { class: 'mindmaps-page' });
   const style = el('style');
   style.textContent = VIEW_STYLE;
-  const header = el('header', { class: 'mindmaps-header' });
-  const title = el('h1', {}, '思维导图');
-  const newFolder = el('button', { class: 'mm-button' }, '新建文件夹');
-  const newMap = el('button', { class: 'mm-button primary' }, '新建导图');
-  header.append(title, newFolder, newMap);
-  if (options.onExit) {
-    const exit = el('button', { class: 'mm-button' }, '返回工作台');
-    exit.addEventListener('click', () => options.onExit?.());
-    header.appendChild(exit);
-  }
+  const newFolder = el('button', { class: 'button button-secondary' }, '新建文件夹');
+  const newMap = el('button', { class: 'button button-primary' }, '新建导图');
 
-  const main = el('div', { class: 'mindmaps-main' });
-  const folderPane = el('aside', { class: 'mindmaps-folder-pane' });
-  const folderTitle = el('div', { class: 'mindmaps-pane-title' }, '文件夹');
+  const folderPane = el('aside', { class: 'app-secondary-nav mindmaps-folder-pane' });
+  const folderTitle = el('div', { class: 'nav-section-head' });
+  folderTitle.appendChild(el('span', { class: 'nav-section-title' }, '文件夹'));
   const folderBody = el('div', { class: 'mindmaps-folder-tree' });
   folderPane.append(folderTitle, folderBody);
   const listPane = el('section', { class: 'mindmaps-list-pane' });
@@ -73,8 +69,22 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   const listBody = el('div', { class: 'mindmaps-list' });
   listPane.append(listTitle, listBody);
   const editorPane = el('section', { class: 'mindmaps-editor-pane' });
-  main.append(folderPane, listPane, editorPane);
-  page.append(style, header, main);
+
+  const shell = createAppShell({
+    active: 'mindmaps',
+    title: '思维导图',
+    subtitle: '文件夹 · 布局 · 主题 · 演示',
+    nav: folderPane,
+    mainClass: 'app-main-subtle full-bleed',
+    actions: [newFolder, newMap],
+    onNavigate: (path) => navigate(path),
+    userMenuItems: sharedUserMenuItems(),
+  });
+  // 导图库在主区内横向铺开，二级导航承载文件夹树
+  shell.main.appendChild(listPane);
+  shell.main.appendChild(editorPane);
+  shell.element.classList.add('mindmaps-shell');
+  page.append(style, shell.element);
   root.appendChild(page);
 
   function showError(error: unknown): void {
@@ -89,12 +99,16 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
     return folders.find((folder) => folder.pid === selectedFolderPid)?.title ?? '全部导图';
   }
 
-  function renderPlaceholder(): void {
+  function renderPlaceholder(error?: unknown): void {
     clear(editorPane);
     const placeholder = el('div', { class: 'mindmaps-placeholder' });
     placeholder.append(
-      el('h2', {}, '选择或新建一张思维导图'),
-      el('p', {}, '内容优先保存到本地，联网后按顺序同步。附件上传需要联网。'),
+      el('h2', {}, error
+        ? `思维导图加载失败：${asClientError(error).message}`
+        : '选择或新建一张思维导图'),
+      el('p', {}, error
+        ? errorText(asClientError(error))
+        : '内容优先保存到本地，联网后按顺序同步。附件上传需要联网。'),
     );
     editorPane.appendChild(placeholder);
   }
@@ -302,6 +316,10 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
         onError: showError,
         onBack: () => void closeEditor(),
         onDelete: () => confirmDeleteMindmap(detail.pid, detail.title),
+        onExport: mindmapExportWrite,
+        onOpenExternal: (url) => {
+          void openUrl(url).catch(showError);
+        },
         onUploadAttachment: mindmapAttachmentUpload,
         onDownloadAttachment: (attachmentPid, name) => {
           void mindmapAttachmentDownload(attachmentPid, name).then((result) => {
@@ -319,7 +337,7 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
       renderMindmapList();
     } catch (error) {
       if (sequence === editorSequence) {
-        renderPlaceholder();
+        renderPlaceholder(error);
         showError(error);
       }
     }
@@ -536,18 +554,19 @@ function asClientError(error: unknown): ClientError {
 }
 
 const VIEW_STYLE = `
-.mindmaps-page{display:flex;flex-direction:column;height:100%;min-height:0;color:var(--text,#222);background:var(--bg,#fff)}
-.mindmaps-header{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--border,#ddd)}
-.mindmaps-header h1{font-size:20px;margin:0 auto 0 0}.mindmaps-main{display:grid;grid-template-columns:230px 280px minmax(0,1fr);flex:1;min-height:0}
-.mindmaps-folder-pane,.mindmaps-list-pane{min-height:0;overflow:auto;border-right:1px solid var(--border,#ddd);background:var(--bg-secondary,#fafafa)}
-.mindmaps-pane-title{position:sticky;top:0;z-index:1;padding:12px;background:inherit;border-bottom:1px solid var(--border,#ddd);font-weight:600}
-.mindmaps-folder-row{display:flex;align-items:center;gap:2px;min-height:34px;padding-right:4px}.mindmaps-folder-row.is-selected{background:var(--selection,#e4efff)}
-.mindmaps-folder-select{flex:1;min-width:0;text-align:left;border:0;background:transparent;color:inherit;padding:7px 4px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mindmaps-folder-action{border:0;background:transparent;color:var(--muted,#667);cursor:pointer;padding:3px;font-size:11px}.mindmaps-count{font-size:11px;color:var(--muted,#777)}
-.mindmaps-list{padding:8px}.mindmaps-card{display:flex;align-items:center;gap:6px;padding:8px;margin-bottom:7px;border:1px solid var(--border,#ddd);border-radius:7px;background:var(--bg,#fff)}
-.mindmaps-card.is-active{border-color:var(--primary,#3478f6)}.mindmaps-card-open{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0;text-align:left;border:0;background:transparent;color:inherit;cursor:pointer}
-.mindmaps-card-open strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mindmaps-card-open span{font-size:11px;color:var(--muted,#777)}
-.mindmaps-editor-pane{min-width:0;min-height:0;overflow:hidden}.mindmaps-placeholder{display:grid;place-content:center;height:100%;padding:30px;text-align:center;color:var(--muted,#777)}
-.mindmaps-muted{padding:18px;color:var(--muted,#777)}.mindmaps-form{display:flex;flex-direction:column;gap:16px;min-width:280px}
-@media(max-width:1000px){.mindmaps-main{grid-template-columns:190px 230px minmax(0,1fr)}.mindmaps-folder-action{display:none}.mindmaps-folder-row:hover .mindmaps-folder-action{display:inline}}
+.mindmaps-page{display:flex;flex-direction:column;height:100%;min-height:0;color:var(--text-primary);background:var(--bg-app)}
+.mindmaps-shell .app-main{display:grid;grid-template-columns:300px minmax(0,1fr)}
+.mindmaps-folder-pane,.mindmaps-list-pane{min-height:0;overflow:auto;border-right:1px solid var(--border);background:var(--bg-subtle)}
+.mindmaps-pane-title{position:sticky;top:0;z-index:1;padding:12px;background:inherit;border-bottom:1px solid var(--border);font-weight:600}
+.mindmaps-folder-row{display:flex;align-items:center;gap:2px;min-height:34px;padding-right:4px;border-radius:7px}
+.mindmaps-folder-row:hover{background:var(--bg-hover)}
+.mindmaps-folder-row.is-selected{background:var(--bg-surface);box-shadow:var(--shadow-sm);font-weight:600}
+.mindmaps-folder-select{flex:1;min-width:0;text-align:left;border:0;background:transparent;color:inherit;padding:7px 9px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:34px}
+.mindmaps-folder-action{border:0;background:transparent;color:var(--text-muted);cursor:pointer;padding:3px;font-size:11px}.mindmaps-count{font-size:11px;color:var(--text-muted)}
+.mindmaps-list{padding:8px}.mindmaps-card{display:flex;align-items:center;gap:6px;padding:8px;margin-bottom:7px;border:1px solid var(--border);border-radius:7px;background:var(--bg-surface)}
+.mindmaps-card.is-active{border-color:var(--accent);background:var(--accent-soft)}.mindmaps-card-open{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0;text-align:left;border:0;background:transparent;color:inherit;cursor:pointer}
+.mindmaps-card-open strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mindmaps-card-open span{font-size:11px;color:var(--text-muted)}
+.mindmaps-editor-pane{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--bg-surface)}.mindmaps-placeholder{display:grid;place-content:center;width:100%;height:100%;padding:30px;text-align:center;color:var(--text-muted)}
+.mindmaps-muted{padding:18px;color:var(--text-muted)}.mindmaps-form{display:flex;flex-direction:column;gap:16px;min-width:280px}
+@media(max-width:1000px){.mindmaps-shell .app-main{grid-template-columns:240px minmax(0,1fr)}.mindmaps-folder-action{display:none}.mindmaps-folder-row:hover .mindmaps-folder-action{display:inline}}
 `;

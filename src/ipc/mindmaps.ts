@@ -1,7 +1,7 @@
 // 思维导图 IPC：本地优先命令与实时附件命令的类型化薄封装
 
-import { save } from '@tauri-apps/plugin-dialog';
 import { call } from './client';
+import { pickSavePath } from '../components/save-dialog';
 
 export interface MindmapNode {
   data: {
@@ -177,9 +177,28 @@ export async function mindmapAttachmentDownload(
   pid: string,
   suggestedName: string,
 ): Promise<{ bytes: number; destination: string } | null> {
-  const destination = await save({ defaultPath: suggestedName });
+  const destination = await pickSavePath({
+    title: '下载导图附件',
+    fileName: suggestedName,
+    filter: '附件',
+  });
   if (!destination) return null;
   return call<{ bytes: number; destination: string }>('mindmap_attachment_download', {
     req: { pid, destination },
+  });
+}
+
+export async function mindmapExportWrite(
+  dataUrl: string,
+  suggestedName: string,
+): Promise<{ bytes: number; destination: string } | null> {
+  const destination = await pickSavePath({
+    title: '导出思维导图',
+    fileName: suggestedName,
+    filter: suggestedName.split('.').pop()?.toUpperCase() ?? '文件',
+  });
+  if (!destination) return null;
+  return call<{ bytes: number; destination: string }>('mindmap_export_write', {
+    req: { destination, data_url: dataUrl },
   });
 }
