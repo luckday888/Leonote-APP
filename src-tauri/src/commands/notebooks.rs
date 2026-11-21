@@ -42,6 +42,13 @@ pub struct NotebookDeleteRequest {
     pub move_to: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct NotebookCopyRequest {
+    pub pid: String,
+    #[serde(default)]
+    pub target_pid: Option<String>,
+}
+
 #[tauri::command]
 pub async fn notebook_tree(state: State<'_, AppState>) -> Result<NotebookTree, SerializableError> {
     // 在线时补齐服务端共享笔记本；断网保留现有缓存，不让共享域拖垮本地树
@@ -344,6 +351,69 @@ pub async fn notebook_delete(
         .map_err(|error| error.to_serializable())?;
     super::sync::wake_sync(&app);
     Ok(DeleteResult { deleted: true })
+}
+
+/// 复制笔记本子树。
+///
+/// 服务端生成全新 PID 与整棵副本子树，客户端无法预生成副本 pid，
+/// 因此不走本地出站队列：直连 HTTP 触发复制后，把返回的副本根节点落本地，
+/// 子树其余对象由随后的增量 pull 回流。
+#[tauri::command]
+pub async fn notebook_copy(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: NotebookCopyRequest,
+) -> Result<Notebook, SerializableError> {
+    validate_pid(&req.pid)?;
+    let target_pid = validate_optional_pid(req.target_pid.as_deref())?;
+    let source_pid = state
+        .sync
+        .store()
+        .with_connection(|conn| db::pid_map_resolve(conn, &req.pid))
+        .map_err(|error: ClientError| error.to_serializable())?;
+    let target = state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            match target_pid.as_deref() {
+                Some(target) => db::pid_map_resolve(conn, target),
+                None => Ok(None),
+            }
+        })
+        .map_err(|error: ClientError| error.to_serializable())?;
+
+    let copied = state
+        .api
+        .notebook_copy(&source_pid, target.as_deref())
+        .await
+        .map_err(|error| error.to_serializable())?;
+
+    state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            db::with_transaction(conn, |tx| {
+                db::notebook_upsert(
+                    tx,
+                    &NotebookRecord {
+                        pid: copied.pid.clone(),
+                        parent_pid: copied.parent_pid.clone(),
+                        owner_pid: copied.owner_pid.clone(),
+                        title: copied.title.clone(),
+                        sort_order: copied.sort_order,
+                        shared_role: copied.shared_role.clone(),
+                        deleted_at: copied.deleted_at.clone(),
+                        updated_at: copied.updated_at.clone(),
+                        dirty: false,
+                    },
+                )?;
+                Ok(())
+            })
+        })
+        .map_err(|error| error.to_serializable())?;
+
+    super::sync::wake_sync(&app);
+    Ok(copied)
 }
 
 /// 本地立即迁移直接子项；真实父级由服务端删除事务统一迁移，不重复产生子项写操作。

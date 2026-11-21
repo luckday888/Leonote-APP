@@ -55,6 +55,54 @@ pub struct ShareViewNotebookTree {
     pub notes: Vec<ShareViewTreeItem>,
 }
 
+/// 导图链接分享的只读内容；data 是 simple-mind-map JSON 字符串（服务端不解析）。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ShareViewMindmapContent {
+    pub pid: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub data: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// 导图文件夹链接分享的只读目录。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ShareViewMindmapFolderTree {
+    pub folder_pid: String,
+    #[serde(default)]
+    pub mindmaps: Vec<ShareViewTreeItem>,
+}
+
+/// Todo 事项链接分享的只读条目。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ShareViewTodoItem {
+    pub pid: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default)]
+    pub priority: i64,
+    #[serde(default)]
+    pub due_at: Option<String>,
+    #[serde(default)]
+    pub sort_order: i64,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// Todo 文件夹链接分享的只读清单。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ShareViewTodoFolderList {
+    pub folder_pid: String,
+    #[serde(default)]
+    pub todos: Vec<ShareViewTodoItem>,
+}
+
 /// 匿名 Cookie 罐只接受服务端约定的 share_visitor，不保存登录或 CSRF Cookie。
 #[derive(Debug, Default)]
 struct AnonymousCookieJar {
@@ -134,6 +182,49 @@ impl ShareViewClient {
         self.get(token, &format!("notes/{note_pid}/content")).await
     }
 
+    /// 导图只读内容；pid 为空表示直连导图链接的链接目标，
+    /// 文件夹链接时必须传该文件夹内的子导图 pid。
+    pub async fn mindmap_content(
+        &self,
+        token: &str,
+        pid: &str,
+    ) -> Result<ShareViewMindmapContent, ClientError> {
+        let suffix = match pid.is_empty() {
+            true => "mindmap/content".to_string(),
+            false => format!("mindmap/content?pid={}", encode_query(pid)),
+        };
+        self.get(token, &suffix).await
+    }
+
+    /// 导图文件夹链接下的只读导图目录。
+    pub async fn mindmap_folder_tree(
+        &self,
+        token: &str,
+    ) -> Result<ShareViewMindmapFolderTree, ClientError> {
+        self.get(token, "mindmap-folder/tree").await
+    }
+
+    /// Todo 事项只读内容；pid 为空表示直连事项链接的链接目标。
+    pub async fn todo_content(
+        &self,
+        token: &str,
+        pid: &str,
+    ) -> Result<ShareViewTodoItem, ClientError> {
+        let suffix = match pid.is_empty() {
+            true => "todo/content".to_string(),
+            false => format!("todo/content?pid={}", encode_query(pid)),
+        };
+        self.get(token, &suffix).await
+    }
+
+    /// Todo 文件夹链接下的只读事项清单。
+    pub async fn todo_folder_list(
+        &self,
+        token: &str,
+    ) -> Result<ShareViewTodoFolderList, ClientError> {
+        self.get(token, "todo-folder/list").await
+    }
+
     async fn get<T: DeserializeOwned>(&self, token: &str, suffix: &str) -> Result<T, ClientError> {
         self.send(self.request(Method::GET, token, suffix)?).await
     }
@@ -204,6 +295,20 @@ struct PublicJsonWrapper<T> {
     data: T,
 }
 
+/// 查询串百分号编码：只放行 ULID 形态的字符，其余一律编码，
+/// 避免 pid 被解释为查询串结构。
+fn encode_query(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' => {
+                encoded.push(*byte as char);
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
 #[derive(Deserialize)]
 struct PublicErrorWrapper {
     error: ServerErrorBody,

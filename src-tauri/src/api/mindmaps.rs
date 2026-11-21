@@ -137,4 +137,18 @@ impl ApiClient {
         self.download_to_file(&format!("/mindmap-attachments/{pid}"), destination)
             .await
     }
+
+    /// 复制导图文件夹子树；target_pid 为空表示复制到顶级。
+    /// 服务端生成新 PID 并返回副本根节点，不改写源文件夹。
+    pub async fn mindmap_folder_copy(
+        &self,
+        pid: &str,
+        target_pid: Option<&str>,
+    ) -> Result<MindmapFolder, ClientError> {
+        self.post(
+            &format!("/mindmap-folders/{pid}/copy"),
+            &serde_json::json!({ "target_pid": target_pid.unwrap_or("") }),
+        )
+        .await
+    }
 }

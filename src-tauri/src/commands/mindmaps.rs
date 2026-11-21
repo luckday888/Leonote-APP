@@ -83,6 +83,13 @@ pub struct MoveMindmapFolderRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct CopyMindmapFolderRequest {
+    pub pid: String,
+    #[serde(default)]
+    pub target_pid: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct UploadMindmapAttachmentRequest {
     pub file_name: String,
     pub mime: String,
@@ -373,6 +380,66 @@ pub async fn mindmap_folder_delete(
         .map_err(|error| error.to_serializable())?;
     super::sync::wake_sync(&app);
     Ok(DeleteResult { deleted: true })
+}
+
+/// 复制导图文件夹子树。
+///
+/// 服务端生成全新 PID 与整棵副本子树，客户端无法预生成副本 pid，
+/// 因此不走本地出站队列：直连 HTTP 触发复制后，把返回的副本根节点落本地，
+/// 子树其余对象由随后的增量 pull 回流。
+#[tauri::command]
+pub async fn mindmap_folder_copy(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: CopyMindmapFolderRequest,
+) -> Result<MindmapFolder, SerializableError> {
+    validate_pid(&req.pid)?;
+    let target_pid = validate_optional_pid(req.target_pid.as_deref())?;
+    let (source_pid, target) = state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            let source = db::pid_map_resolve(conn, &req.pid)?;
+            let target = match target_pid.as_deref() {
+                Some(target) => db::pid_map_resolve(conn, target).map(Some),
+                None => Ok(None),
+            }?;
+            Ok((source, target))
+        })
+        .map_err(|error: ClientError| error.to_serializable())?;
+
+    let copied = state
+        .api
+        .mindmap_folder_copy(&source_pid, target.as_deref())
+        .await
+        .map_err(|error| error.to_serializable())?;
+
+    state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            db::with_transaction(conn, |tx| {
+                db::mindmap_folder_upsert(
+                    tx,
+                    &MindmapFolderRecord {
+                        pid: copied.pid.clone(),
+                        parent_pid: copied.parent_pid.clone(),
+                        owner_pid: copied.owner_pid.clone(),
+                        title: copied.title.clone(),
+                        sort_order: copied.sort_order,
+                        created_at: copied.created_at.clone(),
+                        updated_at: copied.updated_at.clone(),
+                        deleted_at: copied.deleted_at.clone(),
+                        dirty: false,
+                    },
+                )?;
+                Ok(())
+            })
+        })
+        .map_err(|error| error.to_serializable())?;
+
+    super::sync::wake_sync(&app);
+    Ok(copied)
 }
 
 #[tauri::command]

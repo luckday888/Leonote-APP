@@ -167,6 +167,29 @@ pub struct AdminDeleteTagsResult {
     pub deleted: i64,
 }
 
+/// 系统日志单条记录；与服务端 syslog.Record 对齐。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminSystemLog {
+    pub time: String,
+    pub level: String,
+    pub message: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub fields: std::collections::HashMap<String, String>,
+}
+
+/// 系统日志分页结果；游标为空表示没有下一页。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminSystemLogPage {
+    #[serde(default)]
+    pub logs: Vec<AdminSystemLog>,
+    #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
+    pub next_cursor: String,
+}
+
 impl ApiClient {
     pub async fn admin_me(&self) -> Result<AdminActor, ClientError> {
         self.get("/me").await
@@ -330,6 +353,23 @@ impl ApiClient {
             &serde_json::json!({ "pids": pids }),
         )
         .await
+    }
+
+    /// 查询系统日志；date 为空时服务端取当天，level/keyword 为空表示不过滤。
+    pub async fn admin_system_logs_list(
+        &self,
+        date: &str,
+        level: &str,
+        keyword: &str,
+        cursor: &str,
+        limit: u32,
+    ) -> Result<AdminSystemLogPage, ClientError> {
+        let params = page_params(
+            &[("date", date), ("level", level), ("keyword", keyword)],
+            cursor,
+            limit,
+        );
+        self.get(&query_path("/admin/system-logs", &params)?).await
     }
 }
 

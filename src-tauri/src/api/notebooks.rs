@@ -140,4 +140,18 @@ impl ApiClient {
         };
         self.delete(&path).await
     }
+
+    /// 复制笔记本子树；target_pid 为空表示复制到顶级。
+    /// 服务端生成新 PID 并返回副本根节点，不改写源笔记本。
+    pub async fn notebook_copy(
+        &self,
+        pid: &str,
+        target_pid: Option<&str>,
+    ) -> Result<Notebook, ClientError> {
+        self.post(
+            &format!("/notebooks/{pid}/copy"),
+            &serde_json::json!({ "target_pid": target_pid.unwrap_or("") }),
+        )
+        .await
+    }
 }

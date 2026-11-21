@@ -7,7 +7,8 @@ use tauri::State;
 use crate::api::admin::{
     AdminActor, AdminAuditPage, AdminDeleteTagsResult, AdminDeleteUserResult, AdminMailTestResult,
     AdminResetPasswordResult, AdminSettings, AdminSettingsGroupSchema, AdminSettingsPatch,
-    AdminSettingsUpdateResult, AdminTag, AdminTagPage, AdminUser, AdminUserPage,
+    AdminSettingsUpdateResult, AdminSystemLogPage, AdminTag, AdminTagPage, AdminUser,
+    AdminUserPage,
 };
 use crate::error::SerializableError;
 use crate::state::AppState;
@@ -106,6 +107,20 @@ pub struct AdminTagRenameRequest {
 #[derive(Debug, Deserialize)]
 pub struct AdminTagsDeleteRequest {
     pub pids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminSystemLogsListRequest {
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub level: String,
+    #[serde(default)]
+    pub keyword: String,
+    #[serde(default)]
+    pub cursor: String,
+    #[serde(default)]
+    pub limit: Option<u32>,
 }
 
 /// 校验当前会话身份；每次调用都回读 /me，避免普通账号利用缓存或伪造前端参数进入后台
@@ -338,6 +353,53 @@ pub async fn admin_audit_list(
         )
         .await
         .map_err(|error| error.to_serializable())
+}
+
+/// 查询系统日志；date 为空时服务端取当天，level/keyword 为空表示不过滤。
+#[tauri::command]
+pub async fn admin_system_logs_list(
+    state: State<'_, AppState>,
+    req: AdminSystemLogsListRequest,
+) -> Result<AdminSystemLogPage, SerializableError> {
+    require_admin(state.inner()).await?;
+    let date = req.date.trim();
+    if !date.is_empty() && !is_log_date(date) {
+        return Err(validation("日期格式必须是 YYYY-MM-DD"));
+    }
+    let level = req.level.trim();
+    if !level.is_empty() && !matches!(level, "debug" | "info" | "warn" | "error") {
+        return Err(validation("级别非法，允许 debug/info/warn/error"));
+    }
+    if req.keyword.chars().count() > 128 {
+        return Err(validation("关键字长度不能超过 128 个字符"));
+    }
+    validate_cursor(&req.cursor)?;
+    state
+        .api
+        .admin_system_logs_list(
+            date,
+            level,
+            req.keyword.trim(),
+            &req.cursor,
+            page_limit(req.limit)?,
+        )
+        .await
+        .map_err(|error| error.to_serializable())
+}
+
+/// 校验 YYYY-MM-DD 日期格式；服务端只接受该格式，非法值返回 400。
+fn is_log_date(value: &str) -> bool {
+    let parts = value.split('-');
+    if parts.len() != 3 {
+        return false;
+    }
+    let (year, month, day) = (parts[0], parts[1], parts[2]);
+    if year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        return false;
+    }
+    [year, month, day]
+        .iter()
+        .all(|part| part.chars().all(|c| c.is_ascii_digit()))
 }
 
 #[tauri::command]

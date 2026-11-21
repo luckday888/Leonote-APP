@@ -7,7 +7,8 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::api::share_view::{
-    ShareViewClient, ShareViewMeta, ShareViewNoteContent, ShareViewNotebookTree,
+    ShareViewClient, ShareViewMeta, ShareViewMindmapContent, ShareViewMindmapFolderTree,
+    ShareViewNoteContent, ShareViewNotebookTree, ShareViewTodoFolderList, ShareViewTodoItem,
 };
 use crate::error::{ClientError, SerializableError};
 use crate::state::AppState;
@@ -31,6 +32,13 @@ pub struct ShareViewVerifyRequest {
 pub struct ShareViewLinkedNoteRequest {
     pub token: String,
     pub note_pid: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ShareViewPidRequest {
+    pub token: String,
+    #[serde(default)]
+    pub pid: Option<String>,
 }
 
 /// 只读取已配置服务器基址，供前端解析站内相对图片；不触发登录态请求。
@@ -112,6 +120,60 @@ pub async fn share_view_linked_note_content(
         .map_err(|error| error.to_serializable())
 }
 
+/// 导图只读内容；pid 为空表示直连导图链接的链接目标。
+#[tauri::command]
+pub async fn share_view_mindmap_content(
+    state: State<'_, AppState>,
+    req: ShareViewPidRequest,
+) -> Result<ShareViewMindmapContent, SerializableError> {
+    let pid = optional_pid(&req.pid)?;
+    let client = client_for(&state, &req.token).await?;
+    client
+        .mindmap_content(&req.token, pid.as_deref().unwrap_or(""))
+        .await
+        .map_err(|error| error.to_serializable())
+}
+
+/// 导图文件夹链接下的只读导图目录。
+#[tauri::command]
+pub async fn share_view_mindmap_folder_tree(
+    state: State<'_, AppState>,
+    req: ShareViewTokenRequest,
+) -> Result<ShareViewMindmapFolderTree, SerializableError> {
+    let client = client_for(&state, &req.token).await?;
+    client
+        .mindmap_folder_tree(&req.token)
+        .await
+        .map_err(|error| error.to_serializable())
+}
+
+/// Todo 事项只读内容；pid 为空表示直连事项链接的链接目标。
+#[tauri::command]
+pub async fn share_view_todo_content(
+    state: State<'_, AppState>,
+    req: ShareViewPidRequest,
+) -> Result<ShareViewTodoItem, SerializableError> {
+    let pid = optional_pid(&req.pid)?;
+    let client = client_for(&state, &req.token).await?;
+    client
+        .todo_content(&req.token, pid.as_deref().unwrap_or(""))
+        .await
+        .map_err(|error| error.to_serializable())
+}
+
+/// Todo 文件夹链接下的只读事项清单。
+#[tauri::command]
+pub async fn share_view_todo_folder_list(
+    state: State<'_, AppState>,
+    req: ShareViewTokenRequest,
+) -> Result<ShareViewTodoFolderList, SerializableError> {
+    let client = client_for(&state, &req.token).await?;
+    client
+        .todo_folder_list(&req.token)
+        .await
+        .map_err(|error| error.to_serializable())
+}
+
 async fn client_for(
     state: &AppState,
     token: &str,
@@ -167,4 +229,21 @@ fn validate_note_pid(pid: &str) -> Result<(), SerializableError> {
         "VALIDATION_FAILED",
         "分享笔记标识无效",
     ))
+}
+
+/// 可选对象标识校验：缺省或空串表示「不指定子对象」，否则必须是正式 ULID。
+fn optional_pid(pid: &Option<String>) -> Result<Option<String>, SerializableError> {
+    match pid.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) => {
+            if value.len() == 26 && value.chars().all(|character| character.is_ascii_alphanumeric()) {
+                Ok(Some(value.to_string()))
+            } else {
+                Err(SerializableError::new(
+                    "VALIDATION_FAILED",
+                    "分享对象标识无效",
+                ))
+            }
+        }
+        None => Ok(None),
+    }
 }
