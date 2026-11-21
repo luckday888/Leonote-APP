@@ -8,6 +8,7 @@ import {
   notebookRename,
   notebookMove,
   notebookDelete,
+  notebookCopy,
   type Notebook,
 } from '../ipc/notebooks';
 import type { ClientError } from '../ipc/client';
@@ -1215,8 +1216,37 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     });
   };
 
-  const migrateNotebookContents = (notebook: Notebook): void => {
+  const copyNotebook = (notebook: Notebook): void => {
+    // 服务端复制只接受本人笔记本作目标：共享笔记本不能作为落点，
+    // 自身与子孙也不能作为落点（否则会复制出循环层级）。
     const excluded = new Set<string>([notebook.pid]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of notebooks) {
+        if (item.parent_pid && excluded.has(item.parent_pid) && !excluded.has(item.pid)) {
+          excluded.add(item.pid);
+          changed = true;
+        }
+      }
+    }
+    const targets = notebooks.filter(
+      (item) => item.shared_role === 'none' && !excluded.has(item.pid),
+    );
+    openNotebookCopyDialog(notebook, targets, (targetPid) => {
+      void (async () => {
+        try {
+          await notebookCopy(notebook.pid, targetPid);
+          await refreshTree(notebook.pid);
+          toast('笔记本已复制', 'success');
+        } catch (err) {
+          showError(err);
+        }
+      })();
+    });
+  };
+
+  const migrateNotebookContents = (notebook: Notebook): void => {    const excluded = new Set<string>([notebook.pid]);
     let changed = true;
     while (changed) {
       changed = false;
@@ -1285,6 +1315,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     onCreate: createNotebook,
     onRename: renameNotebook,
     onMove: moveNotebook,
+    onCopy: copyNotebook,
     onDelete: deleteNotebook,
     onShare: (notebook) => openShare('notebook', notebook.pid, notebook.title),
   });
@@ -1554,6 +1585,36 @@ function openNotebookMoveDialog(
   form.append(label, actions);
 
   const close = openModal({ title: `${WORKSPACE_TEXT.moveNotebook}：${notebook.title}`, content: form });
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    close();
+    onSubmit(select.value || undefined);
+  });
+}
+
+/** 笔记本复制目标选择；空选表示复制到顶级。 */
+function openNotebookCopyDialog(
+  notebook: Notebook,
+  targets: Notebook[],
+  onSubmit: (targetPid?: string) => void,
+): void {
+  const form = el('form', { class: 'notebook-form' });
+  const hint = el('p', { class: 'muted' }, '源笔记本中的笔记与直接子笔记本会一并复制为新副本。');
+  const label = el('label', { class: 'form-label' }, '复制到');
+  const select = el('select', { class: 'select', name: 'target_pid' });
+  select.appendChild(el('option', { value: '' }, WORKSPACE_TEXT.topLevel));
+  for (const target of targets) {
+    select.appendChild(el('option', { value: target.pid }, target.title));
+  }
+  label.appendChild(select);
+  const actions = el('div', { class: 'modal-actions' });
+  const cancel = el('button', { type: 'button' }, WORKSPACE_TEXT.cancel);
+  const submit = el('button', { class: 'primary', type: 'submit' }, '复制');
+  actions.append(cancel, submit);
+  form.append(hint, label, actions);
+
+  const close = openModal({ title: `复制笔记本：${notebook.title}`, content: form });
   cancel.addEventListener('click', close);
   form.addEventListener('submit', (event) => {
     event.preventDefault();

@@ -13,6 +13,7 @@ export interface NotebookTreeActions {
   onCreate(parent: Notebook | null): void;
   onRename(notebook: Notebook): void;
   onMove(notebook: Notebook): void;
+  onCopy(notebook: Notebook): void;
   onDelete(notebook: Notebook): void;
   onShare(notebook: Notebook): void;
 }
@@ -205,6 +206,11 @@ export class NotebookTreeView {
           key: 'move',
           label: WORKSPACE_TEXT.moveNotebook,
           onSelect: () => this.actions.onMove(notebook),
+        },
+        {
+          key: 'copy',
+          label: '复制到笔记本…',
+          onSelect: () => this.actions.onCopy(notebook),
         },
         {
           key: 'share',

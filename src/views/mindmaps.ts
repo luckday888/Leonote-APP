@@ -14,6 +14,7 @@ import {
   mindmapDelete,
   mindmapExportWrite,
   mindmapFolderCreate,
+  mindmapFolderCopy,
   mindmapFolderDelete,
   mindmapFolderGet,
   mindmapFolderMove,
@@ -27,6 +28,7 @@ import {
   type MindmapFolder,
 } from '../ipc/mindmaps';
 import { MindmapEditor } from '../components/mindmap-editor';
+import { openShareForTarget } from '../components/share-dialog';
 import { openConfirm, openModal } from '../components/modal';
 import { toast } from '../components/toast';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
@@ -223,6 +225,10 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
         })();
       })));
       row.appendChild(folderAction('移', '移动文件夹', () => openFolderMoveDialog(folder)));
+      row.appendChild(folderAction('复', '复制文件夹', () => openFolderCopyDialog(folder)));
+      row.appendChild(folderAction('享', '分享文件夹', () => {
+        openShareForTarget('mindmap_folder', folder.pid, folder.title, showError);
+      }));
       row.appendChild(folderAction('删', '删除文件夹', () => confirmDeleteFolder(folder)));
     }
     return row;
@@ -255,9 +261,13 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
         el('span', {}, formatTime(mindmap.updated_at)),
       );
       open.addEventListener('click', () => void openMindmap(mindmap.pid));
+      const share = el('button', { class: 'mm-button', type: 'button' }, '分享');
+      share.addEventListener('click', () => {
+        openShareForTarget('mindmap', mindmap.pid, mindmap.title, showError);
+      });
       const remove = el('button', { class: 'mm-button danger', type: 'button' }, '删除');
       remove.addEventListener('click', () => confirmDeleteMindmap(mindmap.pid, mindmap.title));
-      card.append(open, remove);
+      card.append(open, share, remove);
       listBody.appendChild(card);
     }
   }
@@ -434,6 +444,53 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
           await mindmapFolderMove(folder.pid, select.value || undefined);
           await refreshFolders();
           toast('文件夹已移动', 'success');
+        } catch (error) {
+          showError(error);
+        }
+      })();
+    });
+  }
+
+  /** 导图文件夹复制目标选择；空选表示复制到顶级。 */
+  function openFolderCopyDialog(folder: MindmapFolder): void {
+    const excluded = new Set<string>([folder.pid]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const candidate of folders) {
+        if (
+          candidate.parent_pid
+          && excluded.has(candidate.parent_pid)
+          && !excluded.has(candidate.pid)
+        ) {
+          excluded.add(candidate.pid);
+          changed = true;
+        }
+      }
+    }
+    const form = el('form', { class: 'mindmaps-form' });
+    const hint = el('p', { class: 'muted' }, '源文件夹内的导图与子文件夹会一并复制为新副本。');
+    const select = el('select', { class: 'select', 'aria-label': '复制到目标文件夹' });
+    select.appendChild(el('option', { value: '' }, '顶级文件夹'));
+    for (const target of folders) {
+      if (excluded.has(target.pid)) continue;
+      select.appendChild(el('option', { value: target.pid }, target.title));
+    }
+    const actions = el('div', { class: 'modal-actions' });
+    const cancel = el('button', { type: 'button' }, '取消');
+    const submit = el('button', { type: 'submit', class: 'primary' }, '复制');
+    actions.append(cancel, submit);
+    form.append(hint, select, actions);
+    const close = openModal({ title: `复制文件夹：${folder.title}`, content: form });
+    cancel.addEventListener('click', close);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      close();
+      void (async () => {
+        try {
+          await mindmapFolderCopy(folder.pid, select.value || undefined);
+          await refreshFolders();
+          toast('文件夹已复制', 'success');
         } catch (error) {
           showError(error);
         }
