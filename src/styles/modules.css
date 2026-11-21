@@ -686,6 +686,61 @@
   color: var(--accent);
 }
 
+/* 导图与 Todo 分享页 */
+.share-mindmap-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 60px);
+}
+
+.share-mindmap-title {
+  flex: none;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 15px;
+}
+
+/* 画布宿主需要确定高度，否则 simple-mind-map 的 SVG 无处绘制 */
+.share-mindmap-host {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.share-mindmap-canvas {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.share-todo-page {
+  min-height: 100%;
+}
+
+.share-todo-item {
+  width: min(100%, 780px);
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--border);
+}
+
+.share-todo-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  font-size: 12px;
+}
+
+.share-todo-note {
+  margin-top: var(--space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .share-note-content {
   line-height: 1.9;
   overflow-wrap: anywhere;
