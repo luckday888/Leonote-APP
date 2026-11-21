@@ -309,7 +309,7 @@ export function renderShareView(
   };
 
   /** 单个 Todo 事项的只读视图。 */
-  const renderTodo = (meta: ShareViewMeta, current: number): void => {
+  const renderTodo = (current: number): void => {
     const page = el('div', { class: 'share-view share-todo-page' });
     const article = el('article', { class: 'share-view-article' });
     article.appendChild(el('p', { class: 'muted' }, '内容加载中…'));
@@ -366,7 +366,7 @@ export function renderShareView(
         renderMindmapFolder(meta, current);
         break;
       case 'todo':
-        renderTodo(meta, current);
+        renderTodo(current);
         break;
       case 'todo_folder':
         renderTodoFolder(meta, current);

@@ -200,7 +200,7 @@ export function openShareForTarget(
   targetType: ShareTargetType,
   targetPid: string,
   targetTitle: string,
-  onError(error: unknown): void,
+  onError: (error: unknown) => void,
 ): void {
   void (async () => {
     try {
