@@ -120,6 +120,29 @@ export interface AdminAuditListParams {
   limit?: number;
 }
 
+/** 系统日志单条记录；与服务端 syslog.Record 对齐。 */
+export interface AdminSystemLog {
+  time: string;
+  level: string;
+  message: string;
+  source: string;
+  fields: Record<string, string>;
+}
+
+export interface AdminSystemLogPage {
+  logs: AdminSystemLog[];
+  has_more: boolean;
+  next_cursor: string;
+}
+
+export interface AdminSystemLogListParams {
+  date?: string;
+  level?: string;
+  keyword?: string;
+  cursor?: string;
+  limit?: number;
+}
+
 export interface AdminTag {
   pid: string;
   name: string;
@@ -231,4 +254,19 @@ export function adminTagRename(pid: string, name: string): Promise<AdminTag> {
 
 export function adminTagsDelete(pids: string[]): Promise<AdminDeleteTagsResult> {
   return call<AdminDeleteTagsResult>('admin_tags_delete', { req: { pids } });
+}
+
+/** 查询系统日志；date 缺省时服务端取当天，level/keyword 缺省表示不过滤。 */
+export function adminSystemLogsList(
+  params: AdminSystemLogListParams = {},
+): Promise<AdminSystemLogPage> {
+  return call<AdminSystemLogPage>('admin_system_logs_list', {
+    req: {
+      date: params.date ?? '',
+      level: params.level ?? '',
+      keyword: params.keyword ?? '',
+      cursor: params.cursor ?? '',
+      limit: params.limit ?? 20,
+    },
+  });
 }

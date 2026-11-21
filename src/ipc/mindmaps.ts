@@ -122,6 +122,13 @@ export function mindmapFolderDelete(pid: string): Promise<{ deleted: boolean }> 
   return call<{ deleted: boolean }>('mindmap_folder_delete', { req: { pid } });
 }
 
+/** 复制导图文件夹子树；targetPid 缺省表示复制到顶级。 */
+export function mindmapFolderCopy(pid: string, targetPid?: string): Promise<MindmapFolder> {
+  return call<MindmapFolder>('mindmap_folder_copy', {
+    req: { pid, target_pid: targetPid ?? null },
+  });
+}
+
 /** folderPid 缺省为全部，空串为仅未分类，普通 pid 默认包含全部子孙文件夹。 */
 export function mindmapsList(folderPid?: string, includeSub = true): Promise<MindmapList> {
   return call<MindmapList>('mindmaps_list', {

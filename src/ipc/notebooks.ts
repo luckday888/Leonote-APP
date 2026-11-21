@@ -46,3 +46,8 @@ export function notebookMove(pid: string, parentPid?: string): Promise<Notebook>
 export function notebookDelete(pid: string, moveTo?: string): Promise<DeleteResult> {
   return call<DeleteResult>('notebook_delete', { req: { pid, move_to: moveTo ?? null } });
 }
+
+/** 复制笔记本子树；targetPid 缺省表示复制到顶级。 */
+export function notebookCopy(pid: string, targetPid?: string): Promise<Notebook> {
+  return call<Notebook>('notebook_copy', { req: { pid, target_pid: targetPid ?? null } });
+}

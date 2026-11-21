@@ -2,8 +2,20 @@
 
 import { call } from './client';
 
-export type ShareTargetType = 'note' | 'notebook';
+// 分享目标类型：0013 起新增思维导图与 Todo 域（后端仅支持链接分享，恒只读）。
+export type ShareTargetType =
+  | 'note'
+  | 'notebook'
+  | 'mindmap'
+  | 'mindmap_folder'
+  | 'todo'
+  | 'todo_folder';
 export type SharePermission = 'read' | 'write';
+
+/** 目标类型是否支持用户授权分享；导图与 Todo 域后端仅开放链接分享。 */
+export function supportsUserGrant(targetType: ShareTargetType): boolean {
+  return targetType === 'note' || targetType === 'notebook';
+}
 
 export interface Share {
   pid: string;
