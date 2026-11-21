@@ -424,7 +424,8 @@ pub async fn mindmap_folder_copy(
                     &MindmapFolderRecord {
                         pid: copied.pid.clone(),
                         parent_pid: copied.parent_pid.clone(),
-                        owner_pid: copied.owner_pid.clone(),
+                        // 服务端文件夹视图不返回属主，与新建流程一致取当前用户。
+                        owner_pid: current_owner(tx)?,
                         title: copied.title.clone(),
                         sort_order: copied.sort_order,
                         created_at: copied.created_at.clone(),
