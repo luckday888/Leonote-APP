@@ -3,6 +3,7 @@
 
 import { clear, el } from '../core/dom';
 import { icon } from '../components/icons';
+import { renderShareMindmap } from '../components/share-mindmap';
 import type { ClientError } from '../ipc/client';
 import { getSession, navigate } from '../router';
 import {
@@ -10,8 +11,12 @@ import {
   shareViewServerUrl,
   shareViewLinkedNoteContent,
   shareViewMeta,
+  shareViewMindmapContent,
+  shareViewMindmapFolderTree,
   shareViewNoteContent,
   shareViewNotebookTree,
+  shareViewTodoContent,
+  shareViewTodoFolderList,
   shareViewVerify,
   type ShareViewMeta,
   type ShareViewNoteContent,
@@ -41,6 +46,8 @@ export function renderShareView(
 ): () => void {
   const token = shareTokenFromInput(shareLink);
   let generation = 0;
+  // 导图画布实例需在视图销毁时释放，避免 simple-mind-map 事件残留。
+  const mindmapDisposers: (() => void)[] = [];
   const configuredServer = safeServerBase(options.serverUrl ?? '');
   let resolvedServerBase = configuredServer;
   const serverReady = configuredServer
@@ -199,11 +206,169 @@ export function renderShareView(
       });
   };
 
+  /** 单张导图的只读视图。 */
+  const renderMindmap = (meta: ShareViewMeta, current: number): void => {
+    const page = el('div', { class: 'share-view share-mindmap-page' });
+    const heading = el('h2', { class: 'share-mindmap-title' }, meta.title || '共享思维导图');
+    const canvas = el('div', { class: 'share-mindmap-host' });
+    canvas.appendChild(el('p', { class: 'muted' }, '导图加载中…'));
+    page.append(topbar(), heading, canvas);
+    mount(page);
+    let dispose: (() => void) | null = null;
+    void shareViewMindmapContent(token)
+      .then((content) => {
+        if (current !== generation) return;
+        clear(canvas);
+        return renderShareMindmap(canvas, { data: content.data })
+          .then((cleanup) => {
+            if (current !== generation) {
+              cleanup();
+              return;
+            }
+            dispose = cleanup;
+          });
+      })
+      .catch((reason: unknown) => {
+        if (current !== generation) return;
+        handleContentError(reason, canvas, current);
+      });
+    mindmapDisposers.push(() => dispose?.());
+  };
+
+  /** 导图文件夹的只读目录：左侧导图列表，右侧选中导图内容。 */
+  const renderMindmapFolder = (meta: ShareViewMeta, current: number): void => {
+    const page = el('div', { class: 'share-view share-notebook-page' });
+    const layout = el('div', { class: 'share-notebook-layout' });
+    const navigation = el('nav', { class: 'share-notebook-tree', 'aria-label': '共享导图目录' });
+    const reading = el('div', { class: 'share-notebook-reading' });
+    navigation.append(
+      el('h2', {}, meta.title || '共享导图文件夹'),
+      el('p', { class: 'muted' }, '目录加载中…'),
+    );
+    reading.appendChild(el('p', { class: 'muted' }, '从目录选择一张导图开始查看'));
+    layout.append(navigation, reading);
+    page.append(topbar(), layout);
+    mount(page);
+    void shareViewMindmapFolderTree(token)
+      .then((tree) => {
+        if (current !== generation) return;
+        clear(navigation);
+        navigation.appendChild(el('h2', {}, meta.title || '共享导图文件夹'));
+        const list = el('ul', { class: 'share-tree-notes' });
+        if (tree.mindmaps.length === 0) {
+          list.appendChild(el('li', { class: 'muted' }, '该文件夹中暂无导图'));
+        }
+        let request = 0;
+        for (const mindmap of tree.mindmaps) {
+          const item = el('li');
+          const button = el('button', { type: 'button', class: 'share-tree-note' }, mindmap.title || '无标题');
+          button.addEventListener('click', () => {
+            const currentRequest = ++request;
+            clear(reading);
+            reading.appendChild(el('p', { class: 'muted' }, '导图加载中…'));
+            void shareViewMindmapContent(token, mindmap.pid)
+              .then((content) => {
+                if (current !== generation || currentRequest !== request) return;
+                clear(reading);
+                const title = el('h3', { class: 'share-mindmap-title' }, content.title || mindmap.title);
+                const host = el('div', { class: 'share-mindmap-host' });
+                reading.append(title, host);
+                void renderShareMindmap(host, { data: content.data })
+                  .then((cleanup) => {
+                    if (current !== generation || currentRequest !== request) {
+                      cleanup();
+                      return;
+                    }
+                    mindmapDisposers.push(cleanup);
+                  })
+                  .catch((reason: unknown) => {
+                    if (current !== generation || currentRequest !== request) return;
+                    handleContentError(reason, host, current);
+                  });
+              })
+              .catch((reason: unknown) => {
+                if (current !== generation || currentRequest !== request) return;
+                handleContentError(reason, reading, current);
+              });
+          });
+          item.appendChild(button);
+          list.appendChild(item);
+        }
+        navigation.appendChild(list);
+        list.querySelector<HTMLButtonElement>('button.share-tree-note')?.click();
+      })
+      .catch((reason: unknown) => {
+        if (current !== generation) return;
+        handleContentError(reason, navigation, current);
+      });
+  };
+
+  /** 单个 Todo 事项的只读视图。 */
+  const renderTodo = (meta: ShareViewMeta, current: number): void => {
+    const page = el('div', { class: 'share-view share-todo-page' });
+    const article = el('article', { class: 'share-view-article' });
+    article.appendChild(el('p', { class: 'muted' }, '内容加载中…'));
+    page.append(topbar(), article);
+    mount(page);
+    void shareViewTodoContent(token)
+      .then((item) => {
+        if (current !== generation) return;
+        clear(article);
+        article.appendChild(todoArticle(item));
+      })
+      .catch((reason: unknown) => {
+        if (current !== generation) return;
+        handleContentError(reason, article, current);
+      });
+  };
+
+  /** Todo 文件夹的只读清单。 */
+  const renderTodoFolder = (meta: ShareViewMeta, current: number): void => {
+    const page = el('div', { class: 'share-view share-todo-page' });
+    const article = el('article', { class: 'share-view-article' });
+    article.appendChild(el('p', { class: 'muted' }, '清单加载中…'));
+    page.append(topbar(), el('h2', {}, meta.title || '共享 Todo 文件夹'), article);
+    mount(page);
+    void shareViewTodoFolderList(token)
+      .then((list) => {
+        if (current !== generation) return;
+        clear(article);
+        if (list.todos.length === 0) {
+          article.appendChild(el('p', { class: 'muted' }, '该文件夹中暂无事项'));
+          return;
+        }
+        for (const item of list.todos) article.appendChild(todoArticle(item));
+      })
+      .catch((reason: unknown) => {
+        if (current !== generation) return;
+        handleContentError(reason, article, current);
+      });
+  };
+
   const openMeta = (meta: ShareViewMeta): void => {
     const current = ++generation;
-    if (meta.target_type === 'notebook') renderNotebook(meta, current);
-    else if (meta.target_type === 'note') renderNote(meta, current);
-    else renderInvalid();
+    switch (meta.target_type) {
+      case 'notebook':
+        renderNotebook(meta, current);
+        break;
+      case 'note':
+        renderNote(meta, current);
+        break;
+      case 'mindmap':
+        renderMindmap(meta, current);
+        break;
+      case 'mindmap_folder':
+        renderMindmapFolder(meta, current);
+        break;
+      case 'todo':
+        renderTodo(meta, current);
+        break;
+      case 'todo_folder':
+        renderTodoFolder(meta, current);
+        break;
+      default:
+        renderInvalid();
+    }
   };
 
   const handleContentError = (reason: unknown, container: HTMLElement, current: number): void => {
@@ -276,9 +441,42 @@ export function renderShareView(
     return article;
   };
 
+  /** Todo 事项的只读条目；正文按纯文本输出，不做 HTML 注入。 */
+  const todoArticle = (item: {
+    pid: string;
+    title: string;
+    note?: string | null;
+    done: boolean;
+    priority: number;
+    due_at?: string | null;
+    updated_at: string;
+  }): HTMLElement => {
+    const article = el('article', { class: 'share-todo-item' });
+    article.append(
+      el('h3', { class: 'share-content-title' }, item.title || '无标题'),
+      el('p', { class: 'share-content-updated muted' }, `更新于 ${formatUpdated(item.updated_at)}`),
+    );
+    const meta = el('p', { class: 'share-todo-meta muted' });
+    meta.appendChild(el('span', {}, item.done ? '已完成' : '待完成'));
+    if (item.priority !== 0) {
+      meta.appendChild(el('span', {}, `优先级 ${item.priority}`));
+    }
+    if (item.due_at) {
+      meta.appendChild(el('span', {}, `截止 ${formatUpdated(item.due_at)}`));
+    }
+    article.appendChild(meta);
+    if (item.note) {
+      const note = el('p', { class: 'share-todo-note' });
+      note.textContent = item.note;
+      article.appendChild(note);
+    }
+    return article;
+  };
+
   void boot();
   return () => {
     generation += 1;
+    for (const dispose of mindmapDisposers.splice(0)) dispose();
     clear(root);
   };
 }

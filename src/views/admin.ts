@@ -6,13 +6,14 @@ import { adminSession, type AdminActor } from '../ipc/admin';
 import { renderAdminUsers } from '../components/admin-users';
 import { renderAdminSettings } from '../components/admin-settings';
 import { renderAdminAudit } from '../components/admin-audit';
+import { renderAdminSystemLogs } from '../components/admin-system-logs';
 import { renderAdminTags } from '../components/admin-tags';
 import { createAdminStyles, describeAdminError } from '../components/admin-ui';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
 import { icon } from '../components/icons';
 import { navigate } from '../router';
 
-export type AdminTab = 'users' | 'settings' | 'audit' | 'tags';
+export type AdminTab = 'users' | 'settings' | 'audit' | 'tags' | 'logs';
 
 export interface AdminViewOptions {
   /** 首次进入展示的页签，默认用户管理 */
@@ -28,6 +29,7 @@ const ADMIN_TABS: Array<{ id: AdminTab; label: string; icon: string }> = [
   { id: 'settings', label: '站点设置', icon: 'settings' },
   { id: 'tags', label: '标签管理', icon: 'tag' },
   { id: 'audit', label: '审计日志', icon: 'history' },
+  { id: 'logs', label: '系统日志', icon: 'server' },
 ];
 
 export function renderAdmin(root: HTMLElement, options: AdminViewOptions = {}): () => void {
@@ -123,6 +125,8 @@ export function renderAdmin(root: HTMLElement, options: AdminViewOptions = {}): 
         activeCleanup = renderAdminSettings(content);
       } else if (tab === 'audit') {
         activeCleanup = renderAdminAudit(content);
+      } else if (tab === 'logs') {
+        activeCleanup = renderAdminSystemLogs(content);
       } else {
         activeCleanup = renderAdminTags(content);
       }
