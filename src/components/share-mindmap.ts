@@ -19,7 +19,6 @@ interface MindMapInstance {
 }
 
 let vendorPromise: Promise<void> | null = null;
-let styleUsers = 0;
 
 /** 载入同源 simple-mind-map UMD；只加载一次，失败时清空缓存以便重试。 */
 function loadVendor(vendorUrl: string): Promise<void> {
@@ -64,7 +63,6 @@ async function acquireStyles(katexFontPath: string): Promise<void> {
   ];
   await Promise.all(resources.map((href) => addStyleOnce(href)));
   await addStyleOnce(`${katexFontPath}katex.min.css`);
-  styleUsers += 1;
 }
 
 function addStyleOnce(href: string): Promise<void> {

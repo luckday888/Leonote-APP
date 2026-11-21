@@ -259,11 +259,15 @@ export function renderShareView(
           list.appendChild(el('li', { class: 'muted' }, '该文件夹中暂无导图'));
         }
         let request = 0;
+        // 切换导图时释放上一个画布实例，避免连续浏览累积 simple-mind-map 实例。
+        let activeCleanup: (() => void) | null = null;
         for (const mindmap of tree.mindmaps) {
           const item = el('li');
           const button = el('button', { type: 'button', class: 'share-tree-note' }, mindmap.title || '无标题');
           button.addEventListener('click', () => {
             const currentRequest = ++request;
+            activeCleanup?.();
+            activeCleanup = null;
             clear(reading);
             reading.appendChild(el('p', { class: 'muted' }, '导图加载中…'));
             void shareViewMindmapContent(token, mindmap.pid)
@@ -279,7 +283,7 @@ export function renderShareView(
                       cleanup();
                       return;
                     }
-                    mindmapDisposers.push(cleanup);
+                    activeCleanup = cleanup;
                   })
                   .catch((reason: unknown) => {
                     if (current !== generation || currentRequest !== request) return;
@@ -294,6 +298,7 @@ export function renderShareView(
           item.appendChild(button);
           list.appendChild(item);
         }
+        mindmapDisposers.push(() => activeCleanup?.());
         navigation.appendChild(list);
         list.querySelector<HTMLButtonElement>('button.share-tree-note')?.click();
       })
