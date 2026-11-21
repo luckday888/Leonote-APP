@@ -1,7 +1,17 @@
 // 分享对话框：链接分享与指定成员授权，网络操作由视图注入
 
 import { el, clear } from '../core/dom';
-import type { CreateShareInput, Share, SharePermission, ShareTargetType } from '../ipc/shares';
+import {
+  sharesList,
+  shareCreate,
+  shareRevoke,
+  shareUpdate,
+  supportsUserGrant,
+  type CreateShareInput,
+  type Share,
+  type SharePermission,
+  type ShareTargetType,
+} from '../ipc/shares';
 import { openModal, openConfirm } from './modal';
 
 export interface ShareDialogOptions {
@@ -38,12 +48,20 @@ export function openShareDialog(options: ShareDialogOptions): () => void {
     const active = shares.filter((item) => item.status === 'active' || item.status === '');
     const link = active.find((item) => item.share_type === 'link');
     content.appendChild(linkSection(link, latestUrl));
-    content.appendChild(memberSection(active.filter((item) => item.share_type === 'user')));
+    // 导图与 Todo 域后端仅开放链接分享（恒只读），不提供成员授权入口。
+    if (supportsUserGrant(options.targetType)) {
+      content.appendChild(memberSection(active.filter((item) => item.share_type === 'user')));
+    }
   };
 
   const linkSection = (link: Share | undefined, url: string | null): HTMLElement => {
     const section = el('section', { class: 'share-section' });
     section.appendChild(el('h3', {}, '链接分享'));
+    if (!supportsUserGrant(options.targetType)) {
+      section.appendChild(
+        el('p', { class: 'muted' }, '该类型仅支持链接分享，访问者只能只读查看。'),
+      );
+    }
     const password = el('input', { class: 'input', type: 'password', placeholder: '访问密码（留空清除）' });
     const expiry = el('input', { class: 'input', type: 'datetime-local', 'aria-label': '过期时间' });
     if (link?.expires_at) expiry.value = toLocalInput(link.expires_at);
@@ -175,4 +193,34 @@ function toLocalInput(value: string): string {
   const date = new Date(value);
   const offset = date.getTimezoneOffset() * 60000;
   return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+}
+
+/** 拉取目标的既有分享并打开分享对话框；各视图共用此入口。 */
+export function openShareForTarget(
+  targetType: ShareTargetType,
+  targetPid: string,
+  targetTitle: string,
+  onError(error: unknown): void,
+): void {
+  void (async () => {
+    try {
+      const shares = (await sharesList()).filter(
+        (share) => share.target_type === targetType && share.target_pid === targetPid,
+      );
+      openShareDialog({
+        targetType,
+        targetPid,
+        targetTitle,
+        shares,
+        onCreate: (input) => shareCreate(input),
+        onUpdate: (input) => shareUpdate(input),
+        onRevoke: async (pid) => {
+          await shareRevoke(pid);
+        },
+        onError,
+      });
+    } catch (err) {
+      onError(err);
+    }
+  })();
 }

@@ -4,6 +4,7 @@ import { attachDropdown, type Dropdown } from '../components/dropdown';
 import { openConfirm, openModal, type ModalOptions } from '../components/modal';
 import { createDateTimePicker } from '../components/date-time-picker';
 import { TodoListView } from '../components/todo-list';
+import { openShareForTarget } from '../components/share-dialog';
 import { toast } from '../components/toast';
 import { clear, el } from '../core/dom';
 import { errorText } from '../core/messages';
@@ -113,6 +114,9 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   const listView = new TodoListView(listBody, {
     onToggle: toggleTodo,
     onEdit: (todo) => openTodoEditor(todo),
+    onShare: (todo) => {
+      openShareForTarget('todo', todo.pid, todo.title, showError);
+    },
     onDelete: confirmDeleteTodo,
   });
 
@@ -274,6 +278,11 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
         { key: 'rename', label: '重命名', onSelect: () => openFolderNameDialog(folder, null) },
         { key: 'move', label: '移动到…', onSelect: () => openFolderMoveDialog(folder) },
         { key: 'duplicate', label: '递归复制', onSelect: () => duplicateFolder(folder) },
+        {
+          key: 'share',
+          label: '分享…',
+          onSelect: () => openShareForTarget('todo_folder', folder.pid, folder.title, showError),
+        },
         { key: 'delete', label: '删除文件夹', danger: true, onSelect: () => confirmDeleteFolder(folder) },
       ]));
       row.appendChild(more);

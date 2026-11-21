@@ -6,6 +6,7 @@ import type { Todo, TodoFolder } from '../ipc/todos';
 export interface TodoListActions {
   onToggle(todo: Todo): Promise<void>;
   onEdit(todo: Todo): void;
+  onShare(todo: Todo): void;
   onDelete(todo: Todo): void;
 }
 
@@ -98,6 +99,13 @@ export class TodoListView {
       'aria-label': `编辑事项：${todo.title}`,
     }, '编辑');
     edit.addEventListener('click', () => this.actions.onEdit(todo));
+    const share = el('button', {
+      class: 'todo-action',
+      type: 'button',
+      title: '分享事项',
+      'aria-label': `分享事项：${todo.title}`,
+    }, '分享');
+    share.addEventListener('click', () => this.actions.onShare(todo));
     const remove = el('button', {
       class: 'todo-action todo-delete',
       type: 'button',
@@ -105,7 +113,7 @@ export class TodoListView {
       'aria-label': `删除事项：${todo.title}`,
     }, '删除');
     remove.addEventListener('click', () => this.actions.onDelete(todo));
-    actions.append(edit, remove);
+    actions.append(edit, share, remove);
 
     item.append(checkbox, main, actions);
     return item;
