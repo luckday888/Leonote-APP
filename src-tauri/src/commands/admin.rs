@@ -389,11 +389,12 @@ pub async fn admin_system_logs_list(
 
 /// 校验 YYYY-MM-DD 日期格式；服务端只接受该格式，非法值返回 400。
 fn is_log_date(value: &str) -> bool {
-    let parts = value.split('-');
-    if parts.len() != 3 {
+    let mut parts = value.split('-');
+    let (Some(year), Some(month), Some(day), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return false;
-    }
-    let (year, month, day) = (parts[0], parts[1], parts[2]);
+    };
     if year.len() != 4 || month.len() != 2 || day.len() != 2 {
         return false;
     }

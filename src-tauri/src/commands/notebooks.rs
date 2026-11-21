@@ -376,7 +376,7 @@ pub async fn notebook_copy(
         .store()
         .with_connection(|conn| {
             match target_pid.as_deref() {
-                Some(target) => db::pid_map_resolve(conn, target),
+                Some(target) => db::pid_map_resolve(conn, target).map(Some),
                 None => Ok(None),
             }
         })
