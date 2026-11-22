@@ -21,6 +21,8 @@ export const ERROR_MESSAGES = {
   QUOTA_EXCEEDED: '存储空间不足，请清理后再试',
   FILE_TOO_LARGE: '文件大小超过限制',
   FILE_TYPE_REJECTED: '文件类型或内容未通过安全校验',
+  ATTACHMENT_TYPE_NOT_ALLOWED: '附件类型不在站点允许列表内，请联系管理员在「站点设置 → 文件安全」中放行',
+  ATTACHMENT_QUOTA_EXCEEDED: '附件存储配额不足，请联系管理员调整',
   MAIL_NOT_CONFIGURED: '邮件服务未配置，请联系管理员',
   MAIL_SEND_FAILED: '邮件发送失败，请稍后再试',
   NOT_IMPLEMENTED: '该功能将在二期提供',
@@ -39,7 +41,12 @@ export function fieldMessage(err, field) {
 
 // 组装给用户看的一句话错误
 export function describeError(err) {
-  if (!err) return '操作失败，请稍后再试';
+  return specificErrorText(err) || '操作失败，请稍后再试';
+}
+
+// 从错误对象中取出可直接展示的具体文案；没有则返回空串。
+function specificErrorText(err) {
+  if (!err || typeof err !== 'object') return '';
   if (err.code === 'RATE_LIMITED' && err.retryAfter) {
     return `操作过于频繁，请 ${err.retryAfter} 秒后再试`;
   }
@@ -49,11 +56,15 @@ export function describeError(err) {
   }
   // 服务端业务文案已经是具体中文（如 NOTEBOOK_NOT_EMPTY），优先展示
   if (err.message && err.code !== 'INTERNAL') return err.message;
-  return codeMessage(err.code) || '操作失败，请稍后再试';
+  return codeMessage(err.code) || '';
 }
 
 export function toastError(err, fallback) {
-  const text = fallback || describeError(err);
+  // 服务端业务错误（带错误码）自带具体文案（如「附件类型不在允许列表内」），优先透出；
+  // 本地异常没有错误码，用调用方给的场景化兜底语，避免暴露原生异常信息。
+  const text = (err && typeof err === 'object' && err.code
+    ? specificErrorText(err)
+    : '') || fallback || '操作失败，请稍后再试';
   toast(text, { type: 'error' });
   if (err && err.requestId) {
     // 仅写入控制台，便于支持排查，不展示给用户

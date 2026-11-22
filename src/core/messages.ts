@@ -60,6 +60,8 @@ export const ERROR_MESSAGES: Record<string, string> = {
   QUOTA_EXCEEDED: '存储空间不足',
   FILE_TOO_LARGE: '文件超过大小限制',
   FILE_TYPE_REJECTED: '文件类型不被允许',
+  ATTACHMENT_TYPE_NOT_ALLOWED: '附件类型不在站点允许列表内，请联系管理员在「站点设置 → 文件安全」中放行',
+  ATTACHMENT_QUOTA_EXCEEDED: '附件存储配额不足，请联系管理员调整',
   MAIL_NOT_CONFIGURED: '邮件服务未配置，请联系管理员',
   MAIL_SEND_FAILED: '邮件发送失败',
   NOT_IMPLEMENTED: '该功能将在二期提供',
