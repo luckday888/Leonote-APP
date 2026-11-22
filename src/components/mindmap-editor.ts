@@ -2,7 +2,7 @@
 
 import { clear, el } from '../core/dom';
 import type { ClientError } from '../ipc/client';
-import type { MindmapDetail } from '../ipc/mindmaps';
+import { mindmapClientConfig, type MindmapClientConfig, type MindmapDetail } from '../ipc/mindmaps';
 
 const DEFAULT_VENDOR_URL = '/vendor/simple-mind-map/0.14.0/simpleMindMap.umd.min.js';
 const DEFAULT_KATEX_PATH = '/vendor/katex/0.16.11/dist/';
@@ -25,6 +25,8 @@ export interface MindmapEditorOptions {
   onExport?(dataUrl: string, fileName: string): Promise<{ bytes: number; destination: string } | null>;
   vendorUrl?: string;
   katexFontPath?: string;
+  /** 导图运行期配置；缺省时由组件自行向服务端读取。 */
+  clientConfig?: MindmapClientConfig;
 }
 
 interface FullEditor {
@@ -41,6 +43,7 @@ interface FullEditorModule {
     initialData: unknown;
     initialTitle: string;
     katexFontPath?: string;
+    clientConfig?: MindmapClientConfig;
     onSave(input: { title: string; folderPid?: string; data: string; thumbnail: string }): Promise<unknown>;
     onBack?(): void;
     onDestroy?(): void;
@@ -84,6 +87,15 @@ export class MindmapEditor {
   ): Promise<MindmapEditor> {
     await Promise.all([loadVendor(options.vendorUrl ?? DEFAULT_VENDOR_URL), acquireStyles()]);
     const { createMindmapEditor } = await loadFullEditor();
+    // 运行期配置取不到时不让编辑器初始化失败，vendor 侧会回落到库默认值。
+    let clientConfig = options.clientConfig;
+    if (!clientConfig) {
+      try {
+        clientConfig = await mindmapClientConfig();
+      } catch {
+        clientConfig = undefined;
+      }
+    }
     const uploadBridge = async (file: File): Promise<unknown> => {
       if (!options.onUploadAttachment) throw new Error('当前导图不允许上传附件');
       return options.onUploadAttachment(file);
@@ -118,6 +130,7 @@ export class MindmapEditor {
         initialData: detail.data,
         initialTitle: detail.title,
         katexFontPath: options.katexFontPath ?? DEFAULT_KATEX_PATH,
+        clientConfig,
         onSave: async (input) => {
           const saved = await options.onSave({
             pid: detail.pid,

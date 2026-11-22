@@ -46,6 +46,20 @@ pub struct Mindmap {
     pub updated_at: String,
 }
 
+/// 导图运行期配置；服务端实时读站点设置下发。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MindmapClientConfig {
+    /// 导入文件前端预检上限（字节）；<=0 表示不限制。
+    #[serde(default)]
+    pub import_file_max_bytes: i64,
+    /// 画布撤销历史栈深度；<=0 表示用库默认值。
+    #[serde(default)]
+    pub max_history_count: i64,
+    /// 单导图 data 上限（字节）；<=0 表示不限制。
+    #[serde(default)]
+    pub data_max_bytes: i64,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct MindmapList {
     pub mindmaps: Vec<Mindmap>,
@@ -103,6 +117,11 @@ impl ApiClient {
     /// 按需获取导图完整 data，用于本地缓存缺失时补全。
     pub async fn mindmap_get(&self, pid: &str) -> Result<MindmapDetail, ClientError> {
         self.get(&format!("/mindmaps/{pid}")).await
+    }
+
+    /// 导图运行期配置（导入上限、撤销栈深度、data 上限）；实时读站点设置。
+    pub async fn mindmap_client_config(&self) -> Result<MindmapClientConfig, ClientError> {
+        self.get("/mindmaps/client-config").await
     }
 
     /// 获取文件夹平铺列表，供同步对账或调用方主动刷新。

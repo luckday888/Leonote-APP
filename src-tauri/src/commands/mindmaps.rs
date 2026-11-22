@@ -9,8 +9,8 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, State};
 
 use crate::api::mindmaps::{
-    DeleteResult, Mindmap, MindmapAttachment, MindmapDetail, MindmapFolder, MindmapFolderTree,
-    MindmapList,
+    DeleteResult, Mindmap, MindmapAttachment, MindmapClientConfig, MindmapDetail, MindmapFolder,
+    MindmapFolderTree, MindmapList,
 };
 use crate::db::{self, MindmapAttachmentRecord, MindmapContentRecord, MindmapFolderRecord, MindmapRecord};
 use crate::error::{ClientError, SerializableError};
@@ -555,12 +555,23 @@ pub async fn mindmap_create(
     Ok(detail)
 }
 
+/// 导图运行期配置；服务端实时读站点设置，取不到时由前端回落到库默认值。
+#[tauri::command]
+pub async fn mindmap_client_config(
+    state: State<'_, AppState>,
+) -> Result<MindmapClientConfig, SerializableError> {
+    state
+        .api
+        .mindmap_client_config()
+        .await
+        .map_err(|error| error.to_serializable())
+}
+
 #[tauri::command]
 pub async fn mindmap_get(
     state: State<'_, AppState>,
     req: MindmapPidRequest,
-) -> Result<MindmapDetail, SerializableError> {
-    validate_pid(&req.pid)?;
+) -> Result<MindmapDetail, SerializableError> {    validate_pid(&req.pid)?;
     let (cached, resolved_pid) = state
         .sync
         .store()

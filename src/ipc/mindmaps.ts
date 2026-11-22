@@ -69,6 +69,16 @@ export interface MindmapAttachment {
   url: string;
 }
 
+/** 导图运行期配置；服务端实时读站点设置下发。 */
+export interface MindmapClientConfig {
+  /** 导入文件前端预检上限（字节）；<=0 表示不限制。 */
+  import_file_max_bytes: number;
+  /** 画布撤销历史栈深度；<=0 表示用库默认值。 */
+  max_history_count: number;
+  /** 单导图 data 上限（字节）；<=0 表示不限制。 */
+  data_max_bytes: number;
+}
+
 export interface SaveMindmapInput {
   pid: string;
   title: string;
@@ -154,6 +164,11 @@ export function mindmapCreate(input: {
 
 export function mindmapGet(pid: string): Promise<MindmapDetail> {
   return call<MindmapDetail>('mindmap_get', { req: { pid } });
+}
+
+/** 导图运行期配置；服务端实时读站点设置，取不到时由编辑器回落到库默认值。 */
+export function mindmapClientConfig(): Promise<MindmapClientConfig> {
+  return call<MindmapClientConfig>('mindmap_client_config');
 }
 
 export function mindmapSave(input: SaveMindmapInput): Promise<MindmapDetail> {
