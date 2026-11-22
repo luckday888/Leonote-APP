@@ -75,8 +75,23 @@ export const ERROR_MESSAGES: Record<string, string> = {
   CONFLICT: '数据冲突',
 };
 
-/** 将 IPC 错误对象映射为可展示文案；未知错误码回退显示 message */
+/**
+ * 客户端本地错误码；这些码的 message 由 Rust 侧拼装了具体原因，
+ * 展示时保留原文，其余错误码仍用固定文案。
+ */
+const LOCAL_ERROR_CODES = new Set(['STORAGE', 'AUTH']);
+
+/**
+ * 将 IPC 错误对象映射为可展示文案。
+ *
+ * 服务端错误码用固定文案，避免直接展示服务端原始提示；
+ * 本地错误码（STORAGE/AUTH 等）的 message 本身已带「本地存储错误：<原因>」
+ * 这类前缀与细节，丢掉它会让真实原因无从查起，故原样展示。
+ */
 export function errorText(err: ClientError): string {
+  if (err.code && LOCAL_ERROR_CODES.has(err.code)) {
+    return err.message || ERROR_MESSAGES[err.code];
+  }
   if (err.code && ERROR_MESSAGES[err.code]) {
     return ERROR_MESSAGES[err.code];
   }
