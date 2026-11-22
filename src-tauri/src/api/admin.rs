@@ -126,6 +126,7 @@ pub struct AdminAuditLog {
     pub created_at: String,
 }
 
+/// 审计日志分页结果；page 参数为空时走游标分页，total 为 0。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AdminAuditPage {
     #[serde(default)]
@@ -134,6 +135,12 @@ pub struct AdminAuditPage {
     pub has_more: bool,
     #[serde(default)]
     pub next_cursor: String,
+    /// 过滤命中的总条数，仅页码分页时由服务端下发。
+    #[serde(default)]
+    pub total: i64,
+    /// 当前页号，仅页码分页时由服务端下发。
+    #[serde(default)]
+    pub page: i32,
 }
 
 /// 跨属主标签 DTO
@@ -179,7 +186,7 @@ pub struct AdminSystemLog {
     pub fields: std::collections::HashMap<String, String>,
 }
 
-/// 系统日志分页结果；游标为空表示没有下一页。
+/// 系统日志分页结果；page 参数为空时走游标分页，total 为 0。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AdminSystemLogPage {
     #[serde(default)]
@@ -188,6 +195,12 @@ pub struct AdminSystemLogPage {
     pub has_more: bool,
     #[serde(default)]
     pub next_cursor: String,
+    /// 过滤命中的总条数，仅页码分页时由服务端下发。
+    #[serde(default)]
+    pub total: i64,
+    /// 当前页号，仅页码分页时由服务端下发。
+    #[serde(default)]
+    pub page: i32,
 }
 
 impl ApiClient {
@@ -207,6 +220,7 @@ impl ApiClient {
             &[("search", search), ("status", status), ("role", role)],
             cursor,
             limit,
+            None,
         );
         self.get(&query_path("/admin/users", &params)?).await
     }
@@ -307,6 +321,7 @@ impl ApiClient {
         to: &str,
         cursor: &str,
         limit: u32,
+        page: Option<u32>,
     ) -> Result<AdminAuditPage, ClientError> {
         let params = page_params(
             &[
@@ -317,6 +332,7 @@ impl ApiClient {
             ],
             cursor,
             limit,
+            page,
         );
         self.get(&query_path("/admin/audit-logs", &params)?).await
     }
@@ -332,6 +348,7 @@ impl ApiClient {
             &[("search", search), ("user_pid", user_pid)],
             cursor,
             limit,
+            None,
         );
         self.get(&query_path("/admin/tags", &params)?).await
     }
@@ -363,20 +380,27 @@ impl ApiClient {
         keyword: &str,
         cursor: &str,
         limit: u32,
+        page: Option<u32>,
     ) -> Result<AdminSystemLogPage, ClientError> {
         let params = page_params(
             &[("date", date), ("level", level), ("keyword", keyword)],
             cursor,
             limit,
+            page,
         );
         self.get(&query_path("/admin/system-logs", &params)?).await
     }
 }
 
+/// 组装分页查询参数。
+///
+/// page 为 Some 时传页码分页参数，服务端返回 total 与 page；
+/// page 为 None 时沿用游标分页，行为与页码模式互不影响。
 fn page_params(
     filters: &[(&str, &str)],
     cursor: &str,
     limit: u32,
+    page: Option<u32>,
 ) -> Vec<(String, String)> {
     let mut params = filters
         .iter()
@@ -384,7 +408,9 @@ fn page_params(
         .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
         .collect::<Vec<_>>();
     params.push(("limit".to_string(), limit.to_string()));
-    if !cursor.is_empty() {
+    if let Some(page) = page {
+        params.push(("page".to_string(), page.to_string()));
+    } else if !cursor.is_empty() {
         params.push(("cursor".to_string(), cursor.to_string()));
     }
     params

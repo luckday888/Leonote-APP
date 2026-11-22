@@ -84,6 +84,9 @@ pub struct AdminAuditListRequest {
     pub cursor: String,
     #[serde(default)]
     pub limit: Option<u32>,
+    /// 页码分页页号（1 起）；为空时服务端按游标分页。
+    #[serde(default)]
+    pub page: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -121,6 +124,9 @@ pub struct AdminSystemLogsListRequest {
     pub cursor: String,
     #[serde(default)]
     pub limit: Option<u32>,
+    /// 页码分页页号（1 起）；为空时服务端按游标分页。
+    #[serde(default)]
+    pub page: Option<u32>,
 }
 
 /// 校验当前会话身份；每次调用都回读 /me，避免普通账号利用缓存或伪造前端参数进入后台
@@ -334,6 +340,7 @@ pub async fn admin_audit_list(
         return Err(validation("动作筛选长度不能超过 64 个字符"));
     }
     validate_cursor(&req.cursor)?;
+    validate_page(req.page)?;
     let from = parse_optional_time(&req.from, "起始时间")?;
     let to = parse_optional_time(&req.to, "结束时间")?;
     if let (Some(from), Some(to)) = (from, to) {
@@ -349,7 +356,8 @@ pub async fn admin_audit_list(
             &req.from,
             &req.to,
             &req.cursor,
-            page_limit(req.limit)?,
+            log_page_limit(req.limit)?,
+            req.page,
         )
         .await
         .map_err(|error| error.to_serializable())
@@ -374,6 +382,7 @@ pub async fn admin_system_logs_list(
         return Err(validation("关键字长度不能超过 128 个字符"));
     }
     validate_cursor(&req.cursor)?;
+    validate_page(req.page)?;
     state
         .api
         .admin_system_logs_list(
@@ -381,7 +390,8 @@ pub async fn admin_system_logs_list(
             level,
             req.keyword.trim(),
             &req.cursor,
-            page_limit(req.limit)?,
+            log_page_limit(req.limit)?,
+            req.page,
         )
         .await
         .map_err(|error| error.to_serializable())
@@ -486,6 +496,28 @@ fn page_limit(limit: Option<u32>) -> Result<u32, SerializableError> {
         return Err(validation("每页数量必须在 1 到 100 之间"));
     }
     Ok(limit)
+}
+
+/// 日志页每页条数上限：与服务端审计日志、系统日志的单页上限一致。
+const LOG_PAGE_LIMIT_MAX: u32 = 200;
+
+/// 日志页每页条数校验；与普通列表不同，允许到 200（对齐后端每页条数下拉最大档）。
+fn log_page_limit(limit: Option<u32>) -> Result<u32, SerializableError> {
+    let limit = limit.unwrap_or(50);
+    if !(1..=LOG_PAGE_LIMIT_MAX).contains(&limit) {
+        return Err(validation("每页数量必须在 1 到 200 之间"));
+    }
+    Ok(limit)
+}
+
+/// 页号校验：服务端要求页码为大于 0 的整数，非法值会返回 400。
+fn validate_page(page: Option<u32>) -> Result<(), SerializableError> {
+    if let Some(page) = page {
+        if page < 1 {
+            return Err(validation("页号必须是大于 0 的整数"));
+        }
+    }
+    Ok(())
 }
 
 fn validate_tag_name(name: &str) -> Result<(), SerializableError> {
