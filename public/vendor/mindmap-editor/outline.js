@@ -7,9 +7,11 @@
 // 数据源为 renderer.renderTree（节点数据树），显示走数据字段；操作命令需要节点实例，
 // 统一经 renderer.findNodeByUid(uid) 取回，避免把数据对象当实例传导致命令失效。
 
-import { el } from '../core/dom.js';
+import { el, icon } from '../core/dom.js';
 
 let outlineEl = null;
+let treeEl = null;
+let statEl = null;
 let outlineTimer = null;
 let active = false;
 let mindMap = null;
@@ -42,6 +44,8 @@ export function destroyOutline() {
     try { mindMap.off('data_change', onDataChange); } catch (e) { /* 忽略 */ }
   }
   if (outlineEl) { outlineEl.remove(); outlineEl = null; }
+  treeEl = null;
+  statEl = null;
   active = false;
   dragState = null;
   mindMap = null;
@@ -104,19 +108,53 @@ function renderOutline() {
   if (!mindMap || !outlineEl) return;
   const renderTree = mindMap.renderer && mindMap.renderer.renderTree;
   if (!renderTree) return;
-  outlineEl.innerHTML = '';
-  const ul = buildUl(renderTree);
-  outlineEl.appendChild(ul);
+  // 统计条与大纲树分层渲染：统计条常驻顶部，重绘时只换内容不换容器。
+  if (!statEl || !treeEl) {
+    statEl = el('div', { class: 'mindmap-outline-stat' });
+    treeEl = el('div', { class: 'mindmap-outline-tree' });
+    outlineEl.appendChild(statEl);
+    outlineEl.appendChild(treeEl);
+  }
+  treeEl.innerHTML = '';
+  renderStat(countStats(renderTree));
+  treeEl.appendChild(buildUl(renderTree));
+}
+
+// 统计节点总数与最大层级深度，用于顶部统计条
+function countStats(treeNode) {
+  const stats = { count: 0, depth: 0 };
+  const walk = (n, depth) => {
+    if (!n) return;
+    stats.count += 1;
+    if (depth > stats.depth) stats.depth = depth;
+    (n.children || []).forEach((c) => walk(c, depth + 1));
+  };
+  walk(treeNode, 1);
+  return stats;
+}
+
+// 顶部统计条：两个指标卡片（节点数 / 层级深度）
+function renderStat(stats) {
+  if (!statEl) return;
+  statEl.innerHTML = '';
+  const item = (label, value) => {
+    const box = el('div', { class: 'mindmap-outline-stat-item' });
+    box.appendChild(el('span', { class: 'mindmap-outline-stat-value', text: String(value) }));
+    box.appendChild(el('span', { class: 'mindmap-outline-stat-label', text: label }));
+    return box;
+  };
+  statEl.appendChild(item('节点', stats.count));
+  statEl.appendChild(item('层级', stats.depth));
 }
 
 function buildUl(treeNode) {
-  const ul = el('ul');
+  const ul = el('ul', { class: 'mindmap-outline-list' });
   if (!treeNode) return ul;
-  ul.appendChild(buildLi(treeNode));
+  ul.appendChild(buildLi(treeNode, 1));
   return ul;
 }
 
-function buildLi(treeNode) {
+function buildLi(treeNode, depth) {
   const li = el('li', { class: 'mindmap-outline-node' });
   const nodeData = treeNode.data || {};
   const isGeneralization = !!nodeData.isGeneralization;
@@ -124,20 +162,25 @@ function buildLi(treeNode) {
   const uid = uidOf(treeNode);
   const children = treeNode.children || [];
   const expanded = nodeData.expand !== false && children.length > 0;
+  const hasChildren = children.length > 0;
 
   const row = el('div', {
     class: 'mindmap-outline-row' + (isGeneralization ? ' is-generalization' : ''),
     draggable: !isGeneralization ? 'true' : 'false',
   });
 
-  // 展开箭头
-  const toggle = el('span', {
-    class: 'mindmap-outline-toggle',
-    text: expanded ? '▾' : '▸',
-    'aria-label': '展开/收起',
-  });
+  // 展开箭头：有子节点时显示 chevron 图标，无子节点时留同宽占位以保持文本对齐
+  const toggle = hasChildren
+    ? el('button', {
+      class: 'mindmap-outline-toggle',
+      type: 'button',
+      'aria-label': expanded ? '收起' : '展开',
+      'aria-expanded': expanded ? 'true' : 'false',
+    }, [icon(expanded ? 'chevron-down' : 'chevron-right', 'mindmap-outline-toggle-icon')])
+    : el('span', { class: 'mindmap-outline-toggle is-empty', 'aria-hidden': 'true' });
   toggle.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (!hasChildren) return;
     const node = nodeInstance(uid);
     if (!node) return;
     mindMap.execCommand('SET_NODE_EXPAND', node, !expanded);
@@ -184,8 +227,9 @@ function buildLi(treeNode) {
 
   // 删除钮
   const del = el('button', {
-    class: 'mindmap-outline-delete', type: 'button', text: '×', 'aria-label': '删除',
-  });
+    class: 'mindmap-outline-delete', type: 'button',
+    'aria-label': '删除节点', title: '删除节点',
+  }, [icon('trash3', 'mindmap-outline-delete-icon')]);
   del.addEventListener('click', (e) => {
     e.stopPropagation();
     const node = nodeInstance(uid);
@@ -196,7 +240,9 @@ function buildLi(treeNode) {
   });
 
   // 拖拽柄：把本行节点拖到另一行节点下（防环由选择器侧保证）
-  const handle = el('span', { class: 'mindmap-outline-drag', text: '⠿', 'aria-label': '拖拽移动' });
+  const handle = el('span', {
+    class: 'mindmap-outline-drag', 'aria-label': '拖拽移动', title: '拖拽调整层级',
+  }, [icon('grip-vertical', 'mindmap-outline-drag-icon')]);
   handle.addEventListener('mousedown', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -256,7 +302,7 @@ function buildLi(treeNode) {
 
   if (expanded && children.length > 0) {
     const childrenUl = el('ul');
-    children.forEach((c) => childrenUl.appendChild(buildLi(c)));
+    children.forEach((c) => childrenUl.appendChild(buildLi(c, depth + 1)));
     li.appendChild(childrenUl);
   }
   return li;

@@ -1512,12 +1512,47 @@ body.writing-mode.writing-peek .pane-list {
   border-radius: 4px; cursor: default;
 }
 .mindmap-outline-row:hover { background: var(--bg-subtle); }
-.mindmap-outline-toggle { font-size: 11px; user-select: none; }
+.mindmap-outline-toggle {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; flex: 0 0 18px; padding: 0;
+  border: 0; background: transparent; color: var(--text-muted);
+  font-size: 11px; user-select: none; cursor: pointer;
+}
+.mindmap-outline-toggle.is-empty { cursor: default; }
+.mindmap-outline-toggle:not(.is-empty):hover { color: var(--c-primary); }
+.mindmap-outline-toggle:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 1px; }
+.mindmap-outline-toggle-icon { font-size: 12px; line-height: 1; }
 .mindmap-outline-text { flex: 1; outline: none; white-space: pre-wrap; }
 .mindmap-outline-text.is-generalization { color: var(--text-muted); opacity: 0.7; }
-.mindmap-outline-delete { color: var(--text-muted); font-size: 14px; line-height: 1; }
+.mindmap-outline-delete {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; padding: 0; border: 0; background: transparent;
+  color: var(--text-muted); font-size: 14px; line-height: 1; cursor: pointer;
+}
 .mindmap-outline-delete:hover { color: var(--c-danger); }
-.mindmap-outline-drag { color: var(--text-muted); cursor: grab; user-select: none; }
+.mindmap-outline-delete-icon { font-size: 12px; line-height: 1; }
+.mindmap-outline-drag {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; color: var(--text-muted); cursor: grab; user-select: none;
+}
+.mindmap-outline-drag-icon { font-size: 13px; line-height: 1; }
+
+/* 顶部统计条：节点总数 / 层级深度 */
+.mindmap-outline-stat {
+  display: flex; gap: 10px; margin-bottom: 12px;
+  position: sticky; top: 0; z-index: 1; padding-bottom: 8px;
+  background: var(--bg-app);
+}
+.mindmap-outline-stat-item {
+  display: inline-flex; flex-direction: column; gap: 2px;
+  padding: 6px 12px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--bg-surface); min-width: 64px;
+}
+.mindmap-outline-stat-value { font-size: 16px; font-weight: 600; color: var(--text); }
+.mindmap-outline-stat-label { font-size: 11px; color: var(--text-muted); }
+.mindmap-outline-tree { min-width: 0; }
+.mindmap-outline-list { padding-left: 18px; margin: 0; }
+.mindmap-outline > .mindmap-outline-tree > .mindmap-outline-list { padding-left: 0; }
 .mindmap-outline-row.is-drop-target { background: var(--c-primary-weak); outline: 1px dashed var(--c-primary); }
 .mindmap-outline.is-dragging .mindmap-outline-row { opacity: 0.6; }
 .mindmap-outline-tip {
