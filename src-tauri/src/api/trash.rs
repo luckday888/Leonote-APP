@@ -74,7 +74,7 @@ impl ApiClient {
         target_notebook_pid: Option<&str>,
     ) -> Result<TrashRestoreResult, ClientError> {
         self.post(
-            &format!("/trash/{kind}/{pid}/restore"),
+            &format!("/trash/{}/{pid}/restore", route_segment(kind)),
             &serde_json::json!({ "target_notebook_pid": target_notebook_pid }),
         )
         .await
@@ -86,11 +86,40 @@ impl ApiClient {
         kind: &str,
         pid: &str,
     ) -> Result<TrashPurgeResult, ClientError> {
-        self.delete(&format!("/trash/{kind}/{pid}")).await
+        self.delete(&format!("/trash/{}/{pid}", route_segment(kind)))
+            .await
     }
 
     /// 清空当前账号回收站
     pub async fn trash_empty(&self) -> Result<TrashEmptyResult, ClientError> {
         self.post("/trash/empty", &serde_json::json!({})).await
+    }
+}
+
+/// 把回收站对象类型映射为服务端路由段。
+///
+/// 服务端路由用连字符（mindmap-folder），而列表返回的类型值是下划线
+/// （mindmap_folder），两者不一致时直接透传会导致 404。
+fn route_segment(kind: &str) -> &str {
+    match kind {
+        "mindmap_folder" => "mindmap-folder",
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::route_segment;
+
+    #[test]
+    fn mindmap_folder_uses_hyphen_route_segment() {
+        assert_eq!(route_segment("mindmap_folder"), "mindmap-folder");
+    }
+
+    #[test]
+    fn other_kinds_keep_original_segment() {
+        for kind in ["note", "notebook", "todo", "folder", "mindmap"] {
+            assert_eq!(route_segment(kind), kind);
+        }
     }
 }
