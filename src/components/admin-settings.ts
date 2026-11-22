@@ -407,6 +407,8 @@ function buildExtensionControl(
     'aria-label': `${field.label}输入框`,
   });
   let extensions = parseExtensions(value);
+  // 复选框同步钩子；规则库多选开关建好后挂上，文本框增删时同步其勾选态。
+  let syncPicker: (() => void) | null = null;
 
   const render = (): void => {
     box.querySelectorAll('.admin-chip').forEach((chip) => chip.remove());
@@ -426,6 +428,7 @@ function buildExtensionControl(
       chip.appendChild(remove);
       box.insertBefore(chip, input);
     }
+    syncPicker?.();
   };
   const addInput = (): void => {
     const incoming = input.value.split(/[,，\n]/).map(normalizeExtension).filter(Boolean);
@@ -444,22 +447,26 @@ function buildExtensionControl(
   });
   input.addEventListener('blur', addInput);
   box.appendChild(input);
-  render();
+
+  const wrapper = el('div', { class: 'admin-extension-control' });
+  wrapper.appendChild(box);
 
   // 附件类型字段额外提供规则库多选开关，勾选即加入白名单。
-  const picker = field.key === 'upload.allowed_attachment_types'
-    ? buildAttachmentTypePicker(attachmentTypes, extensions, (extension) => {
+  if (field.key === 'upload.allowed_attachment_types') {
+    const picker = buildAttachmentTypePicker(attachmentTypes, extensions, (extension) => {
       if (!extensions.includes(extension)) {
         extensions = [...extensions, extension];
         render();
         onChange();
       }
-    })
-    : null;
+    });
+    if (picker) {
+      wrapper.appendChild(picker.element);
+      syncPicker = () => picker.sync(extensions);
+    }
+  }
 
-  const wrapper = el('div', { class: 'admin-extension-control' });
-  wrapper.appendChild(box);
-  if (picker) wrapper.appendChild(picker);
+  render();
 
   return {
     input: wrapper,
@@ -478,7 +485,7 @@ function buildAttachmentTypePicker(
   types: AdminAttachmentType[],
   selected: string[],
   onToggle: (extension: string) => void,
-): HTMLElement | null {
+): { element: HTMLElement; sync: (selected: string[]) => void } | null {
   if (types.length === 0) return null;
 
   const container = el('div', { class: 'admin-type-picker' });
@@ -489,7 +496,8 @@ function buildAttachmentTypePicker(
     groups.set(type.category, bucket);
   }
 
-  const selectedSet = new Set(selected);
+  // 记录每个扩展名对应的复选框，便于与文本框里的白名单保持同步。
+  const checkboxes = new Map<string, HTMLInputElement>();
   for (const [category, items] of groups) {
     const groupBox = el('div', { class: 'admin-type-group' });
     groupBox.appendChild(el('div', { class: 'admin-type-group-title' }, CATEGORY_LABELS[category] ?? category));
@@ -497,18 +505,26 @@ function buildAttachmentTypePicker(
     for (const item of items) {
       const extension = normalizeExtension(item.ext);
       const checkbox = el('input', { type: 'checkbox' });
-      checkbox.checked = selectedSet.has(extension);
       checkbox.addEventListener('change', () => {
         if (checkbox.checked) onToggle(extension);
       });
       const label = el('label', { class: 'admin-type-item' });
       label.append(checkbox, el('span', { class: 'admin-type-ext' }, extension), el('span', { class: 'admin-type-label' }, item.label));
       list.appendChild(label);
+      checkboxes.set(extension, checkbox);
     }
     groupBox.appendChild(list);
     container.appendChild(groupBox);
   }
-  return container;
+
+  const sync = (current: string[]): void => {
+    const active = new Set(current.map(normalizeExtension));
+    for (const [extension, checkbox] of checkboxes) {
+      checkbox.checked = active.has(extension);
+    }
+  };
+  sync(selected);
+  return { element: container, sync };
 }
 
 function parseExtensions(value: AdminSettingPrimitive | undefined): string[] {
