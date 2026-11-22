@@ -105,6 +105,22 @@ pub struct AdminSettingsGroupSchema {
     pub fields: Vec<AdminSettingField>,
 }
 
+/// 附件类型规则库条目；与服务端 fileup 规则库对齐。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminAttachmentType {
+    /// 扩展名（小写，不含点）。
+    pub ext: String,
+    /// 规则的 MIME 类型。
+    #[serde(default)]
+    pub mime: String,
+    /// 分类标识（document/archive/media 等）。
+    #[serde(default)]
+    pub category: String,
+    /// 中文展示名。
+    #[serde(default)]
+    pub label: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AdminMailTestResult {
     pub sent: bool,
@@ -311,6 +327,11 @@ impl ApiClient {
     pub async fn admin_mail_test(&self, to: &str) -> Result<AdminMailTestResult, ClientError> {
         self.post("/admin/settings/mail/test", &serde_json::json!({ "to": to }))
             .await
+    }
+
+    /// 附件类型规则库清单；只读，供管理后台渲染附件类型多选开关。
+    pub async fn admin_attachment_types(&self) -> Result<Vec<AdminAttachmentType>, ClientError> {
+        self.get("/admin/attachment-types").await
     }
 
     pub async fn admin_audit_list(

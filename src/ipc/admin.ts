@@ -95,6 +95,17 @@ export interface AdminSettingsUpdateResult {
   rejected_extensions: string[];
 }
 
+/** 附件类型规则库条目；与服务端 fileup 规则库对齐。 */
+export interface AdminAttachmentType {
+  /** 扩展名（小写，不含点）。 */
+  ext: string;
+  mime: string;
+  /** 分类标识（document/archive/media 等）。 */
+  category: string;
+  /** 中文展示名。 */
+  label: string;
+}
+
 export interface AdminAuditLog {
   pid: string;
   user_pid: string;
@@ -234,6 +245,11 @@ export function adminSettingsUpdate(
 
 export function adminMailTest(to: string): Promise<{ sent: boolean }> {
   return call<{ sent: boolean }>('admin_mail_test', { req: { to } });
+}
+
+/** 附件类型规则库清单；只读数据源，用于渲染附件类型多选开关。 */
+export function adminAttachmentTypes(): Promise<AdminAttachmentType[]> {
+  return call<AdminAttachmentType[]>('admin_attachment_types');
 }
 
 export function adminAuditList(params: AdminAuditListParams = {}): Promise<AdminAuditPage> {

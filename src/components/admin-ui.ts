@@ -380,6 +380,11 @@ export function createAdminStyles(): HTMLStyleElement {
 .admin-chip-box{display:flex;gap:6px;flex-wrap:wrap;padding:7px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-surface)}
 .admin-chip-box input{flex:1;min-width:140px;border:0;box-shadow:none;padding:4px}.admin-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:999px;background:var(--bg-subtle);color:var(--text)}
 .admin-chip button{border:0;padding:0;background:transparent;font-size:12px}.admin-chip.is-blocked{background:var(--c-danger-weak);color:var(--c-danger);border:1px solid var(--c-danger)}
+.admin-extension-control{display:flex;flex-direction:column;gap:10px}.admin-type-picker{border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;background:var(--bg-subtle)}
+.admin-type-group+.admin-type-group{margin-top:10px}.admin-type-group-title{font-size:12px;color:var(--text-muted);margin-bottom:6px}
+.admin-type-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px}
+.admin-type-item{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
+.admin-type-ext{font-family:var(--font-mono,monospace);font-size:12px}.admin-type-label{color:var(--text-muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .admin-rejected{margin-top:8px;color:var(--c-danger);font-size:12px}.admin-rejected .admin-chip{margin:3px}
 .admin-detail{font-family:var(--font-mono,monospace);font-size:12px;white-space:pre-wrap;min-width:220px}.admin-selection{display:flex;align-items:center;gap:10px;margin-bottom:12px}
 .admin-audit-filter input[type=datetime-local]{min-width:205px}.admin-self{font-size:12px;color:var(--text-muted)}

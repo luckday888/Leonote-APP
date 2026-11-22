@@ -5,10 +5,10 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::api::admin::{
-    AdminActor, AdminAuditPage, AdminDeleteTagsResult, AdminDeleteUserResult, AdminMailTestResult,
-    AdminResetPasswordResult, AdminSettings, AdminSettingsGroupSchema, AdminSettingsPatch,
-    AdminSettingsUpdateResult, AdminSystemLogPage, AdminTag, AdminTagPage, AdminUser,
-    AdminUserPage,
+    AdminActor, AdminAttachmentType, AdminAuditPage, AdminDeleteTagsResult,
+    AdminDeleteUserResult, AdminMailTestResult, AdminResetPasswordResult, AdminSettings,
+    AdminSettingsGroupSchema, AdminSettingsPatch, AdminSettingsUpdateResult, AdminSystemLogPage,
+    AdminTag, AdminTagPage, AdminUser, AdminUserPage,
 };
 use crate::error::SerializableError;
 use crate::state::AppState;
@@ -323,6 +323,19 @@ pub async fn admin_mail_test(
     state
         .api
         .admin_mail_test(to)
+        .await
+        .map_err(|error| error.to_serializable())
+}
+
+/// 附件类型规则库清单；只读数据源，供管理后台渲染附件类型多选开关。
+#[tauri::command]
+pub async fn admin_attachment_types(
+    state: State<'_, AppState>,
+) -> Result<Vec<AdminAttachmentType>, SerializableError> {
+    require_admin(state.inner()).await?;
+    state
+        .api
+        .admin_attachment_types()
         .await
         .map_err(|error| error.to_serializable())
 }

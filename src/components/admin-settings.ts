@@ -2,10 +2,12 @@
 
 import { clear, el } from '../core/dom';
 import {
+  adminAttachmentTypes,
   adminMailTest,
   adminSettingsGet,
   adminSettingsSchema,
   adminSettingsUpdate,
+  type AdminAttachmentType,
   type AdminSettingField,
   type AdminSettingPrimitive,
   type AdminSettings,
@@ -33,6 +35,13 @@ const UPLOAD_LIST_FIELDS = new Set([
   'upload.allowed_attachment_types',
 ]);
 
+/** 附件类型规则库分类的中文标题。 */
+const CATEGORY_LABELS: Record<string, string> = {
+  document: '文档',
+  archive: '压缩包',
+  media: '音视频',
+};
+
 interface SettingControl {
   element: HTMLElement;
   input: HTMLElement;
@@ -57,6 +66,8 @@ export function renderAdminSettings(root: HTMLElement): () => void {
   let disposed = false;
   const dialogClosers = new Set<() => void>();
   const rejectedByGroup = new Map<string, string[]>();
+  /** 附件类型规则库清单；为空时附件类型字段退化为纯文本输入。 */
+  let attachmentTypes: AdminAttachmentType[] = [];
 
   function trackedModal(options: ModalOptions): () => void {
     let close: () => void;
@@ -76,6 +87,13 @@ export function renderAdminSettings(root: HTMLElement): () => void {
       const [schema, values] = await Promise.all([adminSettingsSchema(), adminSettingsGet()]);
       if (disposed) return;
       settings = values;
+      // 附件类型规则库用于渲染多选开关；取不到时退化为纯文本输入，不阻塞设置页。
+      try {
+        attachmentTypes = await adminAttachmentTypes();
+      } catch {
+        attachmentTypes = [];
+      }
+      if (disposed) return;
       loading.remove();
       clear(cards);
       for (const group of schema) {
@@ -108,7 +126,7 @@ export function renderAdminSettings(root: HTMLElement): () => void {
     };
     const groupValues = settings[group.group] ?? {};
     for (const field of group.fields) {
-      const control = buildSettingControl(field, groupValues, markDirty);
+      const control = buildSettingControl(field, groupValues, markDirty, attachmentTypes);
       controls.set(field.key, control);
       fields.appendChild(control.element);
     }
@@ -250,6 +268,7 @@ function buildSettingControl(
   field: AdminSettingField,
   groupValues: AdminSettingsGroup,
   onChange: () => void,
+  attachmentTypes: AdminAttachmentType[],
 ): SettingControl {
   const row = el('div', { class: 'admin-field' });
   const id = `admin-setting-${fieldSequence += 1}`;
@@ -260,7 +279,7 @@ function buildSettingControl(
   const value = groupValues[field.key];
 
   if (UPLOAD_LIST_FIELDS.has(field.key)) {
-    const control = buildExtensionControl(field, value, id, error, onChange);
+    const control = buildExtensionControl(field, value, id, error, onChange, attachmentTypes);
     controlBox.append(control.input, buildListHint(field.key), error);
     return { ...control, element: row, error };
   }
@@ -378,6 +397,7 @@ function buildExtensionControl(
   id: string,
   error: HTMLElement,
   onChange: () => void,
+  attachmentTypes: AdminAttachmentType[],
 ): Pick<SettingControl, 'input' | 'read' | 'validate'> {
   const box = el('div', { class: 'admin-chip-box' });
   const input = el('input', {
@@ -425,11 +445,70 @@ function buildExtensionControl(
   input.addEventListener('blur', addInput);
   box.appendChild(input);
   render();
+
+  // 附件类型字段额外提供规则库多选开关，勾选即加入白名单。
+  const picker = field.key === 'upload.allowed_attachment_types'
+    ? buildAttachmentTypePicker(attachmentTypes, extensions, (extension) => {
+      if (!extensions.includes(extension)) {
+        extensions = [...extensions, extension];
+        render();
+        onChange();
+      }
+    })
+    : null;
+
+  const wrapper = el('div', { class: 'admin-extension-control' });
+  wrapper.appendChild(box);
+  if (picker) wrapper.appendChild(picker);
+
   return {
-    input: box,
+    input: wrapper,
     read: () => extensions.join(','),
     validate: () => true,
   };
+}
+
+/**
+ * 附件类型规则库多选开关。
+ *
+ * 规则库来自服务端 GET /admin/attachment-types，是附件类型的权威来源；
+ * 已有白名单中的类型默认勾选，勾选后并入白名单，管理员仍可用文本框补充库外类型。
+ */
+function buildAttachmentTypePicker(
+  types: AdminAttachmentType[],
+  selected: string[],
+  onToggle: (extension: string) => void,
+): HTMLElement | null {
+  if (types.length === 0) return null;
+
+  const container = el('div', { class: 'admin-type-picker' });
+  const groups = new Map<string, AdminAttachmentType[]>();
+  for (const type of types) {
+    const bucket = groups.get(type.category) ?? [];
+    bucket.push(type);
+    groups.set(type.category, bucket);
+  }
+
+  const selectedSet = new Set(selected);
+  for (const [category, items] of groups) {
+    const groupBox = el('div', { class: 'admin-type-group' });
+    groupBox.appendChild(el('div', { class: 'admin-type-group-title' }, CATEGORY_LABELS[category] ?? category));
+    const list = el('div', { class: 'admin-type-list' });
+    for (const item of items) {
+      const extension = normalizeExtension(item.ext);
+      const checkbox = el('input', { type: 'checkbox' });
+      checkbox.checked = selectedSet.has(extension);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) onToggle(extension);
+      });
+      const label = el('label', { class: 'admin-type-item' });
+      label.append(checkbox, el('span', { class: 'admin-type-ext' }, extension), el('span', { class: 'admin-type-label' }, item.label));
+      list.appendChild(label);
+    }
+    groupBox.appendChild(list);
+    container.appendChild(groupBox);
+  }
+  return container;
 }
 
 function parseExtensions(value: AdminSettingPrimitive | undefined): string[] {
