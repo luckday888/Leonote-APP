@@ -1,10 +1,10 @@
-// 系统日志面板：按日期、级别与关键字查询服务端系统日志，倒序游标分页
+// 系统日志面板：按日期、级别与关键字查询服务端系统日志，倒序页码分页
 
 import { clear, el } from '../core/dom';
 import { adminSystemLogsList, type AdminSystemLog } from '../ipc/admin';
 import { toast } from './toast';
 import {
-  AdminCursorPager,
+  AdminPagePager,
   adminTableMessage,
   describeAdminError,
   formatAdminDate,
@@ -56,55 +56,56 @@ export function renderAdminSystemLogs(root: HTMLElement): () => void {
   table.append(head, tbody);
   tableWrap.appendChild(table);
 
-  const pager = new AdminCursorPager((page) => void loadPage(page));
+  const pager = new AdminPagePager(
+    (page, pageSize) => void loadPage(page, pageSize),
+    'leonote.admin.syslog.page-size',
+  );
   panel.append(intro, toolbar, tableWrap, pager.element);
   root.appendChild(panel);
 
-  let cursorStack = [''];
-  let currentPage = 0;
-  let hasMore = false;
   let loading = false;
   let sequence = 0;
   let disposed = false;
+  /** 页码越界回落后需重新拉取该页数据。 */
+  let pendingReload = false;
 
-  async function loadPage(page: number): Promise<void> {
-    if (loading || disposed || page < 0 || (page > 0 && !cursorStack[page])) return;
+  async function loadPage(page: number, pageSize: number): Promise<void> {
+    if (loading || disposed) return;
     loading = true;
     const requestSequence = ++sequence;
-    pager.update(page, hasMore, true);
     adminTableMessage(tbody, 5, '正在加载系统日志…');
     try {
       const result = await adminSystemLogsList({
         date: date.value,
         level: level.value,
         keyword: keyword.value.trim(),
-        cursor: cursorStack[page] ?? '',
-        limit: 20,
+        limit: pageSize,
+        page,
       });
       if (disposed || requestSequence !== sequence) return;
-      currentPage = page;
-      hasMore = result.has_more && result.next_cursor.length > 0;
-      cursorStack = cursorStack.slice(0, page + 1);
-      if (hasMore) cursorStack[page + 1] = result.next_cursor;
       renderLogs(result.logs);
-      pager.update(currentPage, hasMore);
+      // 总条数变少导致当前页越界时，分页器会回落到最后一页，需重新拉取该页。
+      if (pager.setTotal(result.total)) pendingReload = true;
     } catch (error) {
       if (disposed || requestSequence !== sequence) return;
       adminTableMessage(tbody, 5, describeAdminError(error));
-      pager.update(currentPage, hasMore);
       toast(describeAdminError(error), 'error');
     } finally {
       if (requestSequence === sequence) loading = false;
     }
+    // 加载锁已释放，此处才能安全地重新拉取回落后的页。
+    if (pendingReload && !disposed) {
+      pendingReload = false;
+      void loadPage(pager.currentPage(), pager.currentPageSize());
+    }
   }
 
   function restart(): void {
-    cursorStack = [''];
-    currentPage = 0;
-    hasMore = false;
     loading = false;
     sequence += 1;
-    void loadPage(0);
+    pendingReload = false;
+    pager.reset();
+    void loadPage(1, pager.currentPageSize());
   }
 
   function renderLogs(logs: AdminSystemLog[]): void {
@@ -136,7 +137,7 @@ export function renderAdminSystemLogs(root: HTMLElement): () => void {
     keyword.value = '';
     restart();
   });
-  void loadPage(0);
+  void loadPage(1, pager.currentPageSize());
 
   return () => {
     disposed = true;

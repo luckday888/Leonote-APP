@@ -109,6 +109,10 @@ export interface AdminAuditPage {
   logs: AdminAuditLog[];
   has_more: boolean;
   next_cursor: string;
+  /** 过滤命中的总条数，仅页码分页时由服务端下发。 */
+  total: number;
+  /** 当前页号，仅页码分页时由服务端下发。 */
+  page: number;
 }
 
 export interface AdminAuditListParams {
@@ -118,6 +122,8 @@ export interface AdminAuditListParams {
   to?: string;
   cursor?: string;
   limit?: number;
+  /** 页码分页页号（1 起）；不传时服务端按游标分页。 */
+  page?: number;
 }
 
 /** 系统日志单条记录；与服务端 syslog.Record 对齐。 */
@@ -133,6 +139,10 @@ export interface AdminSystemLogPage {
   logs: AdminSystemLog[];
   has_more: boolean;
   next_cursor: string;
+  /** 过滤命中的总条数，仅页码分页时由服务端下发。 */
+  total: number;
+  /** 当前页号，仅页码分页时由服务端下发。 */
+  page: number;
 }
 
 export interface AdminSystemLogListParams {
@@ -141,6 +151,8 @@ export interface AdminSystemLogListParams {
   keyword?: string;
   cursor?: string;
   limit?: number;
+  /** 页码分页页号（1 起）；不传时服务端按游标分页。 */
+  page?: number;
 }
 
 export interface AdminTag {
@@ -232,7 +244,8 @@ export function adminAuditList(params: AdminAuditListParams = {}): Promise<Admin
       from: params.from ?? '',
       to: params.to ?? '',
       cursor: params.cursor ?? '',
-      limit: params.limit ?? 20,
+      limit: params.limit ?? 50,
+      page: params.page ?? null,
     },
   });
 }
@@ -266,7 +279,8 @@ export function adminSystemLogsList(
       level: params.level ?? '',
       keyword: params.keyword ?? '',
       cursor: params.cursor ?? '',
-      limit: params.limit ?? 20,
+      limit: params.limit ?? 50,
+      page: params.page ?? null,
     },
   });
 }

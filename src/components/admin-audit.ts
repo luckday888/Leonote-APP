@@ -1,10 +1,10 @@
-// 审计日志面板：组合筛选、游标分页与敏感详情二次脱敏
+// 审计日志面板：组合筛选、页码分页与敏感详情二次脱敏
 
 import { clear, el } from '../core/dom';
 import { adminAuditList, type AdminAuditLog } from '../ipc/admin';
 import { toast } from './toast';
 import {
-  AdminCursorPager,
+  AdminPagePager,
   adminTableMessage,
   describeAdminError,
   formatAdminDate,
@@ -85,16 +85,18 @@ export function renderAdminAudit(root: HTMLElement): () => void {
   const tbody = el('tbody');
   table.append(head, tbody);
   tableWrap.appendChild(table);
-  const pager = new AdminCursorPager((page) => void loadPage(page));
+  const pager = new AdminPagePager(
+    (page, pageSize) => void loadPage(page, pageSize),
+    'leonote.admin.audit.page-size',
+  );
   panel.append(intro, toolbar, tableWrap, pager.element);
   root.appendChild(panel);
 
-  let cursorStack = [''];
-  let currentPage = 0;
-  let hasMore = false;
   let loading = false;
   let sequence = 0;
   let disposed = false;
+  /** 页码越界回落后需重新拉取该页数据。 */
+  let pendingReload = false;
 
   function queryDates(): { from: string; to: string } {
     const fromValue = localDateTimeToRFC3339(from.value);
@@ -105,8 +107,8 @@ export function renderAdminAudit(root: HTMLElement): () => void {
     return { from: fromValue, to: toValue };
   }
 
-  async function loadPage(page: number): Promise<void> {
-    if (loading || disposed || page < 0 || (page > 0 && !cursorStack[page])) return;
+  async function loadPage(page: number, pageSize: number): Promise<void> {
+    if (loading || disposed) return;
     let dates: { from: string; to: string };
     try {
       dates = queryDates();
@@ -116,7 +118,6 @@ export function renderAdminAudit(root: HTMLElement): () => void {
     }
     loading = true;
     const requestSequence = ++sequence;
-    pager.update(page, hasMore, true);
     adminTableMessage(tbody, 6, '正在加载审计日志…');
     try {
       const result = await adminAuditList({
@@ -124,33 +125,33 @@ export function renderAdminAudit(root: HTMLElement): () => void {
         action: action.value.trim(),
         from: dates.from,
         to: dates.to,
-        cursor: cursorStack[page] ?? '',
-        limit: 20,
+        limit: pageSize,
+        page,
       });
       if (disposed || requestSequence !== sequence) return;
-      currentPage = page;
-      hasMore = result.has_more && result.next_cursor.length > 0;
-      cursorStack = cursorStack.slice(0, page + 1);
-      if (hasMore) cursorStack[page + 1] = result.next_cursor;
       renderLogs(result.logs);
-      pager.update(currentPage, hasMore);
+      // 总条数变少导致当前页越界时，分页器会回落到最后一页，需重新拉取该页。
+      if (pager.setTotal(result.total)) pendingReload = true;
     } catch (error) {
       if (disposed || requestSequence !== sequence) return;
       adminTableMessage(tbody, 6, describeAdminError(error));
-      pager.update(currentPage, hasMore);
       toast(describeAdminError(error), 'error');
     } finally {
       if (requestSequence === sequence) loading = false;
     }
+    // 加载锁已释放，此处才能安全地重新拉取回落后的页。
+    if (pendingReload && !disposed) {
+      pendingReload = false;
+      void loadPage(pager.currentPage(), pager.currentPageSize());
+    }
   }
 
   function restart(): void {
-    cursorStack = [''];
-    currentPage = 0;
-    hasMore = false;
     loading = false;
     sequence += 1;
-    void loadPage(0);
+    pendingReload = false;
+    pager.reset();
+    void loadPage(1, pager.currentPageSize());
   }
 
   function renderLogs(logs: AdminAuditLog[]): void {
@@ -187,7 +188,7 @@ export function renderAdminAudit(root: HTMLElement): () => void {
     to.value = '';
     restart();
   });
-  void loadPage(0);
+  void loadPage(1, pager.currentPageSize());
 
   return () => {
     disposed = true;

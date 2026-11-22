@@ -109,6 +109,231 @@ export class AdminCursorPager {
   readonly update: (page: number, hasMore: boolean, loading?: boolean) => void;
 }
 
+/** 日志页每页条数的可选档位；与服务端单页上限 200 及后端 Web 下拉一致。 */
+const LOG_PAGE_SIZES = [20, 50, 100, 200];
+
+/**
+ * 页码分页控件：总条数 + 上一页 + 页码胶囊（可点击跳页）+ 下一页 + 每页条数。
+ *
+ * 跳页采用胶囊内联编辑：点击当前页号进入编辑态，回车提交、Esc 取消、
+ * 上下键步进，失焦时提交；非法页号标红并留在编辑态。
+ */
+export class AdminPagePager {
+  readonly element: HTMLElement;
+  private readonly totalLabel: HTMLElement;
+  private readonly previousButton: HTMLButtonElement;
+  private readonly nextButton: HTMLButtonElement;
+  private readonly pageBox: HTMLElement;
+  private readonly currentLabel: HTMLElement;
+  private readonly countLabel: HTMLElement;
+  private readonly editInput: HTMLInputElement;
+  private readonly sizeSelect: HTMLSelectElement;
+
+  private page = 1;
+  private pageSize = 50;
+  private total = 0;
+  private totalPages = 1;
+  private editing = false;
+  private readonly onPage: (page: number, pageSize: number) => void;
+
+  /** sizeKey 为每页条数的本地存储键，两个页签各自记忆。 */
+  constructor(onPage: (page: number, pageSize: number) => void, sizeKey: string) {
+    this.onPage = onPage;
+    this.element = el('nav', { class: 'admin-pager admin-page-pager', 'aria-label': '分页' });
+    this.totalLabel = el('span', { class: 'admin-pager-total' }, '共 0 条');
+    this.previousButton = el('button', { type: 'button', class: 'admin-page-nav' }, '上一页');
+    this.nextButton = el('button', { type: 'button', class: 'admin-page-nav' }, '下一页');
+    this.currentLabel = el('span', { class: 'admin-pager-current' }, '1');
+    this.countLabel = el('span', { class: 'admin-pager-count' }, '1');
+    this.editInput = el('input', {
+      type: 'text',
+      class: 'admin-pager-edit',
+      inputmode: 'numeric',
+      maxlength: '6',
+      'aria-label': '输入页码',
+    });
+    this.pageBox = el('span', {
+      class: 'admin-pager-page',
+      tabindex: '0',
+      role: 'button',
+      'aria-label': '当前页，点击可输入页码跳转',
+    });
+    this.pageBox.append(this.currentLabel, el('span', { class: 'admin-pager-sep' }, '/'), this.countLabel, this.editInput);
+    this.sizeSelect = el('select', { class: 'admin-pager-size', 'aria-label': '每页显示条数' });
+    for (const size of LOG_PAGE_SIZES) {
+      this.sizeSelect.appendChild(el('option', { value: String(size) }, `${size} 条/页`));
+    }
+
+    const actions = el('span', { class: 'admin-pager-actions' });
+    actions.append(this.previousButton, this.pageBox, this.nextButton, this.sizeSelect);
+    this.element.append(this.totalLabel, actions);
+
+    this.pageSize = this.readStoredSize(sizeKey);
+    this.sizeSelect.value = String(this.pageSize);
+    this.render();
+
+    this.currentLabel.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.enterEdit();
+    });
+    this.pageBox.addEventListener('keydown', (event) => {
+      if (this.editing) return;
+      if (event.key === 'Enter' || event.key === 'F2') {
+        event.preventDefault();
+        this.enterEdit();
+      }
+    });
+    this.editInput.addEventListener('keydown', (event) => {
+      // 阻止冒泡：回车提交后事件继续冒到胶囊会重新进入编辑态。
+      event.stopPropagation();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this.submitEdit();
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.exitEdit();
+        this.pageBox.focus();
+        return;
+      }
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        const current = Number(this.editInput.value) || this.page;
+        const next = event.key === 'ArrowUp' ? current + 1 : current - 1;
+        this.editInput.value = String(Math.min(Math.max(next, 1), this.totalPages));
+        this.editInput.classList.remove('is-invalid');
+      }
+    });
+    this.editInput.addEventListener('blur', () => {
+      if (!this.editing) return;
+      if (!this.submitEdit()) this.editInput.focus();
+    });
+    this.editInput.addEventListener('input', () => {
+      this.editInput.value = this.editInput.value.replace(/\D/g, '');
+      this.editInput.classList.remove('is-invalid');
+    });
+
+    this.sizeSelect.addEventListener('change', () => {
+      this.pageSize = Number(this.sizeSelect.value) || 50;
+      this.storeSize(sizeKey, this.pageSize);
+      this.page = 1;
+      this.exitEdit();
+      this.render();
+      this.onPage(this.page, this.pageSize);
+    });
+    this.previousButton.addEventListener('click', () => {
+      if (this.page <= 1) return;
+      this.page -= 1;
+      this.render();
+      this.onPage(this.page, this.pageSize);
+    });
+    this.nextButton.addEventListener('click', () => {
+      if (this.page >= this.totalPages) return;
+      this.page += 1;
+      this.render();
+      this.onPage(this.page, this.pageSize);
+    });
+  }
+
+  /**
+   * 设置总条数；页数随之重算。
+   *
+   * 返回 true 表示当前页因总条数变少而回落到最后一页，
+   * 调用方需在解除加载锁后重新拉取该页数据。
+   */
+  setTotal(total: number): boolean {
+    this.total = Number(total) || 0;
+    const before = this.page;
+    this.render();
+    return this.page !== before;
+  }
+
+  /** 回到第 1 页；筛选条件变化后调用。 */
+  reset(): void {
+    this.page = 1;
+    this.exitEdit();
+    this.render();
+  }
+
+  /** 当前页号（1 起）。 */
+  currentPage(): number {
+    return this.page;
+  }
+
+  /** 当前每页条数。 */
+  currentPageSize(): number {
+    return this.pageSize;
+  }
+
+  private render(): void {
+    this.totalPages = Math.max(1, Math.ceil(this.total / this.pageSize));
+    if (this.page > this.totalPages) this.page = this.totalPages;
+    if (this.page < 1) this.page = 1;
+    this.currentLabel.textContent = String(this.page);
+    this.countLabel.textContent = String(this.totalPages);
+    this.totalLabel.textContent = `共 ${this.total} 条`;
+    this.pageBox.classList.toggle('is-single', this.totalPages <= 1);
+    this.previousButton.disabled = this.page <= 1;
+    this.nextButton.disabled = this.page >= this.totalPages;
+  }
+
+  private enterEdit(): void {
+    if (this.editing) return;
+    this.editing = true;
+    this.pageBox.classList.add('is-editing');
+    this.editInput.value = String(this.page);
+    this.editInput.classList.remove('is-invalid');
+    this.editInput.focus();
+    this.editInput.select();
+  }
+
+  private exitEdit(): void {
+    if (!this.editing) return;
+    this.editing = false;
+    this.pageBox.classList.remove('is-editing');
+    this.editInput.classList.remove('is-invalid');
+  }
+
+  /** 提交页号：合法则跳转，非法则标红并停留在编辑态。 */
+  private submitEdit(): boolean {
+    const raw = this.editInput.value.trim();
+    const value = Number(raw);
+    if (!raw || !Number.isInteger(value) || value < 1 || value > this.totalPages) {
+      this.editInput.classList.add('is-invalid');
+      return false;
+    }
+    this.editInput.classList.remove('is-invalid');
+    this.exitEdit();
+    if (value === this.page) {
+      this.render();
+      return true;
+    }
+    this.page = value;
+    this.render();
+    this.onPage(this.page, this.pageSize);
+    return true;
+  }
+
+  private readStoredSize(sizeKey: string): number {
+    try {
+      const saved = Number(localStorage.getItem(sizeKey));
+      if (LOG_PAGE_SIZES.includes(saved)) return saved;
+    } catch {
+      // localStorage 不可用时用默认值
+    }
+    return 50;
+  }
+
+  private storeSize(sizeKey: string, size: number): void {
+    try {
+      localStorage.setItem(sizeKey, String(size));
+    } catch {
+      // localStorage 不可用时忽略
+    }
+  }
+}
+
 /** 样式限定在 admin-app 内，避免修改共享样式文件 */
 export function createAdminStyles(): HTMLStyleElement {
   const style = el('style');
@@ -134,6 +359,13 @@ export function createAdminStyles(): HTMLStyleElement {
 .admin-status.is-active{color:var(--c-success)}.admin-status.is-inactive,.admin-danger-text{color:var(--c-danger)}
 .admin-role.is-admin{color:var(--c-primary)}.admin-usage{white-space:nowrap}.admin-over{color:var(--c-danger)}
 .admin-empty{text-align:center!important;color:var(--text-muted);padding:32px!important}.admin-pager{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:14px}
+.admin-page-pager{justify-content:space-between}.admin-pager-total{color:var(--text-muted);font-size:13px}.admin-pager-actions{display:flex;align-items:center;gap:8px}
+.admin-page-nav{font-size:13px}.admin-pager-page{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border:1px solid var(--border-strong);border-radius:999px;font-size:13px;cursor:pointer}
+.admin-pager-page.is-single{cursor:default}.admin-pager-sep{color:var(--text-muted)}
+.admin-pager-edit{width:48px;border:0;outline:none;text-align:center;font-size:13px;background:transparent;color:inherit}
+.admin-pager-page.is-editing{border-color:var(--c-primary)}
+.admin-pager-edit.is-invalid{color:var(--c-danger)}
+.admin-pager-size{width:auto;min-width:96px;font-size:13px}
 .admin-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:16px;align-items:start}
 .admin-card{padding:20px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg-surface)}
 .admin-card-head{display:flex;align-items:center;gap:10px;margin-bottom:16px}.admin-card-head h2{margin:0;font-size:17px;flex:1}
