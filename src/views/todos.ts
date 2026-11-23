@@ -160,8 +160,8 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   function showError(error: unknown): void {
     if (destroyed) return;
     const clientError = error as ClientError;
-    if (options.onError) options.onError(clientError);
-    else toast(errorText(clientError), 'error');
+    options.onError?.(clientError);
+    toast(errorText(clientError), 'error');
   }
 
   function setSelectedFolder(pid: string | null): void {

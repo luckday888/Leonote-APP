@@ -91,8 +91,8 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
 
   function showError(error: unknown): void {
     const clientError = asClientError(error);
-    if (options.onError) options.onError(clientError);
-    else toast(errorText(clientError), 'error');
+    options.onError?.(clientError);
+    toast(errorText(clientError), 'error');
   }
 
   function currentFolderTitle(): string {
