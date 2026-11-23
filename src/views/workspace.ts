@@ -358,7 +358,8 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   };
 
   const switchNotebook = async (pid: string | null): Promise<void> => {
-    if (pid === selectedPid) return;
+    // 回收站也使用 null 作为树选中值，但不能因此拦截“全部笔记”的退出操作。
+    if (!trashMode && pid === selectedPid) return;
     editorSequence += 1;
     if (activeEditor) {
       const destroyed = await activeEditor.destroy();
