@@ -67,7 +67,9 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
   const status = el('p', { class: 'import-status', role: 'status' });
   const error = el('p', { class: 'field-error', role: 'alert' });
   const submit = el('button', { type: 'submit', class: 'button button-primary' }, '确认选项');
+  const back = el('button', { type: 'button', class: 'button button-secondary' }, '返回修改');
   const clearSelection = el('button', { type: 'button', class: 'button button-secondary' }, '清空选择');
+  const confirmation = el('div', { class: 'import-confirmation', hidden: 'true' });
   const report = el('div', { class: 'import-report', 'aria-live': 'polite' });
 
   let documents: ImportFileSelection[] = [];
@@ -86,9 +88,17 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
     }
     form.hidden = next !== 'select' && next !== 'confirm';
     report.hidden = next !== 'result';
-    fileList.hidden = next !== 'select';
-    clearSelection.hidden = next !== 'select';
-    submit.textContent = next === 'select' ? '下一步：确认选项' : '开始导入';
+    const selecting = next === 'select';
+    for (const field of [documentsField, folderField, notebookField, imageToggle, assetsField]) {
+      field.hidden = !selecting;
+    }
+    fileList.hidden = !selecting;
+    selectionSummary.hidden = !selecting;
+    clearSelection.hidden = !selecting;
+    confirmation.hidden = next !== 'confirm';
+    back.hidden = next !== 'confirm';
+    if (next === 'confirm') renderConfirmation();
+    submit.textContent = selecting ? '下一步：确认选项' : '开始导入';
   };
 
   const updateSummary = (): void => {
@@ -112,6 +122,21 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
       row.appendChild(main);
       fileList.appendChild(row);
     }
+  };
+
+  const renderConfirmation = (): void => {
+    clear(confirmation);
+    const notebookName = notebookSelect.selectedOptions[0]?.textContent ?? '未选择';
+    confirmation.appendChild(el('h2', {}, '确认导入选项'));
+    confirmation.appendChild(el('p', {}, `目标笔记本：${notebookName}`));
+    confirmation.appendChild(el('p', {}, importImages.checked
+      ? `图片导入：启用，已选择 ${assets.length} 个补充图片资源`
+      : '图片导入：停用，保留文档中的本地图片原始引用'));
+    const list = el('ul', { class: 'import-confirmation-files' });
+    for (const selection of documents) {
+      list.appendChild(el('li', {}, selection.relativePath || selection.file.name));
+    }
+    confirmation.appendChild(list);
   };
 
   const addDocuments = (selections: ImportFileSelection[]): void => {
@@ -139,6 +164,7 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
   });
   importImages.addEventListener('change', updateSummary);
   notebookSelect.addEventListener('change', updateSummary);
+  back.addEventListener('click', () => setStep('select'));
   clearSelection.addEventListener('click', () => {
     documents = [];
     assets = [];
@@ -167,7 +193,7 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
   const imageToggle = el('label', { class: 'import-images-toggle' });
   imageToggle.append(importImages, document.createTextNode(' 导入文档引用的本地图片'));
   const actions = el('div', { class: 'import-actions' });
-  actions.append(submit, clearSelection);
+  actions.append(submit, back, clearSelection);
   form.append(
     documentsField,
     folderField,
@@ -176,6 +202,7 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
     imageToggle,
     assetsField,
     selectionSummary,
+    confirmation,
     actions,
     status,
     error,
@@ -252,6 +279,7 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
       return;
     }
     submit.disabled = true;
+    back.disabled = true;
     clearSelection.disabled = true;
     status.textContent = '正在读取文件并导入，请稍候…';
     void importLocalDocuments({
@@ -268,6 +296,7 @@ export function renderImport(root: HTMLElement, options: ImportViewOptions = {})
       status.textContent = '';
       error.textContent = errorText(asClientError(reason));
     }).finally(() => {
+      back.disabled = false;
       clearSelection.disabled = false;
       updateSummary();
     });
