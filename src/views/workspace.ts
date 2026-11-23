@@ -343,6 +343,8 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   function clearSearchMode(): void {
     searchQuery = '';
     search.value = '';
+    searchScope = 'all';
+    searchScopeSelect.value = 'all';
     searchScopeSelect.hidden = true;
     sortButton.disabled = false;
   }
