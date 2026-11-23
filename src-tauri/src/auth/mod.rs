@@ -112,8 +112,8 @@ pub struct AuthManager {
     store: Arc<dyn TokenStore>,
     /// 当前内存中的 refresh token（供刷新使用）
     refresh_token: Arc<RwLock<Option<String>>>,
-    /// 刷新单飞标记：true 表示一次刷新正在进行，并发请求共享之
-    refresh_inflight: Arc<tokio::sync::Mutex<bool>>,
+    /// 刷新互斥锁：并发轮换串行执行，等待者复用已更新的令牌
+    refresh_inflight: Arc<tokio::sync::Mutex<()>>,
     /// api 客户端（仅用于发起 /auth/refresh 公开请求）
     api: ApiClient,
 }
@@ -136,7 +136,7 @@ impl AuthManager {
             tokens,
             store,
             refresh_token: Arc::new(RwLock::new(None)),
-            refresh_inflight: Arc::new(tokio::sync::Mutex::new(false)),
+            refresh_inflight: Arc::new(tokio::sync::Mutex::new(())),
             api,
         }
     }
@@ -193,59 +193,46 @@ impl AuthManager {
         F: FnOnce(String) -> Fut,
         Fut: std::future::Future<Output = Result<TokenPair, crate::error::ClientError>>,
     {
-        // 占位单飞标记：已有刷新进行中则直接返回错误，实际联调时用 oneshot 广播等待
-        let mut inflight = self.refresh_inflight.lock().await;
-        if *inflight {
-            return Err(crate::error::ClientError::Auth(
-                "刷新正在进行中，请稍后重试".to_string(),
-            ));
+        // 等待锁之前记录调用方看到的令牌；若等待期间已完成轮换，直接使用其结果。
+        let attempted = self
+            .refresh_token()
+            .await
+            .ok_or_else(|| crate::error::ClientError::Auth("无刷新令牌".to_string()))?;
+        let _guard = self.refresh_inflight.lock().await;
+        let current = self
+            .refresh_token()
+            .await
+            .ok_or_else(|| crate::error::ClientError::Auth("无刷新令牌".to_string()))?;
+        if current != attempted {
+            let access = self.tokens.get().await.ok_or_else(|| {
+                crate::error::ClientError::Auth("刷新后的访问令牌不可用".to_string())
+            })?;
+            return Ok(TokenPair {
+                access,
+                refresh: current,
+            });
         }
-        *inflight = true;
 
-        let refresh = match self.refresh_token().await {
-            Some(r) => r,
-            None => {
-                *inflight = false;
-                return Err(crate::error::ClientError::Auth("无刷新令牌".to_string()));
-            }
-        };
-
-        let result = refresh_fn(refresh).await;
-        *inflight = false;
-
-        match result {
-            Ok(pair) => {
-                // 刷新成功：单次轮换，持久化并更新内存态
-                self.login(pair.clone()).await?;
-                Ok(pair)
-            }
-            Err(e) => {
-                // 刷新失败：清空会话态（令牌已失效）
-                self.logout().await?;
-                Err(e)
-            }
-        }
+        let pair = refresh_fn(current).await?;
+        // 锁持续持有到内存态和持久化均更新完成，避免等待者读到半更新状态。
+        self.login(pair.clone()).await?;
+        Ok(pair)
     }
 
     /// 用当前 refresh token 调 /auth/refresh 换新令牌对（公开端点，不带 access）
-    /// 成功后持久化并更新内存态；失败清空会话。
+    /// 并发刷新复用同一次轮换；失败时保留现有会话，交由上层处理原始请求错误。
     pub async fn refresh(&self) -> Result<TokenPair, crate::error::ClientError> {
-        let r = match self.refresh_token().await {
-            Some(r) => r,
-            None => return Err(crate::error::ClientError::Auth("无刷新令牌".to_string())),
-        };
-
-        let resp: RefreshResponse = self
-            .api
-            .post_public("/auth/refresh", &serde_json::json!({ "refresh_token": r }))
-            .await?;
-        let pair = TokenPair {
-            access: resp.access_token,
-            refresh: resp.refresh_token,
-        };
-        // 刷新成功：单次轮换，持久化并更新内存态
-        self.login(pair.clone()).await?;
-        Ok(pair)
+        self.refresh_singleflight(|refresh| async move {
+            let resp: RefreshResponse = self
+                .api
+                .post_public("/auth/refresh", &serde_json::json!({ "refresh_token": refresh }))
+                .await?;
+            Ok(TokenPair {
+                access: resp.access_token,
+                refresh: resp.refresh_token,
+            })
+        })
+        .await
     }
 }
 
@@ -253,6 +240,7 @@ impl AuthManager {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// 内存令牌存储（测试用）：按 server_host 隔离，模拟 keyring 的读写语义
     #[derive(Default)]
@@ -370,7 +358,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refresh_failure_clears_session() {
+    async fn concurrent_refresh_reuses_completed_rotation() {
+        let (tokens, mgr) = mem_manager();
+        mgr.login(TokenPair {
+            access: "old-acc".to_string(),
+            refresh: "old-ref".to_string(),
+        })
+        .await
+        .unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+
+        let first_calls = calls.clone();
+        let first = mgr.refresh_singleflight(move |_| async move {
+            first_calls.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            Ok(TokenPair {
+                access: "new-acc".to_string(),
+                refresh: "new-ref".to_string(),
+            })
+        });
+        let second_calls = calls.clone();
+        let second = mgr.refresh_singleflight(move |_| async move {
+            second_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(TokenPair {
+                access: "unexpected-acc".to_string(),
+                refresh: "unexpected-ref".to_string(),
+            })
+        });
+        let (first, second) = tokio::join!(first, second);
+
+        assert_eq!(first.unwrap().access, "new-acc");
+        assert_eq!(second.unwrap().access, "new-acc");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(tokens.get().await.as_deref(), Some("new-acc"));
+        assert_eq!(mgr.refresh_token().await.as_deref(), Some("new-ref"));
+    }
+
+    #[tokio::test]
+    async fn refresh_failure_preserves_session() {
         let (tokens, mgr) = mem_manager();
         mgr.login(TokenPair {
             access: "acc".to_string(),
@@ -386,7 +411,7 @@ mod tests {
             .await;
 
         assert!(result.is_err());
-        assert_eq!(tokens.get().await, None);
-        assert_eq!(mgr.refresh_token().await, None);
+        assert_eq!(tokens.get().await.as_deref(), Some("acc"));
+        assert_eq!(mgr.refresh_token().await.as_deref(), Some("ref"));
     }
 }
