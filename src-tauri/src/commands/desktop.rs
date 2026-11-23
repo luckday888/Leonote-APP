@@ -46,10 +46,11 @@ pub struct SaveLocation {
 /// 返回默认保存目录；Tauri 原生保存对话框在 Linux 上会阻塞应用事件循环，
 /// 桌面端改用应用内对话框，因此由 Rust 提供目录信息。
 #[tauri::command]
-pub fn desktop_save_location() -> Result<SaveLocation, SerializableError> {
-    let home = std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| SerializableError::new("STORAGE", "无法确定用户主目录"))?;
+pub fn desktop_save_location(app: AppHandle) -> Result<SaveLocation, SerializableError> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|error| SerializableError::new("STORAGE", format!("无法确定用户主目录：{error}")))?;
     let downloads = home.join("Downloads");
     let has_downloads = downloads.is_dir();
     let directory = if has_downloads {
