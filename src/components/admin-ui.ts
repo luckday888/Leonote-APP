@@ -1,6 +1,7 @@
 // 管理后台共用 UI：确认框、错误文案、游标分页、格式化与局部样式
 
 import { clear, el } from '../core/dom';
+import { storageGet, storageSet } from '../core/storage';
 import { errorText } from '../core/messages';
 import { openConfirm } from './modal';
 import type { ClientError } from '../ipc/client';
@@ -317,7 +318,7 @@ export class AdminPagePager {
 
   private readStoredSize(sizeKey: string): number {
     try {
-      const saved = Number(localStorage.getItem(sizeKey));
+      const saved = Number(storageGet(sizeKey));
       if (LOG_PAGE_SIZES.includes(saved)) return saved;
     } catch {
       // localStorage 不可用时用默认值
@@ -327,7 +328,7 @@ export class AdminPagePager {
 
   private storeSize(sizeKey: string, size: number): void {
     try {
-      localStorage.setItem(sizeKey, String(size));
+      storageSet(sizeKey, String(size));
     } catch {
       // localStorage 不可用时忽略
     }

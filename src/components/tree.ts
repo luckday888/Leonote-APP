@@ -1,6 +1,7 @@
 // 笔记本树：平铺邻接表建树、无限层级、展开记忆、共享权限与操作菜单
 
 import { el, clear } from '../core/dom';
+import { storageGet, storageSet } from '../core/storage';
 import { WORKSPACE_TEXT } from '../core/messages';
 import type { Notebook } from '../ipc/notebooks';
 import { attachDropdown, type Dropdown } from './dropdown';
@@ -237,7 +238,7 @@ export class NotebookTreeView {
 
 function readExpanded(): Set<string> {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(EXPANDED_STORAGE_KEY) ?? '[]');
+    const value: unknown = JSON.parse(storageGet(EXPANDED_STORAGE_KEY) ?? '[]');
     if (Array.isArray(value)) {
       return new Set(value.filter((item): item is string => typeof item === 'string'));
     }
@@ -248,5 +249,5 @@ function readExpanded(): Set<string> {
 }
 
 function writeExpanded(expanded: Set<string>): void {
-  localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify([...expanded]));
+  storageSet(EXPANDED_STORAGE_KEY, JSON.stringify([...expanded]));
 }

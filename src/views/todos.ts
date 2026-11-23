@@ -7,6 +7,7 @@ import { TodoListView } from '../components/todo-list';
 import { openShareForTarget } from '../components/share-dialog';
 import { toast } from '../components/toast';
 import { clear, el } from '../core/dom';
+import { storageGet, storageSet } from '../core/storage';
 import { errorText } from '../core/messages';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
 import { iconButton } from '../components/icons';
@@ -1002,7 +1003,7 @@ function fromDateTimeInput(value: string): string | null {
 
 function readExpanded(): Set<string> {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(EXPANDED_STORAGE_KEY) ?? '[]');
+    const value: unknown = JSON.parse(storageGet(EXPANDED_STORAGE_KEY) ?? '[]');
     if (Array.isArray(value)) {
       return new Set(value.filter((item): item is string => typeof item === 'string'));
     }
@@ -1014,7 +1015,7 @@ function readExpanded(): Set<string> {
 
 function writeExpanded(expanded: Set<string>): void {
   try {
-    localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify([...expanded]));
+    storageSet(EXPANDED_STORAGE_KEY, JSON.stringify([...expanded]));
   } catch {
     // 本地存储不可用不影响文件夹展开与业务数据
   }

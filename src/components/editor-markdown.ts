@@ -1,6 +1,7 @@
 // Markdown 编辑器：编写/分栏/预览、可调分隔条、目录、上传重试与安全预览
 
 import { el } from '../core/dom';
+import { storageGet, storageSet } from '../core/storage';
 import type { FileMetadata } from '../ipc/files';
 import type { EditorHeading } from './editor-rich';
 import { sanitizeNoteHtml, type NotePurify } from './html-sanitize';
@@ -52,10 +53,10 @@ export class MarkdownEditor {
     private readonly options: MarkdownEditorOptions,
   ) {
     this.previewEnabled = options.previewEnabled
-      ?? localStorage.getItem('leonote.markdown.preview') !== 'false';
-    const savedMode = localStorage.getItem('leonote.markdown.view-mode');
+      ?? storageGet('leonote.markdown.preview') !== 'false';
+    const savedMode = storageGet('leonote.markdown.view-mode');
     this.viewMode = savedMode === 'edit' || savedMode === 'preview' ? savedMode : 'split';
-    const savedSplit = Number(localStorage.getItem('leonote.markdown.split'));
+    const savedSplit = Number(storageGet('leonote.markdown.split'));
     if (Number.isFinite(savedSplit) && savedSplit >= 20 && savedSplit <= 80) this.splitPercent = savedSplit;
     this.applyLayout();
     this.updatePreview(true);
@@ -119,14 +120,14 @@ export class MarkdownEditor {
 
   setLivePreview(enabled: boolean): void {
     this.previewEnabled = enabled;
-    localStorage.setItem('leonote.markdown.preview', String(enabled));
+    storageSet('leonote.markdown.preview', String(enabled));
     if (enabled) this.updatePreview(true);
   }
 
   setViewMode(mode: MarkdownViewMode): void {
     if (this.viewMode === mode) return;
     this.viewMode = mode;
-    localStorage.setItem('leonote.markdown.view-mode', mode);
+    storageSet('leonote.markdown.view-mode', mode);
     this.applyLayout();
     if (mode !== 'edit') this.updatePreview(true);
   }
@@ -345,7 +346,7 @@ export class MarkdownEditor {
     this.splitPercent = percent;
     this.split.style.setProperty('--markdown-split', `${percent}%`);
     this.divider.setAttribute('aria-valuenow', String(percent));
-    localStorage.setItem('leonote.markdown.split', String(percent));
+    storageSet('leonote.markdown.split', String(percent));
   }
 
   private applyLayout(): void {

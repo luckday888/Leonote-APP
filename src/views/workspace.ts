@@ -1,5 +1,6 @@
 // 联网工作台：C2-1 接入笔记本树、层级管理和共享权限展示
 
+import { storageGet, storageSet } from '../core/storage';
 import type { SessionInfo } from '../ipc/session';
 import { logout } from '../ipc/auth';
 import {
@@ -268,7 +269,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     onDelete: (note) => trashNote(note),
     canManage: (note) => notebooks.find((item) => item.pid === note.notebook_pid)?.shared_role === 'none',
   });
-  noteList.setViewMode(localStorage.getItem('leonote.notes.view-mode') === 'list' ? 'list' : 'summary');
+  noteList.setViewMode(storageGet('leonote.notes.view-mode') === 'list' ? 'list' : 'summary');
   const syncViewModeButton = (): void => {
     const compact = noteList.getViewMode() === 'list';
     viewModeButton.setAttribute('aria-label', compact ? '切换为摘要列表' : '切换为紧凑列表');
@@ -279,7 +280,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   viewModeButton.addEventListener('click', () => {
     const mode = noteList.getViewMode() === 'list' ? 'summary' : 'list';
     noteList.setViewMode(mode);
-    localStorage.setItem('leonote.notes.view-mode', mode);
+    storageSet('leonote.notes.view-mode', mode);
     syncViewModeButton();
   });
 
@@ -312,7 +313,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   };
   const toggleWritingMode = (): void => {
     applyWritingMode(!writingMode);
-    localStorage.setItem('leonote.writing.mode', writingMode ? '1' : '0');
+    storageSet('leonote.writing.mode', writingMode ? '1' : '0');
   };
   const trackPointer = (event: MouseEvent): void => {
     pointerX = event.clientX;
@@ -331,7 +332,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   listPane.addEventListener('mouseleave', hideWritingPeekLater);
   document.addEventListener('mousemove', trackPointer);
   page.addEventListener('keydown', handleWritingShortcut);
-  applyWritingMode(localStorage.getItem('leonote.writing.mode') === '1');
+  applyWritingMode(storageGet('leonote.writing.mode') === '1');
 
   function exitTrashMode(): void {
     trashMode = false;
@@ -652,9 +653,9 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     notesSort = preferences.notes_sort;
     pageSize = preferences.page_size;
     setTheme(preferences.theme);
-    localStorage.setItem('leonote.notes.sort', notesSort);
-    localStorage.setItem('leonote.notes.page-size', String(pageSize));
-    localStorage.setItem('leonote.editor.default', preferences.default_editor);
+    storageSet('leonote.notes.sort', notesSort);
+    storageSet('leonote.notes.page-size', String(pageSize));
+    storageSet('leonote.editor.default', preferences.default_editor);
     void activeEditor?.applyPreferences({
       markdownLivePreview: preferences.markdown_live_preview,
       richTextToolbarItems: preferences.richtext_toolbar_items,
@@ -1373,7 +1374,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       label: `${label}${notesSort === key ? ' ✓' : ''}`,
       onSelect: () => {
         notesSort = key;
-        localStorage.setItem('leonote.notes.sort', key);
+        storageSet('leonote.notes.sort', key);
         void saveWorkspacePreferences().catch(showError);
         void loadNotes();
       },
@@ -1750,7 +1751,7 @@ async function searchWithOfflineFallback(
 }
 
 function readNotesSort(): NotesSort {
-  const value = localStorage.getItem('leonote.notes.sort');
+  const value = storageGet('leonote.notes.sort');
   return value === 'updated_asc' || value === 'title_asc' || value === 'title_desc'
     || value === 'created_desc' || value === 'created_asc'
     ? value
@@ -1758,12 +1759,12 @@ function readNotesSort(): NotesSort {
 }
 
 function readPageSize(): number {
-  const value = Number(localStorage.getItem('leonote.notes.page-size'));
+  const value = Number(storageGet('leonote.notes.page-size'));
   return Number.isInteger(value) && value >= 10 && value <= 100 ? value : 50;
 }
 
 function readDefaultEditor(): NoteContentType {
-  return localStorage.getItem('leonote.editor.default') === 'markdown' ? 'markdown' : 'html';
+  return storageGet('leonote.editor.default') === 'markdown' ? 'markdown' : 'html';
 }
 
 function showError(err: unknown): void {

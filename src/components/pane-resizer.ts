@@ -1,5 +1,7 @@
 // 三栏分隔条：指针拖拽、键盘微调与本地宽度记忆
 
+import { storageGet, storageSet } from '../core/storage';
+
 export interface PaneResizerOptions {
   min: number;
   max: number;
@@ -53,7 +55,7 @@ export function attachPaneResizer(
     if (separator.hasPointerCapture(event.pointerId)) {
       separator.releasePointerCapture(event.pointerId);
     }
-    localStorage.setItem(options.storageKey, String(width));
+    storageSet(options.storageKey, String(width));
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     let delta = 0;
@@ -62,7 +64,7 @@ export function attachPaneResizer(
     if (delta === 0) return;
     event.preventDefault();
     apply(width + delta * (event.shiftKey ? 48 : 16));
-    localStorage.setItem(options.storageKey, String(width));
+    storageSet(options.storageKey, String(width));
   };
 
   separator.addEventListener('pointerdown', onPointerDown);
@@ -84,7 +86,7 @@ export function attachPaneResizer(
 
 function readWidth(options: PaneResizerOptions): number {
   const fallback = options.min === 180 ? 248 : 320;
-  const stored = Number(localStorage.getItem(options.storageKey));
+  const stored = Number(storageGet(options.storageKey));
   if (!Number.isFinite(stored) || stored <= 0) return fallback;
   return Math.max(options.min, Math.min(options.max, stored));
 }

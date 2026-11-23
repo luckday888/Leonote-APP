@@ -1,6 +1,8 @@
 // 主题管理：亮/暗/跟随系统，首屏防闪烁
 // 主题来源优先用户偏好，未登录时回退系统偏好
 
+import { storageGet, storageSet } from './storage';
+
 const THEME_KEY = 'leonote.ui.theme';
 
 /** 应用主题：light / dark / system */
@@ -20,13 +22,13 @@ export function applyTheme(theme?: Theme): void {
 
 /** 读取本地存储的主题偏好，默认 system */
 export function getStoredTheme(): Theme {
-  const v = localStorage.getItem(THEME_KEY);
+  const v = storageGet(THEME_KEY);
   return v === 'light' || v === 'dark' || v === 'system' ? v : 'system';
 }
 
 /** 持久化主题偏好并立即应用 */
 export function setTheme(theme: Theme): void {
-  localStorage.setItem(THEME_KEY, theme);
+  storageSet(THEME_KEY, theme);
   applyTheme(theme);
 }
 
