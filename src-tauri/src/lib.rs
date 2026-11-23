@@ -235,7 +235,15 @@ pub fn run() {
             let background = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+                    let delay = {
+                        let state = background.state::<crate::state::AppState>();
+                        state
+                            .sync
+                            .next_retry()
+                            .await
+                            .unwrap_or_else(|| std::time::Duration::from_secs(300))
+                    };
+                    tokio::time::sleep(delay).await;
                     let authenticated = {
                         let state = background.state::<crate::state::AppState>();
                         state.api.has_access_token().await
