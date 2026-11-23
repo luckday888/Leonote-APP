@@ -182,7 +182,7 @@ impl ApiClient {
                 return preferences_from_cache(conn);
             }
             preferences_write_cache(conn, &remote, &chrono::Utc::now().to_rfc3339())?;
-            Ok(remote)
+            preferences_from_cache(conn)
         })
     }
 }

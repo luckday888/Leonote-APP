@@ -425,7 +425,7 @@ function fillNotebookOptions(
     select.appendChild(el('option', { value: notebook.pid }, notebook.title));
   }
   if (selected && !notebooks.some((notebook) => notebook.pid === selected)) {
-    select.appendChild(el('option', { value: selected }, `当前默认笔记本（${selected}）`));
+    select.appendChild(el('option', { value: selected }, '当前默认笔记本（暂不在可选列表中）'));
   }
   select.value = selected ?? '';
 }
