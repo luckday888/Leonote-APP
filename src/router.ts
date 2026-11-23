@@ -109,9 +109,14 @@ export function initRouter(session: SessionInfo): void {
     }
     let cancelled = false;
     let cleanup: (() => void) | undefined;
+    const viewRoot = el('div', { class: 'preferences-route-view' });
     void (async () => {
       const tree = await notebookTree();
-      const view = await renderPreferences(root, {
+      if (cancelled) return;
+      clear(root);
+      root.appendChild(viewRoot);
+      // 异步加载只操作当前路由独占的节点，避免等待期间切换路由后清空新视图。
+      const view = await renderPreferences(viewRoot, {
         notebooks: tree.notebooks
           .filter((notebook) => notebook.shared_role === 'none' && !notebook.deleted_at)
           .map((notebook) => ({ pid: notebook.pid, title: notebook.title })),
@@ -124,17 +129,21 @@ export function initRouter(session: SessionInfo): void {
         view.destroy();
         return;
       }
-      cleanup = () => view.destroy();
+      cleanup = () => {
+        view.destroy();
+        viewRoot.remove();
+      };
     })().catch((error: unknown) => {
       if (cancelled) return;
-      clear(root);
+      clear(viewRoot);
       const message = el('p', { class: 'error settings-error' },
         error instanceof Error ? error.message : '个人偏好加载失败');
-      root.appendChild(message);
+      viewRoot.appendChild(message);
     });
     return () => {
       cancelled = true;
       cleanup?.();
+      viewRoot.remove();
     };
   }
 
