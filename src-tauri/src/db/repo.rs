@@ -548,7 +548,16 @@ pub fn notes_search_local(
              FROM notes n
              LEFT JOIN note_contents c ON c.note_pid = n.pid
              WHERE n.is_deleted = 0
-               AND (?1 IS NULL OR n.notebook_pid = ?1)
+               AND (?1 IS NULL OR n.notebook_pid IN (
+                    WITH RECURSIVE notebook_scope(pid) AS (
+                        SELECT ?1
+                        UNION
+                        SELECT child.pid
+                        FROM notebooks child
+                        JOIN notebook_scope parent ON child.parent_pid = parent.pid
+                    )
+                    SELECT pid FROM notebook_scope
+               ))
                AND (?2 IS NULL OR EXISTS (
                     SELECT 1 FROM note_tags nt
                     WHERE nt.note_pid = n.pid AND nt.tag_pid = ?2
@@ -2571,6 +2580,30 @@ mod tests {
         let results = notes_search_local(&conn, "步方案", None, None).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].pid, "n1");
+    }
+
+    #[test]
+    fn local_search_notebook_scope_includes_descendants() {
+        let conn = test_conn();
+        let parent = sample_notebook("parent", "父笔记本");
+        let mut child = sample_notebook("child", "子笔记本");
+        child.parent_pid = Some(parent.pid.clone());
+        let other = sample_notebook("other", "其他笔记本");
+        for notebook in [&parent, &child, &other] {
+            notebook_upsert(&conn, notebook).unwrap();
+        }
+        for note in [
+            sample_note("n-parent", "parent", "共同关键字 父笔记"),
+            sample_note("n-child", "child", "共同关键字 子笔记"),
+            sample_note("n-other", "other", "共同关键字 其他笔记"),
+        ] {
+            note_upsert(&conn, &note).unwrap();
+        }
+
+        let results = notes_search_local(&conn, "共同关键字", Some("parent"), None).unwrap();
+        let mut pids = results.into_iter().map(|row| row.pid).collect::<Vec<_>>();
+        pids.sort();
+        assert_eq!(pids, ["n-child", "n-parent"]);
     }
 
     #[test]
