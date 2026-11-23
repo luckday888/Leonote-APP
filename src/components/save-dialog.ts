@@ -92,7 +92,7 @@ export async function pickSavePath(request: SavePathRequest): Promise<string | n
         error.textContent = '文件名不能为空';
         return;
       }
-      if (!directory.startsWith('/')) {
+      if (!isAbsoluteDirectory(directory)) {
         error.textContent = '保存目录必须是绝对路径';
         return;
       }
@@ -102,10 +102,10 @@ export async function pickSavePath(request: SavePathRequest): Promise<string | n
         return;
       }
       state.fileName = fileName;
-      state.directory = directory.replace(/\/+$/, '');
+      state.directory = directory;
       confirm.disabled = true;
       confirm.textContent = '保存中…';
-      finish(`${state.directory}/${state.fileName}`);
+      finish(joinPath(state.directory, state.fileName));
     });
 
     cancel.addEventListener('click', () => finish(null));
@@ -124,15 +124,28 @@ export async function pickSavePath(request: SavePathRequest): Promise<string | n
   });
 }
 
+function isAbsoluteDirectory(directory: string): boolean {
+  return directory.startsWith('/')
+    || /^[A-Za-z]:[\\/]/.test(directory)
+    || /^\\\\[^\\]+\\[^\\]+/.test(directory);
+}
+
+function joinPath(directory: string, fileName: string): string {
+  const separator = directory.includes('\\') ? '\\' : '/';
+  const trimmed = directory.replace(/[\\/]+$/, '');
+  if (!trimmed) return `${separator}${fileName}`;
+  return `${trimmed}${trimmed.endsWith(separator) ? '' : separator}${fileName}`;
+}
+
 /** 清理文件名中的路径分隔符与控制字符。 */
 export function sanitizeFileName(value: string): string {
   const cleaned = value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
   return cleaned.slice(0, 180) || '未命名文件';
 }
 function shortDir(dir: string): string {
-  const home = /^\/home\/[^/]+/.exec(dir);
-  if (home && dir.startsWith(`${home[0]}/`)) {
-    const rest = dir.slice(home[0].length + 1);
+  const home = /^(?:\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)/.exec(dir);
+  if (home) {
+    const rest = dir.slice(home[0].length).replace(/^[\\/]+/, '').replace(/\\/g, '/');
     return rest ? `主目录/${rest}` : '主目录';
   }
   return dir;
