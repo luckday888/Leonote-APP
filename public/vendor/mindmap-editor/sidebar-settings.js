@@ -6,6 +6,7 @@
 // 头部（标题 + 副标题 + 关闭）/ 分组卡片 / 可滚动内容区。
 
 import { el } from '../core/dom.js';
+import { confirmDialog } from './dialog.js';
 
 // 渲染设置面板内容到给定容器；ctx 需提供 getMindMap()、markDirty()
 export function renderSettingsPanel(host, ctx) {
@@ -45,9 +46,38 @@ export function renderSettingsPanel(host, ctx) {
     ctx.markDirty();
   });
 
+  // ---- 节点富文本编辑开关 ----
+  // 切换会清空历史修改记录并改动导图数据，先弹确认框；取消则回滚开关视觉态。
+  const richTextToggle = el('button', {
+    class: 'btn btn-sm mindmap-toggle', type: 'button',
+    text: ctx.isRichTextEnabled() ? '富文本编辑：开' : '富文本编辑：关',
+  });
+  richTextToggle.addEventListener('click', () => {
+    const next = !ctx.isRichTextEnabled();
+    const title = next ? '是否切换为富文本模式？' : '是否切换为非富文本模式？';
+    const message = '该操作会清空所有历史修改记录，并且修改思维导图数据，是否继续？';
+    void confirmDialog({ title, message, confirmText: '确定', cancelText: '取消' }).then((ok) => {
+      if (!ok) {
+        // 回滚：按当前实际生效值重绘开关
+        richTextToggle.textContent = ctx.isRichTextEnabled() ? '富文本编辑：开' : '富文本编辑：关';
+        return;
+      }
+      ctx.setRichTextEnabled(next);
+      richTextToggle.textContent = next ? '富文本编辑：开' : '富文本编辑：关';
+    });
+  });
+
   body.appendChild(section('渲染', [
     row('文本实时渲染', realtimeToggle),
     row('彩虹线条开关', rainbowToggle),
+  ]));
+
+  body.appendChild(section('编辑', [
+    row('富文本编辑', richTextToggle),
+    el('p', {
+      class: 'text-muted',
+      text: '开启后双击节点进入富文本编辑器，可设置加粗、下划线等内联格式；关闭后仅保留纯文本编辑。',
+    }),
   ]));
 
   // 提示：背景类功能已迁移

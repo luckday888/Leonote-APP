@@ -13,11 +13,11 @@
 | 加载方式 | `/static/v1/vendor/simple-mind-map/0.14.0/simpleMindMap.umd.min.js`，CSP `script-src 'self'` 同源加载 |
 | 加载位置 | `template/workspace/workspace.html`（G6）以普通 `<script src>` 先于业务 module 加载 |
 
-## 插件清单（F7 H3 起为全插件集，仍排除 RichText/Cooperate/Watermark）
+## 插件清单（F7 H3 起为全插件集，仍排除 Cooperate/Watermark）
 
 Drag、Select、Export、ExportPDF、ExportXMind、Scrollbar、Search、KeyboardNavigation、
-TouchEvent、MiniMap、Formula、Demonstrate、OuterFrame、AssociativeLine、Painter、
-RainbowLines、NodeImgAdjust、NodeBase64ImageStorage（共 18 个）。
+TouchEvent、MiniMap、Formula、RichText、Demonstrate、OuterFrame、AssociativeLine、
+Painter、RainbowLines、NodeImgAdjust、NodeBase64ImageStorage（共 19 个）。
 
 同时挂载供 H5 导入使用：
 - `MindMap.leonoteParseXmind` = xmind 解析器 `parseXmindFile`
@@ -33,7 +33,7 @@ FormulaStyle 不是插件（Formula 内部辅助模块），不 usePlugin。
 - `uuid` ^9.0.0
 - `simple-mind-map-plugin-themes` 1.0.0
 - `katex` ^0.16.8（Formula）
-- `quill` ^2.0.3（Formula 注册公式格式用，不启用 RichText）
+- `quill` ^2.0.3（RichText 富文本编辑器 + Formula 公式格式）
 - `pdf-lib` ^1.17.1（ExportPDF）
 - `jszip` ^3.10.1（ExportXMind/xmind 解析）
 - `xml-js` ^1.6.11（xmind 解析）
@@ -77,6 +77,28 @@ cp -r node_modules/katex/dist/fonts ./fonts
 
 构建入口 `leonote.entry.js` 与 `package.json` 留档于本仓库 `tmp/mindmap-build/`
 （tmp 不入库，仅工作会话内保留）。
+
+**关键坑**：`package.json` 必须有 `"version": "0.14.0-fix.3"` 字段。库 `Command.getCopyData()`
+每次保存都写 `smmVersion = pkg.version`；缺此字段时 `smmVersion` 为 undefined，
+RichText 插件加载时判定为「旧版数据」（`!data.smmVersion`），对每个富文本节点打
+`resetRichText = true`，渲染时 `removeRichTextStyes` 剥掉全部内联标签（下划线/加粗等），
+**重载即丢富文本格式**。补 version 后重新打包即可闭环。
+
+**动态装卸插件时的第二个坑**：RichText 插件的 `handleDataToRichTextOnInit()` 判断用哪个对象
+判定版本——`renderer.renderTree` 已存在时用 `renderTree`，否则用 `opt.data`。而
+`renderTree` 顶层本身没有 `smmVersion`（库只在 `getCopyData()` 的副本上补），
+于是**动态 `addPlugin(RichText)` 时会判定为旧版数据并剥除内联格式**。
+业务侧须在 `addPlugin` 之前给 `renderer.renderTree.smmVersion` 与 `opt.data.smmVersion`
+补上版本号（客户端见 `public/vendor/mindmap-editor/index.js` 的 `markDataVersion()`）。
+bundle 升级时 `SMM_VERSION` 常量需同步。
+
+## katex / quill 样式（同源加载）
+
+RichText 与 Formula 依赖 quill、katex 的样式，均由业务 HTML 以 `<link>` 同源引入：
+- `static/vendor/quill/2.x/quill.snow.min.css`（富文本行内编辑器的 Snow 主题）
+- `static/vendor/katex/0.16.11/dist/katex.min.css`（公式渲染）
+
+两者条目见对应 vendor 目录 README；CSP 已放行同源 `style-src`/`font-src`。
 
 ## 与库升级脱节的对策
 

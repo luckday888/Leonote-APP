@@ -1781,3 +1781,55 @@ body.mindmap-demo-active { overflow: hidden !important; }
     transition: none;
   }
 }
+
+/* ---------- 行内富文本格式条（richtext-toolbar.js，节点文本编辑时浮出） ---------- */
+/* 挂 body、fixed 定位（选区中点上方 60px）；显隐由 hidden 属性控制 */
+.mindmap-rt-toolbar {
+  /* 必须高于库富文本编辑框 nodeTextEditZIndex(3000)，否则工具条会被节点编辑框盖住 */
+  position: fixed; z-index: 3001;
+  display: flex; align-items: center; gap: 2px;
+  padding: 4px; border-radius: var(--radius);
+  background: var(--bg-surface); border: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+}
+.mindmap-rt-toolbar[hidden] { display: none; }
+.mindmap-rt-btn {
+  display: inline-grid; place-items: center; width: 30px; height: 30px;
+  border: 0; border-radius: var(--radius-sm); background: transparent;
+  color: var(--text-muted); cursor: pointer; font-size: 15px;
+}
+.mindmap-rt-btn:hover { background: var(--bg-subtle); color: var(--text); }
+.mindmap-rt-btn.is-on { background: var(--c-primary-weak); color: var(--c-primary); }
+.mindmap-rt-btn:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 1px; }
+/* 弹出面板（字体/字号/对齐/颜色共用）：高于工具条与节点编辑框(3000)，保证不被节点文字遮挡 */
+.mindmap-rt-pop {
+  position: fixed; z-index: 3002; min-width: 150px; max-height: 260px; overflow-y: auto;
+  padding: 4px; border-radius: var(--radius);
+  background: var(--bg-surface); border: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+}
+.mindmap-rt-pop[hidden] { display: none; }
+.mindmap-rt-pop-item { padding: 6px 12px; border-radius: var(--radius-sm); font-size: 13px; cursor: pointer; white-space: nowrap; }
+.mindmap-rt-pop-item:hover { background: var(--bg-subtle); }
+.mindmap-rt-color-pop { width: 246px; }
+.mindmap-rt-color-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.mindmap-rt-color-cell { width: 26px; height: 26px; border-radius: var(--radius-sm); border: 1px solid var(--border); cursor: pointer; padding: 0; }
+.mindmap-rt-color-cell:hover { outline: 2px solid var(--c-primary); outline-offset: 1px; }
+.mindmap-rt-color-clear { margin-top: 8px; width: 100%; padding: 5px; border: 0; border-radius: var(--radius-sm); background: var(--bg-subtle); color: var(--text-muted); font-size: 12.5px; cursor: pointer; }
+.mindmap-rt-color-clear:hover { color: var(--text); }
+
+/* ---------- 公式弹窗（formulaDialog.js） ---------- */
+.mindmap-formula-grid {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+  max-height: 300px; overflow-y: auto; padding: 2px;
+}
+.mindmap-formula-item {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-surface); cursor: pointer; text-align: left;
+}
+.mindmap-formula-item:hover { border-color: var(--c-primary); }
+.mindmap-formula-overview { min-height: 34px; display: flex; align-items: center; overflow-x: auto; font-size: 14px; }
+.mindmap-formula-src { font-size: 11.5px; color: var(--text-faint); font-family: var(--mono, monospace); word-break: break-all; }
+.mindmap-formula-label { margin: 12px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--text-muted); }
+.mindmap-formula-input { font-family: var(--mono, monospace); }

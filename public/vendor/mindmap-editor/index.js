@@ -22,6 +22,8 @@ import { openNodeMenu, openCanvasMenu } from './contextmenu.js';
 import { initOutline, toggleOutline, destroyOutline } from './outline.js';
 import { toggleDemonstrate, destroyDemonstrate } from './demonstrate.js';
 import { createDialog, addDialogActions } from './dialog.js';
+import { createRichTextToolbar } from './richtext-toolbar.js';
+import { openFormulaDialog } from './formulaDialog.js';
 
 // 快捷键速查表（与库 KeyCommand 默认键对齐，Ctrl=⌘）
 const SHORTCUT_ROWS = [
@@ -105,6 +107,10 @@ export function createMindmapEditor(opts) {
   let sidebarHandle = null;
   // 格式刷激活态（与 toolbar 格式刷按钮同步）
   let painterActive = false;
+  // 行内富文本格式条（richtext-toolbar.js 创建，随导图实例销毁）
+  let richtextToolbar = null;
+  // 节点富文本编辑开关；随导图 data.config 一起保存，缺省为开启。
+  let richTextEnabled = true;
 
   // ---------- DOM 结构（顶栏 + 工具条在画布外）----------
 
@@ -151,6 +157,7 @@ export function createMindmapEditor(opts) {
     openShortcut,
     insertImage: () => insertImage(importCtx()),
     removeImage: () => removeImage(importCtx()),
+    openFormulaDialog: () => openFormulaDialog(importCtx()),
     openIconPanel,
     openHyperlinkDialog: () => openHyperlinkDialog(importCtx()),
     openNoteDialog: () => openNoteDialog(importCtx()),
@@ -230,6 +237,8 @@ export function createMindmapEditor(opts) {
       data.config = data.config || {};
       data.config.outerFramePaddingX = mindMap.opt.outerFramePaddingX;
       data.config.outerFramePaddingY = mindMap.opt.outerFramePaddingY;
+      // 富文本开关随导图保存：显式 false 才关闭，缺省视为开启。
+      data.config.enableRichTextEdit = richTextEnabled;
     }
     return data;
   }
@@ -264,6 +273,84 @@ export function createMindmapEditor(opts) {
       console.warn('mindmap command failed', cmd, err);
       return;
     }
+    markDirty();
+  }
+
+  // ---------- 节点富文本编辑：按开关动态装卸 RichText 插件 ----------
+  // 库不静态注册 RichText，插件类挂在构造器 .RichText 上，由应用层 addPlugin/removePlugin；
+  // 浮动格式条的生命周期与插件实例严格绑定，避免出现「插件在、工具条不在」的状态。
+
+  // 库内 package.json 的 version（bundle 内置），用于补齐数据版本标记。
+  // 库 RichText 插件初始化时用 renderer.renderTree 顶层的 smmVersion 判断数据是否旧版：
+  // 缺失或低于 0.13.0 就判定为旧版数据，给富文本节点打 resetRichText 并剥除内联格式。
+  // 渲染树由 opt.data 深拷贝而来，顶层会保留该字段；这里兜底补齐，
+  // 否则重新加载导图会丢失加粗/下划线等内联格式。bundle 升级时需同步此值。
+  const SMM_VERSION = '0.14.0-fix.3';
+
+  // 给渲染树与原始数据补齐版本标记，避免被库判为旧版数据。
+  function markDataVersion() {
+    if (!mindMap) return;
+    const tree = mindMap.renderer && mindMap.renderer.renderTree;
+    if (tree && !tree.smmVersion) tree.smmVersion = SMM_VERSION;
+    const optData = mindMap.opt && mindMap.opt.data;
+    if (optData && !optData.smmVersion) optData.smmVersion = SMM_VERSION;
+  }
+
+  // 挂载/重建行内格式条（依赖 richText 实例，插件缺失时 createRichTextToolbar 返回 null）
+  function mountRichTextToolbar() {
+    if (richtextToolbar) { richtextToolbar.destroy(); richtextToolbar = null; }
+    try {
+      richtextToolbar = createRichTextToolbar(mindMap);
+    } catch (err) {
+      // 工具条失败不应拖垮插件挂载与编辑器主流程
+      richtextToolbar = null;
+      toastError(err, '富文本格式条初始化失败');
+    }
+  }
+
+  // 开启富文本：动态注册 RichText 插件并确保行内格式条挂载。
+  function addRichTextPlugin() {
+    if (!mindMap) return;
+    const Ctor = getMindMapCtor();
+    if (!Ctor || !Ctor.RichText) return;
+    if (!mindMap.richText) {
+      // 版本标记必须在插件初始化之前补齐：插件 init 读不到就会剥除内联格式。
+      markDataVersion();
+      mindMap.addPlugin(Ctor.RichText);
+    }
+    if (!richtextToolbar) mountRichTextToolbar();
+  }
+
+  // 关闭富文本：先退出正在进行的文本编辑，再移除插件与格式条
+  function removeRichTextPlugin() {
+    if (!mindMap || !mindMap.richText) return;
+    const Ctor = getMindMapCtor();
+    if (!Ctor || !Ctor.RichText) return;
+    if (mindMap.renderer && mindMap.renderer.textEdit) {
+      mindMap.renderer.textEdit.hideEditTextBox();
+    }
+    mindMap.removePlugin(Ctor.RichText);
+    if (richtextToolbar) { richtextToolbar.destroy(); richtextToolbar = null; }
+  }
+
+  // 应用富文本开关状态：显式 false 才关闭，缺省一律开启。
+  function applyRichTextEnabled(enabled) {
+    richTextEnabled = enabled !== false;
+    try {
+      if (richTextEnabled) addRichTextPlugin();
+      else removeRichTextPlugin();
+    } catch (err) {
+      toastError(err, '富文本编辑器初始化失败');
+    }
+  }
+
+  function isRichTextEnabled() {
+    return richTextEnabled;
+  }
+
+  // 切换富文本开关：改动插件与格式条，并把状态写进导图 data.config 随导图保存。
+  function setRichTextEnabled(enabled) {
+    applyRichTextEnabled(enabled);
     markDirty();
   }
 
@@ -809,6 +896,9 @@ export function createMindmapEditor(opts) {
       // painter 模块需要它来同步格式刷激活态；缺了会导致「再次点击无法退出刷模式」。
       setPainterActive,
       isPainterActive: () => painterActive,
+      // 节点富文本编辑开关（设置面板读写）
+      isRichTextEnabled,
+      setRichTextEnabled,
       // 侧栏顶部偏移（避免遮挡工具栏）
       getSidebarTop,
     };
@@ -1027,10 +1117,10 @@ export function createMindmapEditor(opts) {
       // 当前节点），删除后落回相邻节点时也能拿到有效节点而非已删除的旧节点。
       const current = node || list[list.length - 1] || null;
       if (current) lastActiveNode = current;
-      // 依赖选中节点的操作才置灰：节点组、内容组（图片/超链接/备注/标签/
+      // 依赖选中节点的操作才置灰：节点组、内容组（图片/公式/超链接/备注/标签/
       // 附件/概要/关联线/外框）、编辑组（批量插入/格式刷/移动到）均需节点上下文。
       for (const c of [ctrl.addChild, ctrl.addSibling, ctrl.deleteNode, ctrl.moveUp, ctrl.moveDown,
-        ctrl.image, ctrl.hyperlink, ctrl.note, ctrl.tag, ctrl.attachment,
+        ctrl.image, ctrl.formula, ctrl.hyperlink, ctrl.note, ctrl.tag, ctrl.attachment,
         ctrl.generalization, ctrl.associativeLine, ctrl.outerFrame,
         ctrl.batchInsert, ctrl.painter, ctrl.moveTo]) {
         if (c) c.disabled = !enabled;
@@ -1092,6 +1182,17 @@ export function createMindmapEditor(opts) {
     const layout = doc.layout || 'logicalStructure';
     const themeTemplate = (doc.theme && doc.theme.template) || 'default';
     userThemeConfig = (doc.theme && doc.theme.config) || {};
+    // 库把 smmVersion 打在 root 节点（getCopyData 返回的渲染树副本），
+    // 但 getData(true) 里 root 是包装后的字段；若 smmVersion 落到顶层，
+    // 加载时 init 只取 doc.root，root 上缺失该字段，RichText 插件会判定为
+    // 旧版数据并剥掉全部内联格式（下划线等丢失）。这里归一化回 root。
+    if (doc.smmVersion !== undefined && rootNode.smmVersion === undefined) {
+      rootNode.smmVersion = doc.smmVersion;
+    }
+    delete doc.smmVersion;
+    // 老数据（其它客户端创建）可能完全没有版本标记，补齐后 RichText 插件
+    // 不会把富文本节点判为旧版数据而剥除内联格式。
+    if (!rootNode.smmVersion) rootNode.smmVersion = SMM_VERSION;
     try {
       canvas.style.backgroundColor = '';
       mindMap = new MindMap({
@@ -1136,6 +1237,12 @@ export function createMindmapEditor(opts) {
       // 库的关联线插件在起点为空时仍会调用 checkOverlapNode（读 .uid 抛错），
       // 初始化时统一打空值保护，覆盖所有触发路径。
       guardAssociativeLineOverlap(mindMap.associativeLine);
+      // 富文本开关：决定 RichText 插件与浮动格式条是否挂载。缺省为开启。
+      applyRichTextEnabled(doc.config ? doc.config.enableRichTextEdit : undefined);
+      // 数据变更统一标脏：文本编辑结束（库内部 SET_NODE_TEXT）、行内格式、公式等
+      // 不经过工具条 exec() 的库命令也走 data_change，必须接到自动保存，
+      // 否则双击改文字的内容永远不会落库。
+      mindMap.on('data_change', markDirty);
       bindNodeActive();
       bindNodeContentEvents();
       initOutline(importCtx());
@@ -1236,6 +1343,8 @@ export function createMindmapEditor(opts) {
       if (statsTimer) { clearTimeout(statsTimer); statsTimer = null; }
       // 悬停说明浮层挂在 body 上，不随容器清空，需单独移除避免切导图后残留。
       if (ctrl.outerFrameTipEl) { ctrl.outerFrameTipEl.remove(); ctrl.outerFrameTipEl = null; }
+      // 富文本格式条与各级弹层同样挂在 body 上，需显式销毁并解绑 document 监听。
+      if (richtextToolbar) { richtextToolbar.destroy(); richtextToolbar = null; }
       // 断开画布尺寸观察器并解绑全屏监听，避免离开路由后残留叠加。
       if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null; }
       document.removeEventListener('fullscreenchange', onFullscreenChange);

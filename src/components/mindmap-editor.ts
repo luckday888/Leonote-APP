@@ -253,6 +253,9 @@ async function acquireStyles(): Promise<void> {
     '/vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css',
     '/vendor/mindmap-styles/app.css',
     '/vendor/mindmap-styles/workspace.css',
+    // 富文本与公式渲染所需样式：quill 提供节点编辑框样式，katex 提供公式排版
+    '/vendor/quill/2.0.3/quill.snow.min.css',
+    '/vendor/katex/0.16.11/dist/katex.min.css',
   ];
   await Promise.all(resources.map((href) => new Promise<void>((resolve, reject) => {
     const existing = document.querySelector<HTMLLinkElement>(`link[href="${href}"]`);

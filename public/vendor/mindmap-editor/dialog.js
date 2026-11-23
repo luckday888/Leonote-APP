@@ -122,6 +122,27 @@ export function addDialogActions(dlg, actions) {
   return bar;
 }
 
+// 通用确认弹框：返回 Promise<boolean>，true 表示确认。
+export function confirmDialog({ title, message, confirmText = '确定', cancelText = '取消' } = {}) {
+  return new Promise((resolve) => {
+    const dlg = createDialog({ title: title || '请确认' });
+    if (message) {
+      dlg.content.appendChild(el('p', { class: 'mindmap-dialog-hint', text: message }));
+    }
+    const finish = (ok) => { dlg.close(); resolve(ok); };
+    addDialogActions(dlg, [
+      el('button', {
+        class: 'btn btn-outline-secondary btn-sm', type: 'button',
+        text: cancelText, onclick: () => finish(false),
+      }),
+      el('button', {
+        class: 'btn btn-primary btn-sm', type: 'button',
+        text: confirmText, onclick: () => finish(true),
+      }),
+    ]);
+  });
+}
+
 // ---------- 侧栏（节点面板 / 背景与设置） ----------
 //
 // 侧栏与弹框共用同一套视觉语言：头部（标题 + 副标题 + 「×」关闭）/ 可滚动内容区，

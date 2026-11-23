@@ -368,6 +368,7 @@ export function buildToolbar(host, ctx) {
 
   // 内容组：图片/超链接/备注/标签/附件/概要/关联线/外框（需选中节点）
   ctrl.image = btn('bi-image', '插入图片', '插入图片', () => ctx.insertImage(), true);
+  ctrl.formula = btn('bi-calculator', '公式', '插入公式', () => ctx.openFormulaDialog(), true);
   ctrl.hyperlink = btn('bi-link', '超链接', '超链接', () => ctx.openHyperlinkDialog(), true);
   ctrl.note = btn('bi-chat-text', '备注', '备注', () => ctx.openNoteDialog(), true);
   ctrl.tag = btn('bi-card-text', '标签', '标签', () => ctx.openTagDialog(), true);
@@ -381,7 +382,7 @@ export function buildToolbar(host, ctx) {
   ctrl.outerFrame.setAttribute('data-title', '外框');
   const outerFrameTip = attachHoverTip(ctrl.outerFrame, OUTER_FRAME_TIP);
   ctrl.outerFrameTipEl = outerFrameTip.pop;
-  group(host, ctrl.image, ctrl.hyperlink, ctrl.note, ctrl.tag, ctrl.attachment, ctrl.generalization, ctrl.associativeLine, outerFrameTip.wrap);
+  group(host, ctrl.image, ctrl.formula, ctrl.hyperlink, ctrl.note, ctrl.tag, ctrl.attachment, ctrl.generalization, ctrl.associativeLine, outerFrameTip.wrap);
   sep(host);
 
   // 编辑操作组：批量插入/格式刷/移动到指定节点（需选中节点）

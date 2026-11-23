@@ -60,6 +60,8 @@ async function acquireStyles(katexFontPath: string): Promise<void> {
   const resources = [
     '/vendor/mindmap-styles/app.css',
     '/vendor/mindmap-styles/workspace.css',
+    // 富文本与公式渲染所需样式：quill 提供节点编辑框样式，katex 提供公式排版
+    '/vendor/quill/2.0.3/quill.snow.min.css',
   ];
   await Promise.all(resources.map((href) => addStyleOnce(href)));
   await addStyleOnce(`${katexFontPath}katex.min.css`);
