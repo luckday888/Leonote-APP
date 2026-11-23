@@ -348,6 +348,10 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   }
 
   const updateListTitle = (): void => {
+    if (trashMode) {
+      listTitle.textContent = '回收站';
+      return;
+    }
     const selected = notebooks.find((item) => item.pid === selectedPid);
     const tag = tags.find((item) => item.pid === selectedTagPid);
     listTitle.textContent = tag ? `# ${tag.name}` : (selected?.title ?? WORKSPACE_TEXT.allNotes);
