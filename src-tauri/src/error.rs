@@ -84,11 +84,21 @@ impl ClientError {
                 message,
                 fields,
                 ..
-            } => SerializableError {
-                code: code.clone(),
-                message: message.clone(),
-                fields: fields.clone(),
-                retry_after: None,
+            } => {
+                let retry_after = fields
+                    .as_ref()
+                    .and_then(|value| value.get("retry_after"))
+                    .and_then(|value| {
+                        value
+                            .as_u64()
+                            .or_else(|| value.as_str()?.parse::<u64>().ok())
+                    });
+                SerializableError {
+                    code: code.clone(),
+                    message: message.clone(),
+                    fields: fields.clone(),
+                    retry_after,
+                }
             },
             ClientError::Network(_) => SerializableError {
                 code: local_codes::NETWORK_OFFLINE.to_string(),
@@ -161,6 +171,17 @@ mod tests {
         assert_eq!(ser.message, "内容已被其他设备修改");
         assert!(ser.fields.is_none());
         assert!(ser.retry_after.is_none());
+    }
+
+    #[test]
+    fn rate_limit_maps_retry_after_from_fields() {
+        let err = ClientError::Server {
+            code: "RATE_LIMITED".to_string(),
+            message: "请求过于频繁".to_string(),
+            fields: Some(serde_json::json!({ "retry_after": 30 })),
+            request_id: None,
+        };
+        assert_eq!(err.to_serializable().retry_after, Some(30));
     }
 
     #[test]

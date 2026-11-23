@@ -47,8 +47,8 @@ export function describeError(err) {
 // 从错误对象中取出可直接展示的具体文案；没有则返回空串。
 function specificErrorText(err) {
   if (!err || typeof err !== 'object') return '';
-  if (err.code === 'RATE_LIMITED' && err.retryAfter) {
-    return `操作过于频繁，请 ${err.retryAfter} 秒后再试`;
+  if (err.code === 'RATE_LIMITED' && err.retry_after) {
+    return `操作过于频繁，请 ${err.retry_after} 秒后再试`;
   }
   if (err.code === 'VALIDATION_FAILED' && err.fields) {
     const first = Object.values(err.fields)[0];
