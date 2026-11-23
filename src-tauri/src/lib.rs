@@ -199,6 +199,7 @@ pub fn run() {
             commands::admin::admin_settings_update,
             commands::admin::admin_mail_test,
             commands::admin::admin_attachment_types,
+            commands::admin::admin_redis_test,
             commands::admin::admin_audit_list,
             commands::admin::admin_system_logs_list,
             commands::admin::admin_tags_list,

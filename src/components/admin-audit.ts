@@ -38,6 +38,7 @@ const ACTION_LABELS: Record<string, string> = {
   admin_user_role_change: '后台调整角色',
   admin_setting_update: '后台更新设置',
   mail_test: 'SMTP 测试发信',
+  redis_test: 'Redis 连接测试',
   admin_tag_create: '后台创建标签',
   admin_tag_rename: '后台重命名标签',
   admin_tag_delete: '后台删除标签',

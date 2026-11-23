@@ -126,6 +126,29 @@ pub struct AdminMailTestResult {
     pub sent: bool,
 }
 
+/// Redis 连接测试请求；字段全部可选，缺省项由服务端回退到已保存设置。
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct AdminRedisTestRequest {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub addr: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub username: String,
+    /// 留空表示沿用已保存口令，不参与本次测试。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db: Option<i64>,
+    /// 仅作提示位，服务端不因 false 阻断测试。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// Redis 连接测试结果；服务端仅回传是否连通，不回显任何敏感值。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminRedisTestResult {
+    pub ok: bool,
+}
+
 /// 审计日志 DTO；detail 在前端展示前还会再次脱敏
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AdminAuditLog {
@@ -327,6 +350,14 @@ impl ApiClient {
     pub async fn admin_mail_test(&self, to: &str) -> Result<AdminMailTestResult, ClientError> {
         self.post("/admin/settings/mail/test", &serde_json::json!({ "to": to }))
             .await
+    }
+
+    /// 测试 Redis 连通性；按请求草稿与已保存设置合成目标配置，不写任何设置。
+    pub async fn admin_redis_test(
+        &self,
+        req: &AdminRedisTestRequest,
+    ) -> Result<AdminRedisTestResult, ClientError> {
+        self.post("/admin/settings/redis/test", req).await
     }
 
     /// 附件类型规则库清单；只读，供管理后台渲染附件类型多选开关。

@@ -1,13 +1,15 @@
-// 站点设置面板：由服务端 schema 生成卡片表单、字段校验、白名单标签与 SMTP 测试发信
+// 站点设置面板：由服务端 schema 生成卡片表单、字段校验、白名单标签、SMTP 测试发信与 Redis 连接测试
 
 import { clear, el } from '../core/dom';
 import {
   adminAttachmentTypes,
   adminMailTest,
+  adminRedisTest,
   adminSettingsGet,
   adminSettingsSchema,
   adminSettingsUpdate,
   type AdminAttachmentType,
+  type AdminRedisTestRequest,
   type AdminSettingField,
   type AdminSettingPrimitive,
   type AdminSettings,
@@ -148,6 +150,13 @@ export function renderAdminSettings(root: HTMLElement): () => void {
       testButton.addEventListener('click', openMailTestDialog);
       footer.appendChild(testButton);
     }
+    if (group.group === 'redis') {
+      const testButton = el('button', { type: 'button' }, '测试连接');
+      testButton.addEventListener('click', () => {
+        void testRedisConnection(controls, testButton, generalError);
+      });
+      footer.appendChild(testButton);
+    }
     const save = el('button', { type: 'button', class: 'primary', disabled: 'disabled' }, '保存本组');
     save.disabled = true;
     saveButton = save;
@@ -254,6 +263,55 @@ export function renderAdminSettings(root: HTMLElement): () => void {
       })();
     });
     input.focus();
+  }
+
+  /** 测试 Redis 连通性；按当前表单草稿合成目标配置，未保存的修改也参与本次测试。 */
+  async function testRedisConnection(
+    controls: Map<string, SettingControl>,
+    button: HTMLButtonElement,
+    errorBox: HTMLElement,
+  ): Promise<void> {
+    errorBox.textContent = '';
+    let valid = true;
+    for (const control of controls.values()) {
+      if (!control.validate()) valid = false;
+    }
+    if (!valid) {
+      errorBox.textContent = '请修正标红字段后再测试';
+      return;
+    }
+    const draft = new Map<string, AdminSettingPrimitive | undefined>();
+    for (const [key, control] of controls) draft.set(key, control.read());
+    const addr = String(draft.get('redis.addr') ?? '').trim();
+    if (!addr) {
+      errorBox.textContent = '请先填写 Redis 地址';
+      return;
+    }
+    const rawDb = draft.get('redis.db');
+    const db = rawDb === undefined ? undefined : Number(rawDb);
+    const rawEnabled = draft.get('redis.enabled');
+    const request: AdminRedisTestRequest = {
+      addr,
+      username: String(draft.get('redis.username') ?? '').trim(),
+      db,
+      enabled: rawEnabled === undefined ? undefined : Boolean(rawEnabled),
+    };
+    // 口令留空表示沿用已保存口令，不参与本次测试。
+    const password = draft.get('redis.password');
+    if (typeof password === 'string' && password.length > 0) request.password = password;
+
+    button.disabled = true;
+    const originalText = button.textContent;
+    button.textContent = '测试中…';
+    try {
+      await adminRedisTest(request);
+      toast('Redis 连接正常', 'success');
+    } catch (error) {
+      errorBox.textContent = describeAdminError(error);
+    } finally {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
   }
 
   void initialize();

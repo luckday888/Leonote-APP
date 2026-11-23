@@ -64,6 +64,9 @@ export const ERROR_MESSAGES: Record<string, string> = {
   ATTACHMENT_QUOTA_EXCEEDED: '附件存储配额不足，请联系管理员调整',
   MAIL_NOT_CONFIGURED: '邮件服务未配置，请联系管理员',
   MAIL_SEND_FAILED: '邮件发送失败',
+  REDIS_NOT_CONFIGURED: '未配置 Redis 地址',
+  REDIS_AUTH_FAILED: 'Redis 认证失败：用户名或密码错误',
+  REDIS_UNREACHABLE: '无法连接 Redis：地址不可达或超时',
   NOT_IMPLEMENTED: '该功能将在二期提供',
   INTERNAL: '服务器内部错误',
 

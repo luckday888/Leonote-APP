@@ -106,6 +106,25 @@ export interface AdminAttachmentType {
   label: string;
 }
 
+/** Redis 连接测试请求；字段全部可选，缺省项由服务端回退到已保存设置。 */
+export interface AdminRedisTestRequest {
+  /** Redis 地址，格式 host:port。 */
+  addr?: string;
+  /** Redis 6 ACL 用户名；未启用 ACL 时留空。 */
+  username?: string;
+  /** 访问口令；留空表示沿用已保存口令，不参与本次测试。 */
+  password?: string;
+  /** 逻辑库编号，范围 0–15；不传表示用已保存值。 */
+  db?: number;
+  /** 仅作提示位，服务端不因 false 阻断测试。 */
+  enabled?: boolean;
+}
+
+/** Redis 连接测试结果；服务端仅回传是否连通，不回显任何敏感值。 */
+export interface AdminRedisTestResult {
+  ok: boolean;
+}
+
 export interface AdminAuditLog {
   pid: string;
   user_pid: string;
@@ -250,6 +269,11 @@ export function adminMailTest(to: string): Promise<{ sent: boolean }> {
 /** 附件类型规则库清单；只读数据源，用于渲染附件类型多选开关。 */
 export function adminAttachmentTypes(): Promise<AdminAttachmentType[]> {
   return call<AdminAttachmentType[]>('admin_attachment_types');
+}
+
+/** 测试 Redis 连通性；按草稿与已保存设置合成目标配置，不写任何设置。 */
+export function adminRedisTest(req: AdminRedisTestRequest): Promise<AdminRedisTestResult> {
+  return call<AdminRedisTestResult>('admin_redis_test', { req });
 }
 
 export function adminAuditList(params: AdminAuditListParams = {}): Promise<AdminAuditPage> {

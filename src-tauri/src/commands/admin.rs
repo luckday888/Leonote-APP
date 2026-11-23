@@ -6,9 +6,10 @@ use tauri::State;
 
 use crate::api::admin::{
     AdminActor, AdminAttachmentType, AdminAuditPage, AdminDeleteTagsResult,
-    AdminDeleteUserResult, AdminMailTestResult, AdminResetPasswordResult, AdminSettings,
-    AdminSettingsGroupSchema, AdminSettingsPatch, AdminSettingsUpdateResult, AdminSystemLogPage,
-    AdminTag, AdminTagPage, AdminUser, AdminUserPage,
+    AdminDeleteUserResult, AdminMailTestResult, AdminRedisTestRequest as ApiRedisTestRequest,
+    AdminRedisTestResult, AdminResetPasswordResult, AdminSettings, AdminSettingsGroupSchema,
+    AdminSettingsPatch, AdminSettingsUpdateResult, AdminSystemLogPage, AdminTag, AdminTagPage,
+    AdminUser, AdminUserPage,
 };
 use crate::error::SerializableError;
 use crate::state::AppState;
@@ -68,6 +69,24 @@ pub struct AdminSettingsUpdateRequest {
 #[derive(Debug, Deserialize)]
 pub struct AdminMailTestRequest {
     pub to: String,
+}
+
+/// Redis 连接测试请求；字段全部可选，缺省项由服务端回退到已保存设置。
+#[derive(Debug, Deserialize)]
+pub struct AdminRedisTestRequest {
+    #[serde(default)]
+    pub addr: String,
+    #[serde(default)]
+    pub username: String,
+    /// 留空表示沿用已保存口令，不参与本次测试。
+    #[serde(default)]
+    pub password: String,
+    /// 为空表示不指定，交给服务端回退已保存值。
+    #[serde(default)]
+    pub db: Option<i64>,
+    /// 仅作提示位，服务端不因 false 阻断测试。
+    #[serde(default)]
+    pub enabled: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -336,6 +355,32 @@ pub async fn admin_attachment_types(
     state
         .api
         .admin_attachment_types()
+        .await
+        .map_err(|error| error.to_serializable())
+}
+
+/// 测试 Redis 连通性；按草稿与已保存设置合成目标配置，不写任何设置。
+#[tauri::command]
+pub async fn admin_redis_test(
+    state: State<'_, AppState>,
+    req: AdminRedisTestRequest,
+) -> Result<AdminRedisTestResult, SerializableError> {
+    require_admin(state.inner()).await?;
+    if let Some(db) = req.db {
+        if !(0..=15).contains(&db) {
+            return Err(validation("Redis 逻辑库编号必须是 0 到 15 之间的整数"));
+        }
+    }
+    let request = ApiRedisTestRequest {
+        addr: req.addr.trim().to_string(),
+        username: req.username.trim().to_string(),
+        password: req.password,
+        db: req.db,
+        enabled: req.enabled,
+    };
+    state
+        .api
+        .admin_redis_test(&request)
         .await
         .map_err(|error| error.to_serializable())
 }
