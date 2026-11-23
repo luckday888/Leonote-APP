@@ -208,9 +208,19 @@ export function createDateTimePicker(options: DateTimePickerOptions): DateTimePi
     minuteInput.value = String(date.getMinutes()).padStart(2, '0');
   }
 
+  function onWindowKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || !open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeOverlay();
+    trigger.focus();
+  }
+
   function openOverlay(): void {
     open = true;
     overlay.hidden = false;
+    // window 捕获阶段先于模态框的 document 监听器，确保 Esc 只关闭当前浮层。
+    window.addEventListener('keydown', onWindowKeydown, true);
     trigger.setAttribute('aria-expanded', 'true');
     const date = current ? new Date(current) : new Date();
     if (!Number.isNaN(date.getTime())) {
@@ -224,6 +234,7 @@ export function createDateTimePicker(options: DateTimePickerOptions): DateTimePi
   }
 
   function closeOverlay(): void {
+    window.removeEventListener('keydown', onWindowKeydown, true);
     if (!open) return;
     open = false;
     overlay.hidden = true;
@@ -312,12 +323,6 @@ export function createDateTimePicker(options: DateTimePickerOptions): DateTimePi
   document.addEventListener('click', onDocumentClick);
   overlay.addEventListener('click', (event) => {
     event.stopPropagation();
-  });
-  field.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && open) {
-      event.stopPropagation();
-      closeOverlay();
-    }
   });
 
   refreshInput();
