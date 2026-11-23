@@ -229,6 +229,9 @@ pub async fn app_init(
                     is_admin: me.is_admin,
                 });
             }
+        } else {
+            // 网络暂时不可用时沿用上次成功登录的本地资料，避免管理员被降级为未知用户。
+            user = cached_user_brief(&state)?;
         }
     }
 
@@ -647,6 +650,24 @@ pub async fn get_captcha(state: State<'_, AppState>) -> Result<CaptchaData, Seri
 // ---------------------------------------------------------------------------
 // 本地账号隔离与错误映射
 // ---------------------------------------------------------------------------
+
+fn cached_user_brief(state: &AppState) -> Result<Option<UserBrief>, SerializableError> {
+    state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            let Some(pid) = crate::db::meta_get(conn, "current_user_pid")? else {
+                return Ok(None);
+            };
+            Ok(crate::db::user_get(conn, &pid)?.map(|cached| UserBrief {
+                pid: cached.pid,
+                username: cached.username,
+                email: cached.email,
+                is_admin: cached.is_admin,
+            }))
+        })
+        .map_err(|error| error.to_serializable())
+}
 
 fn local_account_differs(state: &AppState, next_user_pid: &str) -> Result<bool, SerializableError> {
     state
