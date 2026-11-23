@@ -128,7 +128,9 @@ export function createDateTimePicker(options: DateTimePickerOptions): DateTimePi
 
   function positionOverlay(): void {
     const anchor = control.getBoundingClientRect();
-    overlay.style.left = `${anchor.left}px`;
+    const width = overlay.offsetWidth || 300;
+    const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
+    overlay.style.left = `${left}px`;
     overlay.style.top = `${anchor.bottom + 6}px`;
     // 贴底时改为向上展开，避免浮层超出视口下沿。
     const height = overlay.offsetHeight || 320;
