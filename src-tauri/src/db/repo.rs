@@ -2037,10 +2037,10 @@ pub fn mindmap_upsert(conn: &Connection, mindmap: &MindmapRecord) -> Result<(), 
         "INSERT INTO mindmaps
             (pid, server_pid, folder_pid, owner_pid, title, data_state,
              created_at, updated_at, deleted_at, dirty)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         VALUES (?1, ?2, NULLIF(?3, ''), ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(pid) DO UPDATE SET
             server_pid = excluded.server_pid,
-            folder_pid = excluded.folder_pid,
+            folder_pid = NULLIF(excluded.folder_pid, ''),
             owner_pid = excluded.owner_pid,
             title = excluded.title,
             updated_at = excluded.updated_at,
@@ -2100,7 +2100,7 @@ pub fn mindmaps_list_by_folder(
                     created_at, updated_at, deleted_at, dirty
              FROM mindmaps
              WHERE deleted_at IS NULL AND (
-                (?1 IS NULL AND folder_pid IS NULL) OR folder_pid = ?1
+                (?1 IS NULL AND COALESCE(folder_pid, '') = '') OR folder_pid = ?1
              )
              ORDER BY updated_at DESC, pid ASC",
         )
@@ -2604,6 +2604,31 @@ mod tests {
         let mut pids = results.into_iter().map(|row| row.pid).collect::<Vec<_>>();
         pids.sort();
         assert_eq!(pids, ["n-child", "n-parent"]);
+    }
+
+    #[test]
+    fn mindmap_unclassified_normalizes_empty_folder_and_reads_legacy_rows() {
+        let conn = test_conn();
+        let record = MindmapRecord {
+            pid: "m1".to_string(),
+            server_pid: None,
+            folder_pid: Some(String::new()),
+            owner_pid: "owner".to_string(),
+            title: "未分类导图".to_string(),
+            data_state: "dirty".to_string(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            deleted_at: None,
+            dirty: true,
+        };
+        mindmap_upsert(&conn, &record).unwrap();
+        assert_eq!(mindmap_get(&conn, "m1").unwrap().unwrap().folder_pid, None);
+
+        // 模拟既有版本或服务端快照遗留的空串，读取时仍归入未分类和全部列表。
+        conn.execute("UPDATE mindmaps SET folder_pid = '' WHERE pid = 'm1'", [])
+            .unwrap();
+        assert_eq!(mindmaps_list_by_folder(&conn, None).unwrap().len(), 1);
+        assert_eq!(mindmaps_list(&conn).unwrap().len(), 1);
     }
 
     #[test]

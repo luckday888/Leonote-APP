@@ -466,7 +466,7 @@ pub async fn mindmaps_list(
             let mut records = db::mindmaps_list(conn)?;
             if let Some(selected) = folder_pid.as_deref() {
                 records.retain(|mindmap| match selected {
-                    "" => mindmap.folder_pid.is_none(),
+                    "" => is_uncategorized(mindmap.folder_pid.as_deref()),
                     _ if req.include_sub => allowed
                         .as_ref()
                         .map(|ids| {
@@ -986,6 +986,10 @@ fn detail_view(
     })
 }
 
+fn is_uncategorized(folder_pid: Option<&str>) -> bool {
+    matches!(folder_pid, None | Some(""))
+}
+
 fn resolve_optional_pid(
     conn: &Connection,
     pid: Option<&str>,
@@ -1225,7 +1229,14 @@ fn validate_pid(pid: &str) -> Result<(), SerializableError> {
 
 #[cfg(test)]
 mod tests {
-    use super::decode_export_data_url;
+    use super::{decode_export_data_url, is_uncategorized};
+
+    #[test]
+    fn unclassified_accepts_null_and_empty_folder_pid() {
+        assert!(is_uncategorized(None));
+        assert!(is_uncategorized(Some("")));
+        assert!(!is_uncategorized(Some("folder")));
+    }
 
     #[test]
     fn export_data_url_decodes_base64_and_percent_text() {
