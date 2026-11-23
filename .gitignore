@@ -2,7 +2,8 @@
 
 # Node
 node_modules/
-dist/
+# 仅忽略根目录的构建产物；public/vendor 下自带 dist 目录的第三方资源需入库
+/dist/
 
 # Rust
 target/
