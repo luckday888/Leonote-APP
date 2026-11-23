@@ -66,7 +66,7 @@ import { NoteEditor } from '../components/note-editor';
 import { openConflictDialog } from '../components/conflict-dialog';
 import { openDesktopSettings } from '../components/desktop-settings';
 import { desktopLaunchArgs, desktopOpenShare } from '../ipc/desktop';
-import { onDesktopEvent } from '../core/desktop-events';
+import { registerWorkspaceDesktopActions } from '../core/workspace-actions';
 import { ConflictCenter } from '../components/conflict-center';
 import { SyncStatusBadge } from '../components/sync-status';
 import { conflictsList, conflictResolve, syncNow, syncStatus, searchLocal } from '../ipc/sync';
@@ -1443,15 +1443,24 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     }, 300);
   }, showError);
 
-  void preferencesGet()
-    .then((preferences) => {
-      applyWorkspacePreferences(preferences);
-      return preferencesRefresh();
-    })
+  let unregisterWorkspaceActions: () => void = () => undefined;
+  const initialPreferences = preferencesGet()
+    .then((preferences) => applyWorkspacePreferences(preferences))
+    .catch(() => undefined);
+  void initialPreferences
+    .then(() => preferencesRefresh())
     .then(applyWorkspacePreferences)
     .catch(() => undefined);
   void loadTags();
-  void refreshTree();
+  const initialTree = refreshTree();
+  void Promise.all([initialPreferences, initialTree]).then(() => {
+    if (!page.isConnected) return;
+    unregisterWorkspaceActions = registerWorkspaceDesktopActions({
+      createNote: () => {
+        void createNote();
+      },
+    });
+  });
   void syncNow().then(() => refreshTree()).catch(showError);
 
   const openDesktopShare = (value: string): void => {
@@ -1459,16 +1468,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       .then((token) => navigate(`/share?token=${encodeURIComponent(token)}`))
       .catch(showError);
   };
-  const desktopUnsubscribers = [
-    onDesktopEvent('app://new-note', () => void createNote(), showError),
-    onDesktopEvent('app://shortcut', () => void createNote(), showError),
-    onDesktopEvent('app://sync-now', () => {
-      void syncNow().then(() => refreshTree()).catch(showError);
-    }, showError),
-    onDesktopEvent('app://deep-link', (payload) => {
-      if (typeof payload === 'string') openDesktopShare(payload);
-    }, showError),
-  ];
   void desktopLaunchArgs().then((args) => {
     const share = args.find((arg) => arg.includes('/s/'));
     if (share) openDesktopShare(share);
@@ -1525,7 +1524,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     exportDropdown.destroy();
     sortDropdown.destroy();
     unsubscribeSync();
-    for (const unsubscribe of desktopUnsubscribers) unsubscribe();
+    unregisterWorkspaceActions();
     page.removeEventListener('click', interceptShareLinks);
     syncBadge?.destroy();
     activeConflictCenter?.destroy();

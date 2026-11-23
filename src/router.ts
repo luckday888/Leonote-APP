@@ -13,6 +13,13 @@ import { renderShareView } from './views/share-view';
 import { renderImport } from './views/import';
 import { renderDesktop } from './views/desktop';
 import { notebookTree } from './ipc/notebooks';
+import { desktopOpenShare } from './ipc/desktop';
+import { syncNow } from './ipc/sync';
+import { onDesktopEvent } from './core/desktop-events';
+import { requestDesktopNewNote } from './core/workspace-actions';
+import { toast } from './components/toast';
+import { errorText } from './core/messages';
+import type { ClientError } from './ipc/client';
 import { setTheme } from './core/theme';
 import { clear, el } from './core/dom';
 
@@ -67,7 +74,7 @@ export function initRouter(session: SessionInfo): void {
   // 首页按登录态分流：已登录工作台，未登录登录页
   register('/', () => {
     if (currentSession.logged_in) {
-      renderWorkspace(root, currentSession);
+      return renderWorkspace(root, currentSession);
     } else {
       renderLogin(root, currentSession);
     }
@@ -206,6 +213,29 @@ export function initRouter(session: SessionInfo): void {
     }
     renderImport(root, { onComplete: () => undefined });
   });
+
+  const showDesktopError = (error: unknown): void => {
+    toast(errorText(error as ClientError), 'error');
+  };
+  const openNewNote = (): void => {
+    if (!currentSession.logged_in) {
+      toast('请先登录后再新建笔记', 'error');
+      return;
+    }
+    if (parseHash().path !== '/') navigate('/');
+    requestDesktopNewNote();
+  };
+  onDesktopEvent('app://new-note', openNewNote, showDesktopError);
+  onDesktopEvent('app://shortcut', openNewNote, showDesktopError);
+  onDesktopEvent('app://sync-now', () => {
+    void syncNow().catch(showDesktopError);
+  }, showDesktopError);
+  onDesktopEvent('app://deep-link', (payload) => {
+    if (typeof payload !== 'string') return;
+    void desktopOpenShare(payload)
+      .then((token) => navigate(`/share?token=${encodeURIComponent(token)}`))
+      .catch(showDesktopError);
+  }, showDesktopError);
 
   // 监听 hash 变化
   window.addEventListener('hashchange', render);
