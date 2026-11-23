@@ -1691,6 +1691,10 @@ function openTargetNotebookDialog(
   const form = el('form', { class: 'notebook-form' });
   const label = el('label', { class: 'form-label' }, '目标笔记本');
   const select = el('select', { class: 'select' });
+  if (targets.length === 0) {
+    select.appendChild(el('option', { value: '' }, '暂无可用笔记本'));
+    select.disabled = true;
+  }
   for (const target of targets) {
     select.appendChild(el('option', { value: target.pid }, target.title));
   }
@@ -1698,7 +1702,13 @@ function openTargetNotebookDialog(
   const actions = el('div', { class: 'modal-actions' });
   const cancel = el('button', { type: 'button' }, '取消');
   const submit = el('button', { class: 'primary', type: 'submit' }, action);
+  submit.disabled = targets.length === 0;
   actions.append(cancel, submit);
+  if (targets.length === 0) {
+    form.appendChild(el('p', { class: 'muted' }, action === '移动'
+      ? '没有其它笔记本可移动到。'
+      : '暂无可用目标笔记本。'));
+  }
   form.append(label, actions);
   const close = openModal({ title: `${action}笔记：${noteTitle}`, content: form });
   cancel.addEventListener('click', close);
