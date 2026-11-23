@@ -465,8 +465,10 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       folderSelect.appendChild(el('option', { value: entry.folder.pid },
         `${'　'.repeat(entry.depth)}${entry.folder.title}`));
     }
-    folderSelect.value = todo?.folder_pid
-      ?? (selectedFolder === null || selectedFolder === '' ? '' : selectedFolder);
+    // 编辑时保留事项的原始归属；只有新建时才继承当前文件夹筛选。
+    folderSelect.value = todo
+      ? (todo.folder_pid ?? '')
+      : (selectedFolder ?? '');
     if (!folderSelect.value) folderSelect.value = '';
 
     const duePicker = createDateTimePicker({
