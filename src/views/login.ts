@@ -165,29 +165,44 @@ function renderServerSetup(root: HTMLElement): HTMLElement {
   const status = el('div', { class: 'status' });
 
   const form = el('form', { class: 'auth-form' });
-  form.addEventListener('submit', async (e) => {
+  const attempt = async (url: string, confirmClear: boolean): Promise<void> => {
+    err.textContent = '';
+    submitBtn.disabled = true;
+    status.textContent = '正在检查服务器连通性…';
+    try {
+      // 先本地保存并更新 API 基址，再调 /readyz 校验。
+      const session = await configureServer(url, confirmClear);
+      await checkServer();
+      status.textContent = '';
+      renderLogin(root, session);
+    } catch (ex) {
+      status.textContent = '';
+      const code = (ex as { code?: string }).code;
+      if (!confirmClear && code === 'SERVER_CHANGE_CONFIRM_REQUIRED') {
+        openConfirm({
+          title: '更换服务器',
+          message: '更换服务器将清空原服务器的本地笔记、待同步修改和文件缓存，此操作不可撤销。',
+          confirmText: '清空并切换',
+          danger: true,
+          onConfirm: () => {
+            void attempt(url, true);
+          },
+        });
+        return;
+      }
+      err.textContent = errorText(ex as { code: string; message: string });
+    } finally {
+      submitBtn.disabled = false;
+    }
+  };
+  form.addEventListener('submit', (e) => {
     e.preventDefault();
     const url = urlInput.value.trim();
     if (!url) {
       err.textContent = '服务器地址不能为空';
       return;
     }
-    err.textContent = '';
-    submitBtn.disabled = true;
-    status.textContent = '正在检查服务器连通性…';
-    try {
-      // 先本地保存并更新 API 基址，再调 /readyz 校验
-      const session = await configureServer(url);
-      await checkServer();
-      status.textContent = '';
-      // 成功后重渲染登录视图
-      renderLogin(root, session);
-    } catch (ex) {
-      status.textContent = '';
-      err.textContent = errorText(ex as { code: string; message: string });
-    } finally {
-      submitBtn.disabled = false;
-    }
+    void attempt(url, false);
   });
 
   form.append(
