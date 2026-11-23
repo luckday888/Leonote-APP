@@ -819,6 +819,11 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       const editor = await NoteEditor.create(editorHost, content, {
         onSave: (input) => noteSaveContent(input),
         onConflict: (local) => handleConflict(note, local),
+        onToggleWritingMode: toggleWritingMode,
+        onFocusSearch: () => {
+          search.focus();
+          search.select();
+        },
         onUploadImage: canManage ? async (file) => {
           const uploaded = await uploadImage(file, note.pid);
           return fileUrl(uploaded.pid);

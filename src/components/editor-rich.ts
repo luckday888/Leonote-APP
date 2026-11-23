@@ -123,6 +123,10 @@ export interface RichTextEditorOptions {
   initialContent: string;
   onChange(content: string): void;
   onSaveShortcut(): void;
+  /** TinyMCE iframe 内触发的工作台写作模式快捷键。 */
+  onToggleWritingMode?(): void;
+  /** TinyMCE iframe 内触发的全局搜索快捷键。 */
+  onFocusSearch?(): void;
   onUploadImage?(file: File): Promise<string>;
   onUploadAttachment?(file: File): Promise<FileMetadata>;
   onUploadError?(error: unknown): void;
@@ -244,9 +248,17 @@ export class RichTextEditor {
     };
     editor.on('input change undo redo', changed);
     editor.on('keydown', (event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (!event.ctrlKey && !event.metaKey) return;
+      const key = event.key.toLowerCase();
+      if (key === 's') {
         event.preventDefault();
         options.onSaveShortcut();
+      } else if (key === 'e' && options.onToggleWritingMode) {
+        event.preventDefault();
+        options.onToggleWritingMode();
+      } else if (key === 'k' && options.onFocusSearch) {
+        event.preventDefault();
+        options.onFocusSearch();
       }
     });
 

@@ -39,6 +39,8 @@ export interface NoteEditorCallbacks {
     contentType: NoteContentType;
   }): Promise<Note>;
   onError(error: ClientError): void;
+  onToggleWritingMode?(): void;
+  onFocusSearch?(): void;
   onConflict?(local: { title: string; content: string; baseVersion: number }): void;
   onUploadImage?(file: File): Promise<string>;
   onUploadAttachment?(file: File): Promise<FileMetadata>;
@@ -554,6 +556,8 @@ function editorOptions(
     initialContent,
     onChange,
     onSaveShortcut,
+    onToggleWritingMode: callbacks.onToggleWritingMode,
+    onFocusSearch: callbacks.onFocusSearch,
     onUploadImage: callbacks.onUploadImage,
     onUploadAttachment: callbacks.onUploadAttachment,
     onUploadError: callbacks.onError,
