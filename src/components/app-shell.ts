@@ -7,6 +7,7 @@ import { getSession, setSession } from '../router';
 import { attachDropdown, type MenuItem } from './dropdown';
 import { toast } from './toast';
 import { logout } from '../ipc/auth';
+import { attachPaneResizer, type PaneResizer } from './pane-resizer';
 
 export type ModuleId = 'notes' | 'todos' | 'mindmaps' | 'import' | 'admin' | 'preferences' | 'account';
 
@@ -17,9 +18,13 @@ export interface ModuleEntry {
   icon: string;
 }
 
+/** 左栏最小宽度，保证分组名与新建按钮完整显示 */
+const NAV_MIN_W = 180;
+/** 主内容区保底宽度 */
+const MAIN_MIN_W = 320;
+
 /** 一级模块顺序固定，偏好与账号在底部单独渲染 */
-export const PRIMARY_MODULES: ModuleEntry[] = [
-  { id: 'notes', label: '笔记', path: '/', icon: 'notes' },
+export const PRIMARY_MODULES: ModuleEntry[] = [  { id: 'notes', label: '笔记', path: '/', icon: 'notes' },
   { id: 'todos', label: 'Todo', path: '/todos', icon: 'todo' },
   { id: 'mindmaps', label: '导图', path: '/mindmaps', icon: 'mindmap' },
   { id: 'import', label: '导入', path: '/import', icon: 'import' },
@@ -58,6 +63,8 @@ export interface AppShell {
   main: HTMLElement;
   /** 二级导航挂载点（未提供 nav 时为空） */
   navHost: HTMLElement;
+  /** 左栏分隔条实例；未提供 nav 时为 null */
+  navResizer: PaneResizer | null;
   /** 切换窄窗口下的二级导航展开状态 */
   toggleNav(): void;
 }
@@ -208,7 +215,26 @@ export function createAppShell(options: AppShellOptions): AppShell {
   stage.appendChild(buildTopbar(options, navToggle));
 
   const body = el('div', { class: 'app-body' });
-  if (options.nav) body.appendChild(options.nav);
+  let navResizer: PaneResizer | null = null;
+  if (options.nav) {
+    body.appendChild(options.nav);
+    // 左栏分隔条：宽度写入 .app-body 的 --nav-w，由左栏 flex-basis 消费
+    const navSeparator = el('div', {
+      class: 'pane-separator nav-separator',
+      'aria-label': '拖动调整左栏宽度',
+    });
+    body.appendChild(navSeparator);
+    navResizer = attachPaneResizer(navSeparator, {
+      min: NAV_MIN_W,
+      def: 224,
+      cssVar: '--nav-w',
+      container: body,
+      // 上限按容器宽度扣除主内容区保底，避免把主区挤没
+      maxOf: (containerWidth) => Math.max(NAV_MIN_W, containerWidth - MAIN_MIN_W - 5),
+      storageKey: 'leonote.pane.nav-width',
+      ariaLabel: '拖动调整左栏宽度',
+    });
+  }
   const main = el('main', { class: `app-main ${options.mainClass ?? ''}`.trim(), tabindex: '-1' });
   body.appendChild(main);
   stage.appendChild(body);
@@ -218,6 +244,7 @@ export function createAppShell(options: AppShellOptions): AppShell {
     element: shell,
     main,
     navHost: body,
+    navResizer,
     toggleNav: navToggle,
   };
 }

@@ -718,6 +718,26 @@
   background: var(--bg-subtle);
 }
 
+/* 左栏分隔条：宽度拖到 --nav-w，由左栏 flex-basis 消费 */
+.nav-separator {
+  width: 5px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+  z-index: 6;
+  touch-action: none;
+}
+
+.nav-separator:hover {
+  background: var(--accent-soft);
+}
+
+.nav-separator:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .app-main {
   flex: 1;
   min-width: 0;
@@ -1013,6 +1033,11 @@
 @media (max-width: 1080px) {
   .mobile-nav-toggle {
     display: inline-flex;
+  }
+
+  /* 窄屏左栏变为浮层覆盖，宽度由固定值决定，不参与拖拽 */
+  .nav-separator {
+    display: none;
   }
 
   .app-secondary-nav {

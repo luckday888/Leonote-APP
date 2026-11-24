@@ -1531,6 +1531,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     noteList.destroy();
     for (const dropdown of tagDropdowns) dropdown.destroy();
     listResizer.destroy();
+    shell.navResizer?.destroy();
     exportDropdown.destroy();
     sortDropdown.destroy();
     unsubscribeSync();

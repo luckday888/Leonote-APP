@@ -10,6 +10,7 @@ import { clear, el } from '../core/dom';
 import { storageGet, storageSet } from '../core/storage';
 import { errorText } from '../core/messages';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { attachPaneResizer } from '../components/pane-resizer';
 import { iconButton } from '../components/icons';
 import { navigate } from '../router';
 import type { ClientError } from '../ipc/client';
@@ -41,6 +42,11 @@ export interface TodosViewOptions {
 }
 
 const EXPANDED_STORAGE_KEY = 'leonote.todo.folders.expanded';
+
+/** 事项列表中栏最小宽度 */
+const TODO_LIST_MIN_W = 300;
+/** 右侧详情区保底宽度 */
+const TODO_DETAIL_MIN_W = 280;
 
 /** 挂载完整 Todo 页面，返回销毁函数供主线程切换视图时清理 */
 export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): () => void {
@@ -83,18 +89,36 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   const empty = el('div', { class: 'todo-empty' });
   empty.hidden = true;
   const listBody = el('div', { class: 'todo-list', 'aria-live': 'polite' });
-  content.append(toolbar, loading, empty, listBody, importInput);
+  // 中栏：事项列表；右栏与 Web 端一致留作编辑位
+  const listPane = el('section', { class: 'todo-list-pane' });
+  listPane.append(toolbar, loading, empty, listBody, importInput);
+  const listSeparator = el('div', {
+    class: 'pane-separator',
+    'aria-label': '拖动调整事项列表栏宽度',
+  });
+  const detailPane = el('section', { class: 'todo-detail-pane' });
+  content.append(listPane, listSeparator, detailPane);
 
   const shell = createAppShell({
     active: 'todos',
     title: 'Todo',
     subtitle: '文件夹 · 状态筛选 · JSON 导入导出',
     nav: sidebar,
-    mainClass: 'app-main-subtle',
+    mainClass: 'app-main-subtle full-bleed',
     onNavigate: (path) => navigate(path),
     userMenuItems: sharedUserMenuItems(),
   });
   shell.main.appendChild(content);
+  // 中栏宽度写入 .todo-content 的 --todo-list-w，由 grid 轨道消费
+  const listResizer = attachPaneResizer(listSeparator, {
+    min: TODO_LIST_MIN_W,
+    def: 380,
+    cssVar: '--todo-list-w',
+    container: content,
+    maxOf: (containerWidth) => Math.max(TODO_LIST_MIN_W, containerWidth - TODO_DETAIL_MIN_W - 5),
+    storageKey: 'leonote.pane.todo-list-width',
+    ariaLabel: '拖动调整事项列表栏宽度',
+  });
   page.appendChild(shell.element);
   root.appendChild(page);
 
@@ -815,6 +839,8 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     dropdowns = [];
     for (const close of [...modalClosers]) close();
     modalClosers.clear();
+    listResizer.destroy();
+    shell.navResizer?.destroy();
     listView.destroy();
     clear(root);
   };

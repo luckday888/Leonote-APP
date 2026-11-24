@@ -32,7 +32,13 @@ import { openShareForTarget } from '../components/share-dialog';
 import { openConfirm, openModal } from '../components/modal';
 import { toast } from '../components/toast';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { attachPaneResizer } from '../components/pane-resizer';
 import { navigate } from '../router';
+
+/** 导图中栏最小宽度 */
+const MINDMAP_LIST_MIN_W = 240;
+/** 导图编辑区保底宽度 */
+const MINDMAP_EDITOR_MIN_W = 360;
 
 export interface MindmapsViewOptions {
   onError?(error: ClientError): void;
@@ -70,6 +76,10 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   const listTitle = el('div', { class: 'mindmaps-pane-title' }, '全部导图');
   const listBody = el('div', { class: 'mindmaps-list' });
   listPane.append(listTitle, listBody);
+  const listSeparator = el('div', {
+    class: 'pane-separator',
+    'aria-label': '拖动调整导图列表栏宽度',
+  });
   const editorPane = el('section', { class: 'mindmaps-editor-pane' });
 
   const shell = createAppShell({
@@ -84,8 +94,19 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   });
   // 导图库在主区内横向铺开，二级导航承载文件夹树
   shell.main.appendChild(listPane);
+  shell.main.appendChild(listSeparator);
   shell.main.appendChild(editorPane);
   shell.element.classList.add('mindmaps-shell');
+  // 中栏宽度写入 .mindmaps-shell 的 --mindmaps-list-w，由主区 grid 轨道消费
+  const listResizer = attachPaneResizer(listSeparator, {
+    min: MINDMAP_LIST_MIN_W,
+    def: 300,
+    cssVar: '--mindmaps-list-w',
+    container: shell.main,
+    maxOf: (containerWidth) => Math.max(MINDMAP_LIST_MIN_W, containerWidth - MINDMAP_EDITOR_MIN_W - 5),
+    storageKey: 'leonote.pane.mindmaps-list-width',
+    ariaLabel: '拖动调整导图列表栏宽度',
+  });
   page.append(style, shell.element);
   root.appendChild(page);
 
@@ -552,6 +573,8 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
     window.clearTimeout(syncTimer);
     window.removeEventListener('beforeunload', beforeUnload);
     unsubscribeSync();
+    listResizer.destroy();
+    shell.navResizer?.destroy();
     const editor = activeEditor;
     activeEditor = null;
     activeDetail = null;
@@ -612,8 +635,8 @@ function asClientError(error: unknown): ClientError {
 
 const VIEW_STYLE = `
 .mindmaps-page{display:flex;flex-direction:column;height:100%;min-height:0;color:var(--text-primary);background:var(--bg-app)}
-.mindmaps-shell .app-main{display:grid;grid-template-columns:300px minmax(0,1fr)}
-.mindmaps-folder-pane,.mindmaps-list-pane{min-height:0;overflow:auto;border-right:1px solid var(--border);background:var(--bg-subtle)}
+.mindmaps-shell .app-main{display:grid;grid-template-columns:var(--mindmaps-list-w,300px) 5px minmax(0,1fr)}
+.mindmaps-folder-pane,.mindmaps-list-pane{min-width:0;min-height:0;overflow:auto;border-right:1px solid var(--border);background:var(--bg-subtle)}
 .mindmaps-pane-title{position:sticky;top:0;z-index:1;padding:12px;background:inherit;border-bottom:1px solid var(--border);font-weight:600}
 .mindmaps-folder-row{display:flex;align-items:center;gap:2px;min-height:34px;padding-right:4px;border-radius:7px}
 .mindmaps-folder-row:hover{background:var(--bg-hover)}
@@ -625,5 +648,5 @@ const VIEW_STYLE = `
 .mindmaps-card-open strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mindmaps-card-open span{font-size:11px;color:var(--text-muted)}
 .mindmaps-editor-pane{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--bg-surface)}.mindmaps-placeholder{display:grid;place-content:center;width:100%;height:100%;padding:30px;text-align:center;color:var(--text-muted)}
 .mindmaps-muted{padding:18px;color:var(--text-muted)}.mindmaps-form{display:flex;flex-direction:column;gap:16px;min-width:280px}
-@media(max-width:1000px){.mindmaps-shell .app-main{grid-template-columns:240px minmax(0,1fr)}.mindmaps-folder-action{display:none}.mindmaps-folder-row:hover .mindmaps-folder-action{display:inline}}
+@media(max-width:1000px){.mindmaps-shell .app-main{grid-template-columns:var(--mindmaps-list-w,240px) 5px minmax(0,1fr)}.mindmaps-folder-action{display:none}.mindmaps-folder-row:hover .mindmaps-folder-action{display:inline}}
 `;
