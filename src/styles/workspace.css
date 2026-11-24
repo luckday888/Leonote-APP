@@ -801,6 +801,9 @@
   flex-shrink: 0;
   cursor: col-resize;
   background: transparent;
+  position: relative;
+  z-index: 6;
+  touch-action: none;
 }
 
 .pane-separator:hover {
@@ -810,6 +813,16 @@
 .pane-separator:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
+}
+
+/* 拖动中：光标与选择状态保持一致，避免拖拽时误选栏内文字 */
+body.is-pane-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+body.is-pane-resizing iframe {
+  pointer-events: none;
 }
 
 /* ---- 写作模式 ---- */

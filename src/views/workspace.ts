@@ -83,9 +83,13 @@ import {
   type SavePreferencesInput,
 } from '../ipc/preferences';
 
+/** 中栏最小宽度，保证头部工具条（排序、视图切换）不与标题重叠 */
+const LIST_MIN_W = 240;
+/** 右栏编辑区保底宽度，保证正文可读 */
+const EDITOR_MIN_W = 320;
+
 /** 主题切换菜单（亮/暗/跟随系统） */
-function themeMenu(onChanged?: (theme: Theme) => void): HTMLElement {
-  const btn = iconButton('sun', '切换主题', { className: 'icon-button' });
+function themeMenu(onChanged?: (theme: Theme) => void): HTMLElement {  const btn = iconButton('sun', '切换主题', { className: 'icon-button' });
   btn.title = '切换主题';
 
   let dd: Dropdown | null = null;
@@ -1388,9 +1392,14 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       item('title_desc', '标题降序'),
     ];
   });
-  const listResizer = attachPaneResizer(listSeparator, listPane, {
-    min: 240,
-    max: 480,
+  const listResizer = attachPaneResizer(listSeparator, {
+    min: LIST_MIN_W,
+    def: 312,
+    cssVar: '--list-w',
+    container: workspaceLayout,
+    // 宽度写入 workspace-layout 的 --list-w，由 grid 轨道消费；
+    // 上限按容器宽度扣除右栏编辑区保底，避免把编辑区挤没。
+    maxOf: (containerWidth) => Math.max(LIST_MIN_W, containerWidth - EDITOR_MIN_W - 5),
     storageKey: 'leonote.pane.list-width',
     ariaLabel: '调整笔记列表栏宽度',
   });
