@@ -118,7 +118,7 @@ export function renderLogin(root: HTMLElement, session: SessionInfo): void {
       case 'server':
         box.append(
           authHeader('连接你的 Leonote', '输入已部署的 Leonote 服务器地址。客户端只连接你指定的服务。'),
-          renderServerSetup(root, session.server_url),
+          renderServerSetup(root),
           authSwitch('还没有服务器？', '查看已有账号登录', () => show('login')),
         );
         break;
@@ -231,13 +231,12 @@ function authThemeControls(): HTMLElement {
 }
 
 /** 服务器配置表单（登录页内嵌，地址保存后刷新到登录表单） */
-function renderServerSetup(root: HTMLElement, currentUrl = ''): HTMLElement {
+function renderServerSetup(root: HTMLElement): HTMLElement {
   const wrap = el('div', { class: 'auth-form' });
 
   const urlInput = inputEl('text', 'https://notes.example.com');
   urlInput.setAttribute('type', 'url');
   urlInput.setAttribute('autocomplete', 'url');
-  urlInput.value = currentUrl;
   const err = fieldError();
   const status = el('div', { class: 'status' });
 
