@@ -342,10 +342,20 @@
   min-height: 1em;
 }
 
+/* 无错误文案时不占位，避免在字段之间留出多余空隙 */
+.auth-form .field-error:empty {
+  display: none;
+}
+
 .auth-form .status {
   color: var(--success);
   font-size: 13px;
   min-height: 1em;
+}
+
+/* 无提示文案时不占位，避免在字段之间留出多余空隙 */
+.auth-form .status:empty {
+  display: none;
 }
 
 /* 验证码行 */
