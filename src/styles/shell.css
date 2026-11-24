@@ -844,16 +844,18 @@
   color: var(--text-muted);
 }
 
+/* 树层级容器：只负责竖线，缩进由行内 --tree-depth 统一控制，
+   避免多层嵌套时 margin 累加导致缩进过大 */
 .nav-tree-children {
   position: relative;
-  margin-left: 16px;
-  padding-left: 5px;
+  margin-left: 0;
+  padding-left: 0;
 }
 
 .nav-tree-children::before {
   content: "";
   position: absolute;
-  left: 0;
+  left: calc(var(--tree-depth, 1) * 16px - 8px);
   top: 2px;
   bottom: 8px;
   width: 1px;

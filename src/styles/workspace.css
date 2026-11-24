@@ -670,6 +670,8 @@
   background: transparent;
   color: var(--text-secondary);
   text-align: left;
+  /* 层级缩进：每层 16px，与 Web 端 tree-children 的 22px 观感一致 */
+  padding-left: calc(var(--tree-depth, 0) * 16px);
 }
 
 .app-secondary-nav .notebook-row:hover {

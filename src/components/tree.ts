@@ -123,7 +123,9 @@ export class NotebookTreeView {
       fragment.appendChild(this.renderRow(notebook, depth, children.has(notebook.pid)));
       const childItems = children.get(notebook.pid) ?? [];
       if (this.expanded.has(notebook.pid) && childItems.length > 0) {
-        const group = el('div', { role: 'group' });
+        const group = el('div', { class: 'nav-tree-children', role: 'group' });
+        // 竖线对齐父级行的起始位置（父级深度 + 1 格缩进）
+        group.style.setProperty('--tree-depth', String(depth + 1));
         for (const child of childItems) {
           if (!nextAncestors.has(child.pid) && !rendered.has(child.pid)) {
             group.appendChild(renderNode(child, depth + 1, nextAncestors));
