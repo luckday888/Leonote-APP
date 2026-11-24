@@ -1,6 +1,7 @@
 // Todo 清单独立视图：文件夹树、状态筛选、排序及本地优先写操作
 
-import { attachDropdown, type Dropdown } from '../components/dropdown';
+import { attachDropdown, type Dropdown, type MenuItem } from '../components/dropdown';
+import { openContextMenu } from '../components/context-menu';
 import { openConfirm, openModal, type ModalOptions } from '../components/modal';
 import { createDateTimePicker } from '../components/date-time-picker';
 import { TodoListView } from '../components/todo-list';
@@ -143,7 +144,106 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       openShareForTarget('todo', todo.pid, todo.title, showError);
     },
     onDelete: confirmDeleteTodo,
+    menuItems: (todo) => [
+      { key: 'rename', label: '重命名', icon: 'edit', onSelect: () => openTodoEditor(todo) },
+      {
+        key: 'move',
+        label: '移动到…',
+        icon: 'arrowRight',
+        children: todoTargetSubmenu((targetPid) => {
+          void (async () => {
+            try {
+              const saved = await todoUpdate(todo.pid, {
+                folderPid: targetPid,
+                title: todo.title,
+                note: todo.note,
+                priority: todo.priority,
+                dueAt: todo.due_at,
+                sortOrder: todo.sort_order,
+              });
+              upsertTodo(saved, todo.pid);
+              await reload();
+              toast('事项已移动', 'success');
+            } catch (error) {
+              showError(error);
+            }
+          })();
+        }),
+      },
+      {
+        key: 'copy',
+        label: '复制到…',
+        icon: 'copy',
+        children: todoTargetSubmenu((targetPid) => {
+          void (async () => {
+            try {
+              const created = await todoCreate({
+                folderPid: targetPid,
+                title: todo.title,
+                note: todo.note,
+                done: todo.done,
+                priority: todo.priority,
+                dueAt: todo.due_at,
+                sortOrder: todo.sort_order,
+              });
+              await reload();
+              toast('事项已复制', 'success');
+              void created;
+            } catch (error) {
+              showError(error);
+            }
+          })();
+        }),
+      },
+      {
+        key: 'share',
+        label: '分享…',
+        icon: 'share',
+        onSelect: () => openShareForTarget('todo', todo.pid, todo.title, showError),
+      },
+      { key: 'export', label: '导出（JSON）', icon: 'download', onSelect: () => exportTodo(todo) },
+      { key: 'divider', label: '', divider: true },
+      { key: 'delete', label: '移入回收站', icon: 'trash', danger: true, onSelect: () => confirmDeleteTodo(todo) },
+    ],
   });
+
+  /** 事项「移动到/复制到」级联子菜单：含「未分类」目标，按文件夹层级展开 */
+  function todoTargetSubmenu(onPick: (targetPid: string | null) => void): MenuItem[] {
+    const items: MenuItem[] = [
+      { key: 'uncategorized', label: '未分类', icon: 'inbox', onSelect: () => onPick(null) },
+    ];
+    const walk = (parentPid: string | null, depth: number): void => {
+      for (const item of folders) {
+        if ((item.parent_pid ?? null) !== parentPid) continue;
+        items.push({
+          key: item.pid,
+          label: `${'　'.repeat(depth)}${item.title}`,
+          icon: 'folder',
+          onSelect: () => onPick(item.pid),
+        });
+        walk(item.pid, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return items;
+  }
+
+  /** 导出单条事项为 JSON */
+  function exportTodo(todo: Todo): void {
+    void (async () => {
+      try {
+        const bytes = await todoJsonExport({
+          version: 1,
+          exported_at: new Date().toISOString(),
+          folders: [],
+          todos: [todo],
+        });
+        if (bytes !== null) toast(`Todo JSON 已导出（${bytes} 字节）`, 'success');
+      } catch (error) {
+        showError(error);
+      }
+    })();
+  }
 
   function openViewModal(modalOptions: ModalOptions): () => void {
     let tracked = (): void => {};
@@ -298,18 +398,13 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
         type: 'button',
         'aria-label': `文件夹操作：${folder.title}`,
       }, '⋯');
-      dropdowns.push(attachDropdown(more, () => [
-        { key: 'create', label: '新建子文件夹', onSelect: () => openFolderNameDialog(null, folder) },
-        { key: 'rename', label: '重命名', onSelect: () => openFolderNameDialog(folder, null) },
-        { key: 'move', label: '移动到…', onSelect: () => openFolderMoveDialog(folder) },
-        { key: 'duplicate', label: '递归复制', onSelect: () => duplicateFolder(folder) },
-        {
-          key: 'share',
-          label: '分享…',
-          onSelect: () => openShareForTarget('todo_folder', folder.pid, folder.title, showError),
-        },
-        { key: 'delete', label: '删除文件夹', danger: true, onSelect: () => confirmDeleteFolder(folder) },
-      ]));
+      const menuItems = folderMenuItems(folder);
+      dropdowns.push(attachDropdown(more, () => menuItems));
+      // 右键菜单与「⋯」按钮共用同一套菜单项
+      row.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        openContextMenu(event, menuItems);
+      });
       row.appendChild(more);
       node.appendChild(row);
 
@@ -334,6 +429,89 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       const node = renderNode(folder, 0, new Set());
       if (node) folderTreeNode.appendChild(node);
     }
+  }
+
+  /**
+   * Todo 文件夹行菜单：与 Web 端一致（新建、重命名、移动、复制、分享、导出、回收站）。
+   * 移动/复制为按文件夹层级展开的级联子菜单。
+   */
+  function folderMenuItems(folder: TodoFolder): MenuItem[] {
+    const moveSubmenu = folderTargetSubmenu(folder, (targetPid) => {
+      void (async () => {
+        try {
+          await todoFolderMove(folder.pid, targetPid);
+          await reload();
+          toast('文件夹已移动', 'success');
+        } catch (error) {
+          showError(error);
+        }
+      })();
+    });
+    const copySubmenu = folderTargetSubmenu(folder, (targetPid) => {
+      void (async () => {
+        try {
+          const counts = await copyFolderTree(folder, folders, todos, targetPid);
+          await reload();
+          toast(`已复制 ${counts.folders} 个文件夹、${counts.todos} 项事项`, 'success');
+        } catch (error) {
+          showError(error);
+        }
+      })();
+    });
+    return [
+      { key: 'create', label: '新建子文件夹', icon: 'folderPlus', onSelect: () => openFolderNameDialog(null, folder) },
+      { key: 'rename', label: '重命名', icon: 'edit', onSelect: () => openFolderNameDialog(folder, null) },
+      { key: 'move', label: '移动到…', icon: 'arrowRight', children: moveSubmenu },
+      { key: 'copy', label: '复制到…', icon: 'copy', children: copySubmenu },
+      {
+        key: 'share',
+        label: '分享…',
+        icon: 'share',
+        onSelect: () => openShareForTarget('todo_folder', folder.pid, folder.title, showError),
+      },
+      { key: 'export', label: '导出事项（JSON）', icon: 'download', onSelect: () => exportFolderTodos(folder) },
+      { key: 'divider', label: '', divider: true },
+      { key: 'delete', label: '移入回收站', icon: 'trash', danger: true, onSelect: () => confirmDeleteFolder(folder) },
+    ];
+  }
+
+  /**
+   * 文件夹「移动到/复制到」级联子菜单：含「未分类」目标，
+   * 排除源文件夹自身及其全部子孙。
+   */
+  function folderTargetSubmenu(
+    folder: TodoFolder,
+    onPick: (targetPid: string | null) => void,
+  ): MenuItem[] {
+    const excluded = new Set<string>([folder.pid]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of folders) {
+        if (item.parent_pid && excluded.has(item.parent_pid) && !excluded.has(item.pid)) {
+          excluded.add(item.pid);
+          changed = true;
+        }
+      }
+    }
+    const items: MenuItem[] = [
+      { key: 'uncategorized', label: '未分类', icon: 'inbox', onSelect: () => onPick(null) },
+    ];
+    const walk = (parentPid: string | null, depth: number): void => {
+      for (const item of folders) {
+        if ((item.parent_pid ?? null) !== parentPid) continue;
+        if (excluded.has(item.pid)) continue;
+        items.push({
+          key: item.pid,
+          label: `${'　'.repeat(depth)}${item.title}`,
+          icon: 'folder',
+          onSelect: () => onPick(item.pid),
+        });
+        walk(item.pid, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return items;
   }
 
   function folderShortcut(label: string, pid: string | null): HTMLElement {
@@ -644,44 +822,6 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     input.select();
   }
 
-  function openFolderMoveDialog(folder: TodoFolder): void {
-    const excluded = collectSubtreePids(folder.pid);
-    const form = el('form', { class: 'todo-form' });
-    const select = el('select', { class: 'select', 'aria-label': '目标父文件夹' });
-    select.appendChild(el('option', { value: '' }, '顶级文件夹'));
-    for (const entry of flattenFolders(folders, excluded)) {
-      select.appendChild(el('option', { value: entry.folder.pid },
-        `${'　'.repeat(entry.depth)}${entry.folder.title}`));
-    }
-    select.value = folder.parent_pid && !excluded.has(folder.parent_pid) ? folder.parent_pid : '';
-    const errorNode = el('p', { class: 'todo-form-error', role: 'alert' });
-    errorNode.hidden = true;
-    form.append(formField('目标父文件夹', select), errorNode);
-    const actions = el('div', { class: 'modal-actions' });
-    const cancel = el('button', { type: 'button' }, '取消');
-    const submit = el('button', { class: 'primary', type: 'submit' }, '移动');
-    actions.append(cancel, submit);
-    form.appendChild(actions);
-    const close = openViewModal({ title: `移动文件夹：${folder.title}`, content: form });
-    cancel.addEventListener('click', close);
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      void (async () => {
-        submit.disabled = true;
-        try {
-          await todoFolderMove(folder.pid, select.value || null);
-          if (!destroyed) await reload();
-          close();
-          toast('文件夹已移动', 'success');
-        } catch (error) {
-          showFormError(errorNode, errorText(error as ClientError));
-        } finally {
-          submit.disabled = false;
-        }
-      })();
-    });
-  }
-
   async function copyFolderTree(
     source: TodoFolder,
     sourceFolders: TodoFolder[],
@@ -742,6 +882,26 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
         showError(error);
       } finally {
         exportButton.disabled = false;
+      }
+    })();
+  }
+
+  /** 导出单个文件夹（含子孙）的事项为 JSON */
+  function exportFolderTodos(folder: TodoFolder): void {
+    void (async () => {
+      try {
+        const subtree = collectSubtreePids(folder.pid);
+        const scopedFolders = folders.filter((item) => subtree.has(item.pid));
+        const scopedTodos = todos.filter((todo) => todo.folder_pid !== null && subtree.has(todo.folder_pid));
+        const bytes = await todoJsonExport({
+          version: 1,
+          exported_at: new Date().toISOString(),
+          folders: scopedFolders,
+          todos: scopedTodos,
+        });
+        if (bytes !== null) toast(`Todo JSON 已导出（${bytes} 字节）`, 'success');
+      } catch (error) {
+        showError(error);
       }
     })();
   }

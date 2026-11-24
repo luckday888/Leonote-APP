@@ -2,12 +2,17 @@
 
 import { clear, el } from '../core/dom';
 import type { Todo, TodoFolder } from '../ipc/todos';
+import { openContextMenu } from './context-menu';
+import { iconButton } from './icons';
+import type { MenuItem } from './dropdown';
 
 export interface TodoListActions {
   onToggle(todo: Todo): Promise<void>;
   onEdit(todo: Todo): void;
   onShare(todo: Todo): void;
   onDelete(todo: Todo): void;
+  /** 事项行右键菜单项；缺省时不弹菜单 */
+  menuItems?(todo: Todo): MenuItem[];
 }
 
 export class TodoListView {
@@ -92,30 +97,22 @@ export class TodoListView {
     main.appendChild(meta);
 
     const actions = el('div', { class: 'todo-actions' });
-    const edit = el('button', {
-      class: 'todo-action',
-      type: 'button',
-      title: '编辑事项',
-      'aria-label': `编辑事项：${todo.title}`,
-    }, '编辑');
+    const edit = iconButton('edit', '编辑事项', { className: 'todo-action', size: 15 });
     edit.addEventListener('click', () => this.actions.onEdit(todo));
-    const share = el('button', {
-      class: 'todo-action',
-      type: 'button',
-      title: '分享事项',
-      'aria-label': `分享事项：${todo.title}`,
-    }, '分享');
-    share.addEventListener('click', () => this.actions.onShare(todo));
-    const remove = el('button', {
-      class: 'todo-action todo-delete',
-      type: 'button',
-      title: '删除事项',
-      'aria-label': `删除事项：${todo.title}`,
-    }, '删除');
+    const remove = iconButton('trash', '删除事项', { className: 'todo-action todo-delete', size: 15 });
     remove.addEventListener('click', () => this.actions.onDelete(todo));
-    actions.append(edit, share, remove);
+    actions.append(edit, remove);
 
     item.append(checkbox, main, actions);
+    // 右键菜单与 Web 端一致：标题、备注等操作统一走菜单
+    const menuItems = this.actions.menuItems?.(todo);
+    if (menuItems) {
+      item.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openContextMenu(event, menuItems);
+      });
+    }
     return item;
   }
 }

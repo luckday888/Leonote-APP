@@ -3,7 +3,8 @@
 import { el, clear } from '../core/dom';
 import { toRelativeTime } from '../core/time';
 import type { Note } from '../ipc/notes';
-import { attachDropdown, type Dropdown } from './dropdown';
+import { attachDropdown, type Dropdown, type MenuItem } from './dropdown';
+import { openContextMenu } from './context-menu';
 
 export interface NoteListActions {
   onSelect(note: Note): void;
@@ -15,6 +16,8 @@ export interface NoteListActions {
   onShare?(note: Note): void;
   onDelete?(note: Note): void;
   canManage?(note: Note): boolean;
+  /** 笔记行菜单项；缺省时使用内置的基础菜单 */
+  menuItems?(note: Note): MenuItem[];
 }
 
 export type NoteListViewMode = 'summary' | 'list';
@@ -141,6 +144,20 @@ export class NoteListView {
     this.container.scrollTop = scrollTop;
   }
 
+  /** 笔记行菜单项：优先由调用方提供，否则回退到基础操作集 */
+  private buildMenuItems(note: Note, manageable: boolean): MenuItem[] {
+    const custom = this.actions.menuItems?.(note);
+    if (custom) return custom;
+    return [
+      { key: 'move', label: '移动到笔记本…', icon: 'arrowRight', disabled: !manageable || !this.actions.onMove, onSelect: () => this.actions.onMove?.(note) },
+      { key: 'copy', label: '复制到笔记本…', icon: 'copy', disabled: !manageable || !this.actions.onDuplicate, onSelect: () => this.actions.onDuplicate?.(note) },
+      { key: 'export', label: '导出…', icon: 'download', disabled: !manageable || !this.actions.onExport, onSelect: () => this.actions.onExport?.(note) },
+      { key: 'share', label: '分享…', icon: 'share', disabled: !manageable || !this.actions.onShare, onSelect: () => this.actions.onShare?.(note) },
+      { key: 'divider', label: '', divider: true },
+      { key: 'delete', label: '移入回收站', icon: 'trash', danger: true, disabled: !manageable || !this.actions.onDelete, onSelect: () => this.actions.onDelete?.(note) },
+    ];
+  }
+
   private renderNote(note: Note): HTMLElement {
     const card = el('article', {
       class: `note-card${note.pid === this.selectedPid ? ' is-selected' : ''}${this.viewMode === 'list' ? ' is-compact' : ''}`,
@@ -157,13 +174,14 @@ export class NoteListView {
     const more = el('button', { class: 'note-card-more', type: 'button', 'aria-label': `笔记操作：${note.title || '无标题'}` }, '⋯');
     top.appendChild(more);
     const manageable = this.actions.canManage?.(note) ?? true;
-    this.dropdowns.push(attachDropdown(more, () => [
-      { key: 'move', label: '移动到笔记本…', disabled: !manageable || !this.actions.onMove, onSelect: () => this.actions.onMove?.(note) },
-      { key: 'copy', label: '复制到笔记本…', disabled: !manageable || !this.actions.onDuplicate, onSelect: () => this.actions.onDuplicate?.(note) },
-      { key: 'export', label: '导出 Markdown / HTML / PDF…', disabled: !manageable || !this.actions.onExport, onSelect: () => this.actions.onExport?.(note) },
-      { key: 'share', label: '分享…', disabled: !manageable || !this.actions.onShare, onSelect: () => this.actions.onShare?.(note) },
-      { key: 'delete', label: '移入回收站', danger: true, disabled: !manageable || !this.actions.onDelete, onSelect: () => this.actions.onDelete?.(note) },
-    ]));
+    const menuItems = this.buildMenuItems(note, manageable);
+    this.dropdowns.push(attachDropdown(more, () => menuItems));
+    // 右键菜单与「⋯」按钮共用同一套菜单项
+    card.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openContextMenu(event, menuItems);
+    });
     const summary = el('p', { class: 'note-card-summary' });
     if (note.search_snippet !== undefined) appendSafeSnippet(summary, note.search_snippet);
     else summary.textContent = note.summary || '暂无内容';
@@ -178,10 +196,6 @@ export class NoteListView {
       if (event.button !== 0 || (event.target as HTMLElement).closest('.note-card-more')) return;
       event.preventDefault();
       select();
-    });
-    card.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      more.click();
     });
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {

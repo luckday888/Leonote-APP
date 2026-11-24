@@ -57,7 +57,7 @@ import {
 import { setSession, navigate } from '../router';
 import { el, clear } from '../core/dom';
 import { errorText, WORKSPACE_TEXT } from '../core/messages';
-import { attachDropdown, type Dropdown } from '../components/dropdown';
+import { attachDropdown, type Dropdown, type MenuItem } from '../components/dropdown';
 import { openModal, openConfirm } from '../components/modal';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
 import { icon, iconButton } from '../components/icons';
@@ -262,6 +262,29 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   };
 
   const tagDropdowns: Dropdown[] = [];
+  /**
+   * 笔记「移动到/复制到笔记本」级联子菜单：按笔记本层级展开，
+   * 共享笔记本不可作为落点。
+   */
+  const notebookMoveSubmenu = (onPick: (targetPid: string) => void): MenuItem[] => {
+    const items: MenuItem[] = [];
+    const walk = (parentPid: string | null, depth: number): void => {
+      for (const item of notebooks) {
+        if ((item.parent_pid ?? null) !== parentPid) continue;
+        if (item.shared_role !== 'none') continue;
+        items.push({
+          key: item.pid,
+          label: `${'　'.repeat(depth)}${item.title}`,
+          icon: 'folder',
+          onSelect: () => onPick(item.pid),
+        });
+        walk(item.pid, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return items;
+  };
+
   const noteList = new NoteListView(listBody, {
     onSelect: (note) => selectNote(note),
     onCreate: () => createNote(),
@@ -272,6 +295,70 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     onShare: (note) => openShare('note', note.pid, note.title || '无标题'),
     onDelete: (note) => trashNote(note),
     canManage: (note) => notebooks.find((item) => item.pid === note.notebook_pid)?.shared_role === 'none',
+    menuItems: (note) => {
+      const manageable = notebooks.find((item) => item.pid === note.notebook_pid)?.shared_role === 'none';
+      const moveSubmenu = notebookMoveSubmenu((targetPid) => {
+        void (async () => {
+          if (activeEditor && !(await activeEditor.destroy())) {
+            toast('请先处理当前笔记的保存状态', 'error');
+            return;
+          }
+          try {
+            await noteMove(note.pid, targetPid);
+            activeEditor = null;
+            activeNotePid = null;
+            note.notebook_pid = targetPid;
+            await refreshTree(targetPid);
+            toast('笔记已移动', 'success');
+          } catch (err) {
+            showError(err);
+          }
+        })();
+      });
+      const copySubmenu = notebookMoveSubmenu((targetPid) => {
+        void (async () => {
+          try {
+            const source = await noteContentGet(note.pid);
+            const created = await noteCreate(targetPid, source.content_type);
+            await noteSaveContent({
+              pid: created.pid,
+              baseVersion: created.version,
+              title: `${source.title.trim() || '无标题'} 副本`,
+              content: source.content,
+              contentType: source.content_type,
+            });
+            if (note.tag_pids.length > 0) await noteSetTags(created.pid, note.tag_pids);
+            await Promise.all([loadNotes(), refreshTree()]);
+            toast('笔记已复制', 'success');
+          } catch (err) {
+            showError(err);
+          }
+        })();
+      });
+      return [
+        { key: 'rename', label: '重命名', icon: 'edit', disabled: !manageable, onSelect: () => renameNote(note) },
+        ...(moveSubmenu.length
+          ? [{ key: 'move', label: '移动到笔记本', icon: 'arrowRight' as const, children: moveSubmenu }]
+          : []),
+        ...(copySubmenu.length
+          ? [{ key: 'copy', label: '复制到笔记本', icon: 'copy' as const, children: copySubmenu }]
+          : []),
+        { key: 'share', label: '分享…', icon: 'share', disabled: !manageable, onSelect: () => openShare('note', note.pid, note.title || '无标题') },
+        {
+          key: 'export',
+          label: '导出…',
+          icon: 'download',
+          disabled: !manageable,
+          children: [
+            { key: 'export-md', label: 'Markdown', icon: 'fileText', onSelect: () => void exportNoteAs(note, 'markdown') },
+            { key: 'export-html', label: 'HTML', icon: 'fileText', onSelect: () => void exportNoteAs(note, 'html') },
+            { key: 'export-pdf', label: 'PDF', icon: 'fileText', onSelect: () => void exportNoteAs(note, 'pdf') },
+          ],
+        },
+        { key: 'divider', label: '', divider: true },
+        { key: 'delete', label: '移入回收站', icon: 'trash', danger: true, disabled: !manageable, onSelect: () => trashNote(note) },
+      ];
+    },
   });
   noteList.setViewMode(storageGet('leonote.notes.view-mode') === 'list' ? 'list' : 'summary');
   const syncViewModeButton = (): void => {
@@ -892,13 +979,14 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     }
   };
 
-  const startBatchExport = async (format: ExportFormat): Promise<void> => {
-    if (!selectedPid) {
+  const startBatchExport = async (format: ExportFormat, notebookPid?: string): Promise<void> => {
+    const targetPid = notebookPid ?? selectedPid;
+    if (!targetPid) {
       toast('请先选择要导出的笔记本', 'error');
       return;
     }
     try {
-      const started = await exportBatch({ notebookPid: selectedPid, format });
+      const started = await exportBatch({ notebookPid: targetPid, format });
       if (!started) return;
       if (started.result.kind === 'file') {
         toast('批量导出已保存', 'success');
@@ -1022,6 +1110,29 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     })();
   };
 
+  /** 重命名笔记：读取正文后只改标题写回（与服务端标题+正文一并保存的接口一致） */
+  const renameNote = (note: Note): void => {
+    openNoteTitleDialog(note.title || '无标题', (title) => {
+      void (async () => {
+        try {
+          const source = await noteContentGet(note.pid);
+          await noteSaveContent({
+            pid: note.pid,
+            baseVersion: source.version,
+            title,
+            content: source.content,
+            contentType: source.content_type,
+          });
+          note.title = title;
+          await loadNotes();
+          toast('笔记已重命名', 'success');
+        } catch (err) {
+          showError(err);
+        }
+      })();
+    });
+  };
+
   const moveNote = (note: Note): void => {
     const targets = notebooks.filter(
       (item) => item.shared_role === 'none' && item.pid !== note.notebook_pid,
@@ -1068,6 +1179,16 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
         }
       })();
     }, '复制');
+  };
+
+  /** 按指定格式直接导出笔记（供菜单级联项调用） */
+  const exportNoteAs = async (note: Note, format: ExportFormat): Promise<void> => {
+    try {
+      const result = await exportNote(note.pid, note.title, format);
+      if (result) toast('导出文件已保存', 'success');
+    } catch (err) {
+      showError(err);
+    }
   };
 
   const openNoteExport = (note: Note): void => {
@@ -1327,6 +1448,45 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     });
   };
 
+  /**
+   * 笔记本树「移动到/复制到」级联子菜单：含「顶级」目标，
+   * 排除源笔记本自身及其全部子孙（避免移动/复制到自己或自己的子树）。
+   */
+  const notebookTreeSubmenu = (
+    notebook: Notebook,
+    onPick: (targetPid?: string) => void,
+  ): MenuItem[] => {
+    const excluded = new Set<string>([notebook.pid]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of notebooks) {
+        if (item.parent_pid && excluded.has(item.parent_pid) && !excluded.has(item.pid)) {
+          excluded.add(item.pid);
+          changed = true;
+        }
+      }
+    }
+    const items: MenuItem[] = [
+      { key: 'top', label: '顶级', icon: 'arrowRight', onSelect: () => onPick(undefined) },
+    ];
+    const walk = (parentPid: string | null, depth: number): void => {
+      for (const item of notebooks) {
+        if ((item.parent_pid ?? null) !== parentPid) continue;
+        if (item.shared_role !== 'none' || excluded.has(item.pid)) continue;
+        items.push({
+          key: item.pid,
+          label: `${'　'.repeat(depth)}${item.title}`,
+          icon: 'folder',
+          onSelect: () => onPick(item.pid),
+        });
+        walk(item.pid, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return items;
+  };
+
   const tree = new NotebookTreeView(treeBody, {
     onSelect: selectNotebook,
     onCreate: createNotebook,
@@ -1335,6 +1495,33 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     onCopy: copyNotebook,
     onDelete: deleteNotebook,
     onShare: (notebook) => openShare('notebook', notebook.pid, notebook.title),
+    onMoveSubmenu: (notebook) => notebookTreeSubmenu(notebook, (targetPid) => {
+      void (async () => {
+        try {
+          await notebookMove(notebook.pid, targetPid);
+          await refreshTree(notebook.pid);
+          toast('笔记本已移动', 'success');
+        } catch (err) {
+          showError(err);
+        }
+      })();
+    }),
+    onCopySubmenu: (notebook) => notebookTreeSubmenu(notebook, (targetPid) => {
+      void (async () => {
+        try {
+          await notebookCopy(notebook.pid, targetPid);
+          await refreshTree(notebook.pid);
+          toast('笔记本已复制', 'success');
+        } catch (err) {
+          showError(err);
+        }
+      })();
+    }),
+    onExportSubmenu: (notebook) => [
+      { key: 'export-md', label: '导出为 Markdown', icon: 'fileText', onSelect: () => void startBatchExport('markdown', notebook.pid) },
+      { key: 'export-html', label: '导出为 HTML', icon: 'fileText', onSelect: () => void startBatchExport('html', notebook.pid) },
+      { key: 'export-pdf', label: '导出为 PDF', icon: 'fileText', onSelect: () => void startBatchExport('pdf', notebook.pid) },
+    ],
   });
   newNotebookButton.addEventListener('click', () => createNotebook(null));
   trashEntry.addEventListener('click', () => {
@@ -1544,6 +1731,45 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     window.clearInterval(exportPoll);
     if (activeEditor) void activeEditor.destroy();
   };
+}
+
+/**
+ * 笔记本树「移动到/复制到」级联子菜单：含「顶级」目标，
+ * 排除源笔记本自身及其全部子孙（避免移动/复制到自己或自己的子树）。
+ */
+/** 笔记标题输入对话框 */
+function openNoteTitleDialog(initialValue: string, onSubmit: (title: string) => void): void {
+  const form = el('form', { class: 'notebook-form' });
+  const label = el('label', { class: 'form-label' }, '笔记标题');
+  const input = el('input', {
+    class: 'input',
+    name: 'title',
+    maxlength: '500',
+    required: 'true',
+    autocomplete: 'off',
+  });
+  input.value = initialValue;
+  label.appendChild(input);
+  const actions = el('div', { class: 'modal-actions' });
+  const cancel = el('button', { type: 'button' }, WORKSPACE_TEXT.cancel);
+  const submit = el('button', { class: 'primary', type: 'submit' }, WORKSPACE_TEXT.save);
+  actions.append(cancel, submit);
+  form.append(label, actions);
+
+  const close = openModal({ title: '重命名笔记', content: form });
+  cancel.addEventListener('click', close);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const title = input.value.trim();
+    if (!title) {
+      input.focus();
+      return;
+    }
+    close();
+    onSubmit(title);
+  });
+  input.focus();
+  input.select();
 }
 
 function openNotebookNameDialog(options: {

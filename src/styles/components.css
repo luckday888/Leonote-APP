@@ -226,3 +226,40 @@ button.danger-outline:hover {
   opacity: .5;
   cursor: not-allowed;
 }
+
+.dropdown-item-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.dropdown-item.has-submenu {
+  cursor: default;
+}
+
+.dropdown-submenu-arrow {
+  flex: none;
+  opacity: .6;
+}
+
+.dropdown-divider {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--border);
+}
+
+/* 级联子菜单脱离父菜单定位在文档流之外 */
+.dropdown-submenu {
+  z-index: 9501;
+}
+
+/* 右键菜单根容器：仅用于挂载与事件归属，不参与布局 */
+.dropdown-context-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9500;
+}
+
+.dropdown-context-root > .dropdown-menu {
+  pointer-events: auto;
+}

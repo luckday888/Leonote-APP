@@ -4,7 +4,8 @@ import { el, clear } from '../core/dom';
 import { storageGet, storageSet } from '../core/storage';
 import { WORKSPACE_TEXT } from '../core/messages';
 import type { Notebook } from '../ipc/notebooks';
-import { attachDropdown, type Dropdown } from './dropdown';
+import { attachDropdown, type Dropdown, type MenuItem } from './dropdown';
+import { openContextMenu } from './context-menu';
 import { icon } from './icons';
 
 const EXPANDED_STORAGE_KEY = 'leonote.notebook.expanded';
@@ -17,6 +18,12 @@ export interface NotebookTreeActions {
   onCopy(notebook: Notebook): void;
   onDelete(notebook: Notebook): void;
   onShare(notebook: Notebook): void;
+  /** 「移动到…」的级联子菜单；缺省时该项不展示 */
+  onMoveSubmenu?(notebook: Notebook): MenuItem[];
+  /** 「复制到…」的级联子菜单；缺省时该项不展示 */
+  onCopySubmenu?(notebook: Notebook): MenuItem[];
+  /** 「批量导出」的级联子菜单；缺省时该项不展示 */
+  onExportSubmenu?(notebook: Notebook): MenuItem[];
 }
 
 /** 笔记本树组件，数据加载与写操作由工作台视图注入 */
@@ -187,47 +194,80 @@ export class NotebookTreeView {
     row.appendChild(selectButton);
 
     if (notebook.shared_role === 'none') {
+      const menuItems = this.buildMenuItems(notebook);
       const more = el('button', {
         class: 'icon-button small nav-item-more notebook-more',
         'aria-label': `${WORKSPACE_TEXT.moreActions}：${notebook.title}`,
       });
       more.appendChild(icon('more', 14));
-      this.dropdowns.push(attachDropdown(more, () => [
-        {
-          key: 'create-child',
-          label: WORKSPACE_TEXT.newChildNotebook,
-          onSelect: () => this.actions.onCreate(notebook),
-        },
-        {
-          key: 'rename',
-          label: WORKSPACE_TEXT.renameNotebook,
-          onSelect: () => this.actions.onRename(notebook),
-        },
-        {
-          key: 'move',
-          label: WORKSPACE_TEXT.moveNotebook,
-          onSelect: () => this.actions.onMove(notebook),
-        },
-        {
-          key: 'copy',
-          label: '复制到笔记本…',
-          onSelect: () => this.actions.onCopy(notebook),
-        },
-        {
-          key: 'share',
-          label: '分享笔记本',
-          onSelect: () => this.actions.onShare(notebook),
-        },
-        {
-          key: 'delete',
-          label: WORKSPACE_TEXT.deleteNotebook,
-          danger: true,
-          onSelect: () => this.actions.onDelete(notebook),
-        },
-      ]));
+      this.dropdowns.push(attachDropdown(more, () => menuItems));
       row.appendChild(more);
+      // 右键菜单与「⋯」按钮共用同一套菜单项
+      row.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        openContextMenu(event, menuItems);
+      });
     }
     return row;
+  }
+
+  /** 笔记本行菜单：与 Web 端一致（新建、重命名、移动、复制、分享、导出、回收站） */
+  private buildMenuItems(notebook: Notebook): MenuItem[] {
+    const moveSubmenu = this.actions.onMoveSubmenu?.(notebook) ?? [];
+    const copySubmenu = this.actions.onCopySubmenu?.(notebook) ?? [];
+    const exportSubmenu = this.actions.onExportSubmenu?.(notebook) ?? [];
+    const items: MenuItem[] = [
+      {
+        key: 'create-child',
+        label: '新建子笔记本',
+        icon: 'folderPlus',
+        onSelect: () => this.actions.onCreate(notebook),
+      },
+      {
+        key: 'rename',
+        label: '重命名',
+        icon: 'edit',
+        onSelect: () => this.actions.onRename(notebook),
+      },
+    ];
+    if (moveSubmenu.length) {
+      items.push({ key: 'move', label: '移动到…', icon: 'arrowRight', children: moveSubmenu });
+    } else {
+      items.push({
+        key: 'move',
+        label: '移动到…',
+        icon: 'arrowRight',
+        onSelect: () => this.actions.onMove(notebook),
+      });
+    }
+    if (copySubmenu.length) {
+      items.push({ key: 'copy', label: '复制到…', icon: 'copy', children: copySubmenu });
+    } else {
+      items.push({
+        key: 'copy',
+        label: '复制到…',
+        icon: 'copy',
+        onSelect: () => this.actions.onCopy(notebook),
+      });
+    }
+    items.push({
+      key: 'share',
+      label: '分享…',
+      icon: 'share',
+      onSelect: () => this.actions.onShare(notebook),
+    });
+    if (exportSubmenu.length) {
+      items.push({ key: 'export', label: '批量导出', icon: 'download', children: exportSubmenu });
+    }
+    items.push({ key: 'divider', label: '', divider: true });
+    items.push({
+      key: 'delete',
+      label: '移入回收站',
+      icon: 'trash',
+      danger: true,
+      onSelect: () => this.actions.onDelete(notebook),
+    });
+    return items;
   }
 
   private destroyDropdowns(): void {
