@@ -55,6 +55,8 @@ export interface AppShellOptions {
   onLogout?(): void;
   /** 用户菜单额外项，追加在偏好/账号之前 */
   userMenuItems?: MenuItem[];
+  /** 模块栏附加入口，追加在「管理」之后 */
+  railExtraItems?: HTMLElement[];
 }
 
 export interface AppShell {
@@ -87,6 +89,9 @@ function buildRail(options: AppShellOptions): HTMLElement {
   for (const module of PRIMARY_MODULES) {
     if (module.id === 'admin' && !isAdmin) continue;
     nav.appendChild(buildRailLink(module, options));
+  }
+  for (const extra of options.railExtraItems ?? []) {
+    nav.appendChild(extra);
   }
   rail.appendChild(nav);
 

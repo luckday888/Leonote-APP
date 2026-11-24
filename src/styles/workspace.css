@@ -569,11 +569,11 @@
 
 /* ---- 二级导航内的笔记本树 ---- */
 .workspace-tags {
-  max-height: 32%;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   flex-shrink: 0;
   padding: var(--space-2) 0;
-  border-top: 1px solid var(--border);
 }
 
 .workspace-tags-title {
@@ -617,32 +617,11 @@
   font-size: 12px;
 }
 
-.trash-entry {
-  flex-shrink: 0;
-  margin: 0;
-  border-radius: 7px;
-  border: 0;
-  border-top: 1px solid var(--border);
-  padding: var(--space-3) 7px;
-  background: transparent;
-  color: var(--text-secondary);
-  text-align: left;
-}
-
-.trash-entry.is-active {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-sm);
-  font-weight: 600;
-}
-
-.trash-entry.is-active svg {
-  color: var(--accent);
-}
-
-/* 笔记本树在二级导航内的紧凑排版 */
+/* 笔记本树在二级导航内的紧凑排版；高度由左栏分隔条拖拽决定 */
 .app-secondary-nav .tree-body {
-  max-height: 44vh;
+  height: var(--tree-h, 320px);
+  max-height: none;
+  flex: none;
   overflow-y: auto;
 }
 

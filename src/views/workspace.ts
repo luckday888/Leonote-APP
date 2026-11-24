@@ -73,6 +73,7 @@ import { SyncStatusBadge } from '../components/sync-status';
 import { conflictsList, conflictResolve, syncNow, syncStatus, searchLocal } from '../ipc/sync';
 import { onSyncEvent } from '../core/events';
 import { attachPaneResizer } from '../components/pane-resizer';
+import { attachNavSplitResizer } from '../components/nav-split-resizer';
 import { toast } from '../components/toast';
 import { getStoredTheme, setTheme, type Theme } from '../core/theme';
 import {
@@ -131,7 +132,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   writingButton.title = '写作模式（Ctrl/⌘+E）';
   const syncHost = el('div', { class: 'sync-host' });
 
-  // 二级导航：笔记本树 + 标签 + 回收站入口
+  // 二级导航：笔记本树 + 标签（两区之间可拖拽调整高度）
   const secondaryNav = el('aside', { class: 'app-secondary-nav', 'aria-label': '笔记导航' });
   const treeHead = el('div', { class: 'nav-section-head' });
   treeHead.appendChild(el('span', { class: 'nav-section-title' }, '笔记本'));
@@ -139,12 +140,38 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   treeHead.appendChild(newNotebookButton);
   const treeBody = el('div', { class: 'tree-body' });
   const tagsSection = el('section', { class: 'workspace-tags' });
-  const trashEntry = el('button', { class: 'nav-item trash-entry' });
-  trashEntry.appendChild(icon('trash', 17));
-  trashEntry.appendChild(el('span', { class: 'nav-item-label' }, '回收站'));
-  const navTop = el('section', { class: 'nav-section' });
-  navTop.append(treeHead, treeBody, tagsSection, trashEntry);
+  const navTop = el('section', { class: 'nav-section nav-section-split' });
+  navTop.append(treeHead, treeBody);
+  // 笔记本区与标签区之间的横向分隔条：拖拽调整两区高度
+  const splitBar = el('div', {
+    class: 'nav-split-bar',
+    role: 'separator',
+    'aria-orientation': 'horizontal',
+    'aria-label': '拖动调整笔记本与标签区域高度',
+    tabindex: '0',
+  });
+  navTop.append(splitBar, tagsSection);
   secondaryNav.appendChild(navTop);
+
+  // 拖拽分隔条：调整笔记本区高度，标签区占据剩余空间
+  const splitResizer = attachNavSplitResizer(splitBar, {
+    min: 120,
+    def: 320,
+    cssVar: '--tree-h',
+    container: secondaryNav,
+    maxOf: (containerHeight) => Math.max(120, containerHeight - 160),
+    storageKey: 'leonote.nav.tree-height',
+    ariaLabel: '拖动调整笔记本与标签区域高度',
+  });
+
+  // 回收站入口移到最左侧模块栏「管理」下方
+  const trashRailEntry = el('button', {
+    class: 'rail-link',
+    type: 'button',
+    title: '回收站',
+  });
+  trashRailEntry.appendChild(icon('trash', 20));
+  trashRailEntry.appendChild(el('span', {}, '回收站'));
 
   const shell = createAppShell({
     active: 'notes',
@@ -165,6 +192,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       ...sharedUserMenuItems(),
       { key: 'desktop', label: '桌面设置与更新', onSelect: () => void openDesktopSettings().catch(showError) },
     ],
+    railExtraItems: [trashRailEntry],
   });
 
   const main = shell.main;
@@ -429,7 +457,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     trashMode = false;
     newNoteButton.disabled = false;
     sortButton.disabled = false;
-    trashEntry.classList.remove('is-active');
+    trashRailEntry.classList.remove('is-active');
   }
 
   function clearSearchMode(): void {
@@ -522,7 +550,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     renderEditorPlaceholder();
     newNoteButton.disabled = true;
     sortButton.disabled = true;
-    trashEntry.classList.add('is-active');
+    trashRailEntry.classList.add('is-active');
     listTitle.textContent = '回收站';
     await renderTrashList();
   };
@@ -1524,7 +1552,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     ],
   });
   newNotebookButton.addEventListener('click', () => createNotebook(null));
-  trashEntry.addEventListener('click', () => {
+  trashRailEntry.addEventListener('click', () => {
     void openTrash();
   });
   newNoteButton.addEventListener('click', () => {
@@ -1718,6 +1746,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     noteList.destroy();
     for (const dropdown of tagDropdowns) dropdown.destroy();
     listResizer.destroy();
+    splitResizer.destroy();
     shell.navResizer?.destroy();
     exportDropdown.destroy();
     sortDropdown.destroy();

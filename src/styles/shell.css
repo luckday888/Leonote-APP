@@ -709,6 +709,8 @@
 }
 
 .app-secondary-nav {
+  display: flex;
+  flex-direction: column;
   width: var(--nav-w);
   flex: 0 0 var(--nav-w);
   min-height: 0;
@@ -758,6 +760,47 @@
 /* ---- 二级导航 ---- */
 .nav-section {
   margin-bottom: 22px;
+}
+
+/* 可拖拽分区的左栏：笔记本区按 --tree-h 定高，标签区填满剩余 */
+.nav-section-split {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  margin-bottom: 0;
+}
+
+/* 分区之间的横向拖拽条 */
+.nav-split-bar {
+  flex: none;
+  height: 7px;
+  margin: 4px 0;
+  cursor: row-resize;
+  background: transparent;
+  position: relative;
+  touch-action: none;
+}
+
+.nav-split-bar::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 7px;
+  right: 7px;
+  height: 1px;
+  background: var(--border);
+  transition: background var(--motion-fast);
+}
+
+.nav-split-bar:hover::after,
+.nav-split-bar.is-dragging::after {
+  background: var(--accent);
+}
+
+.nav-split-bar:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .nav-section-head {
