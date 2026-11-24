@@ -20,6 +20,11 @@ button.primary {
   background: var(--primary);
   border-color: var(--primary);
   color: var(--on-primary);
+  /* 与 .button 一致的 flex 布局：图标与文字同行居中 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
 }
 
 button.primary:hover:not(:disabled) {
