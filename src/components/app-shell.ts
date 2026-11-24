@@ -24,9 +24,10 @@ const NAV_MIN_W = 180;
 const MAIN_MIN_W = 320;
 
 /** 一级模块顺序固定，偏好与账号在底部单独渲染 */
-export const PRIMARY_MODULES: ModuleEntry[] = [  { id: 'notes', label: '笔记', path: '/', icon: 'notes' },
-  { id: 'todos', label: 'Todo', path: '/todos', icon: 'todo' },
+export const PRIMARY_MODULES: ModuleEntry[] = [
+  { id: 'notes', label: '笔记', path: '/', icon: 'notes' },
   { id: 'mindmaps', label: '导图', path: '/mindmaps', icon: 'mindmap' },
+  { id: 'todos', label: 'Todo', path: '/todos', icon: 'todo' },
   { id: 'import', label: '导入', path: '/import', icon: 'import' },
   { id: 'admin', label: '管理', path: '/admin', icon: 'shield' },
 ];
