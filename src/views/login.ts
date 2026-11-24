@@ -94,7 +94,7 @@ export function renderLogin(root: HTMLElement, session: SessionInfo): void {
     switch (view) {
       case 'login':
         box.append(
-          authHeader('欢迎回来', '登录 Leonote', '继续整理你的笔记、Todo 与思维导图。'),
+          authHeader('登录 Leonote', '继续整理你的笔记、Todo 与思维导图。'),
           loginForm(() => show('forgot')),
           authSwitch('还没有账号？', '创建账号', () => show('register')),
           authServerBar(session.server_url, () => show('server')),
@@ -102,7 +102,7 @@ export function renderLogin(root: HTMLElement, session: SessionInfo): void {
         break;
       case 'register':
         box.append(
-          authHeader('创建个人空间', '注册账号', '注册将在当前连接的 Leonote 服务器上创建账号。'),
+          authHeader('注册账号', '注册将在当前连接的 Leonote 服务器上创建账号。'),
           registerForm(),
           authSwitch('已有账号？', '返回登录', () => show('login')),
           authServerBar(session.server_url, undefined),
@@ -110,14 +110,14 @@ export function renderLogin(root: HTMLElement, session: SessionInfo): void {
         break;
       case 'forgot':
         box.append(
-          authHeader('账号恢复 · 步骤 1 / 2', '找回密码', '提交注册邮箱。如果邮箱已注册，服务器会发送重置链接。'),
+          authHeader('找回密码', '提交注册邮箱。如果邮箱已注册，服务器会发送重置链接。'),
           forgotForm(() => show('login')),
           authSwitch('', '返回登录', () => show('login'), true),
         );
         break;
       case 'server':
         box.append(
-          authHeader('首次使用 · 步骤 1 / 2', '连接你的 Leonote', '输入已部署的 Leonote 服务器地址。客户端只连接你指定的服务。'),
+          authHeader('连接你的 Leonote', '输入已部署的 Leonote 服务器地址。客户端只连接你指定的服务。'),
           renderServerSetup(root, session.server_url),
           authSwitch('还没有服务器？', '查看已有账号登录', () => show('login')),
         );
@@ -131,11 +131,10 @@ export function renderLogin(root: HTMLElement, session: SessionInfo): void {
   root.appendChild(card);
 }
 
-/** 认证页标题区：步骤标识 + 标题 + 说明 */
-function authHeader(step: string, title: string, description: string): HTMLElement {
+/** 认证页标题区：标题 + 说明 */
+function authHeader(title: string, description: string): HTMLElement {
   const header = el('div', { class: 'auth-box-header' });
   header.append(
-    el('div', { class: 'auth-step' }, step),
     el('h2', {}, title),
     el('p', {}, description),
   );

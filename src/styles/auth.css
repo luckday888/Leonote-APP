@@ -167,17 +167,6 @@
   margin-bottom: 30px;
 }
 
-/* 步骤标识：欢迎回来 / 创建个人空间 / 账号恢复 · 步骤 1 / 2 */
-.auth-step {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 18px;
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 650;
-}
-
 /* 表单底部辅助链接行 */
 .auth-form-footer {
   display: flex;
