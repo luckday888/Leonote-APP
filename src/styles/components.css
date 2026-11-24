@@ -163,10 +163,19 @@ select:focus {
   background: var(--bg-app);
 }
 
+/* 弹窗底部按钮行 */
 .modal-actions {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
+}
+
+/* 位于弹窗正文内的按钮行：独立成栏并与内容分隔，负 margin 抵消 modal-body 的内边距 */
+.modal-body .modal-actions {
+  margin: 20px -22px -22px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-app);
 }
 
 .confirm-message {
