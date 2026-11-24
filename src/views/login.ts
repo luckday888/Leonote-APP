@@ -28,7 +28,7 @@ function field(label: string, input: HTMLElement): HTMLElement {
 }
 
 /** 文本/密码输入 */
-function inputEl(type: string, placeholder: string): HTMLInputElement {
+function inputEl(type: 'text' | 'email' | 'password' | 'url', placeholder: string): HTMLInputElement {
   const input = el('input', { type, placeholder, spellcheck: 'false' });
   input.autocomplete = 'off';
   return input;
@@ -39,75 +39,137 @@ function fieldError(): HTMLElement {
   return el('div', { class: 'field-error' });
 }
 
-/** 渲染登录视图到 root；serverUnconfigured 为 true 时先渲染服务器配置向导 */
+/** 带必填标记的字段 */
+function requiredField(label: string, input: HTMLElement): HTMLElement {
+  const wrap = el('div', { class: 'field' });
+  const labelNode = el('label', { class: 'field-label' }, label);
+  labelNode.appendChild(el('span', { class: 'required', 'aria-hidden': 'true' }, '*'));
+  wrap.append(labelNode, input);
+  return wrap;
+}
+
+/** 密码字段：带显示/隐藏切换按钮 */
+function passwordField(label: string, input: HTMLInputElement): HTMLElement {
+  const wrap = el('div', { class: 'field' });
+  const labelNode = el('label', { class: 'field-label' }, label);
+  labelNode.appendChild(el('span', { class: 'required', 'aria-hidden': 'true' }, '*'));
+  const row = el('div', { class: 'input-with-action' });
+  const toggle = el('button', {
+    class: 'icon-button button-secondary',
+    type: 'button',
+    'aria-label': `显示或隐藏${label}`,
+  });
+  toggle.appendChild(icon('eye', 17));
+  toggle.addEventListener('click', () => {
+    const hidden = input.type === 'password';
+    input.type = hidden ? 'text' : 'password';
+    toggle.setAttribute('aria-label', hidden ? `隐藏${label}` : `显示或隐藏${label}`);
+  });
+  row.append(input, toggle);
+  wrap.append(labelNode, row);
+  return wrap;
+}
+
+/** 字段下方的辅助说明 */
+function fieldHint(text: string): HTMLElement {
+  return el('p', { class: 'field-hint' }, text);
+}
+
+/** 认证页视图类型：与原型路由一一对应 */
+type AuthView = 'login' | 'register' | 'forgot' | 'server';
+
+/** 渲染登录视图到 root；未配置服务器时先渲染服务器配置向导 */
 export function renderLogin(root: HTMLElement, session: SessionInfo): void {
   clear(root);
 
   const card = el('div', { class: 'auth auth-page' });
   const main = el('main', { class: 'auth-form-pane' });
   const box = el('div', { class: 'auth-box' });
-  const heading = el('h2', {}, session.server_url ? '欢迎回来' : '连接 Leonote');
-  const subtitle = el('p', {}, session.server_url
-    ? '登录你的 Leonote 账号继续记录'
-    : `服务器：${session.server_url || '未配置'}`);
-
-  const header = el('div', { class: 'auth-box-header' });
-  header.append(heading, subtitle);
-  box.appendChild(header);
   main.append(authThemeControls(), box);
   card.append(authAside(), main);
 
-  // 服务器未配置：先展示配置表单
-  if (!session.server_url) {
-    box.append(renderServerSetup(root));
-    root.appendChild(card);
-    return;
-  }
-
-  // Tab 栏
-  const tabs = el('div', { class: 'auth-tabs', role: 'tablist' });
-  const tabLogin = el('button', { class: 'auth-tab active', role: 'tab' }, '登录');
-  const tabRegister = el('button', { class: 'auth-tab', role: 'tab' }, '注册');
-  const tabForgot = el('button', { class: 'auth-tab', role: 'tab' }, '找回密码');
-  tabs.append(tabLogin, tabRegister, tabForgot);
-  box.append(tabs);
-
-  const panel = el('div');
-  box.append(panel);
-
-  const switchTab = (
-    active: HTMLElement,
-    title: string,
-    description: string,
-    renderPanel: () => HTMLElement,
-  ): void => {
-    for (const t of [tabLogin, tabRegister, tabForgot]) {
-      t.classList.remove('active');
-      t.setAttribute('aria-selected', 'false');
+  // 视图切换：登录 / 注册 / 找回密码 / 服务器配置各自独立成页
+  const show = (view: AuthView): void => {
+    clear(box);
+    switch (view) {
+      case 'login':
+        box.append(
+          authHeader('欢迎回来', '登录 Leonote', '继续整理你的笔记、Todo 与思维导图。'),
+          loginForm(() => show('forgot')),
+          authSwitch('还没有账号？', '创建账号', () => show('register')),
+          authServerBar(session.server_url, () => show('server')),
+        );
+        break;
+      case 'register':
+        box.append(
+          authHeader('创建个人空间', '注册账号', '注册将在当前连接的 Leonote 服务器上创建账号。'),
+          registerForm(),
+          authSwitch('已有账号？', '返回登录', () => show('login')),
+          authServerBar(session.server_url, undefined),
+        );
+        break;
+      case 'forgot':
+        box.append(
+          authHeader('账号恢复 · 步骤 1 / 2', '找回密码', '提交注册邮箱。如果邮箱已注册，服务器会发送重置链接。'),
+          forgotForm(() => show('login')),
+          authSwitch('', '返回登录', () => show('login'), true),
+        );
+        break;
+      case 'server':
+        box.append(
+          authHeader('首次使用 · 步骤 1 / 2', '连接你的 Leonote', '输入已部署的 Leonote 服务器地址。客户端只连接你指定的服务。'),
+          renderServerSetup(root, session.server_url),
+          authSwitch('还没有服务器？', '查看已有账号登录', () => show('login')),
+        );
+        break;
     }
-    active.classList.add('active');
-    active.setAttribute('aria-selected', 'true');
-    heading.textContent = title;
-    subtitle.textContent = description;
-    clear(panel);
-    panel.appendChild(renderPanel());
   };
 
-  tabLogin.addEventListener('click', () => switchTab(
-    tabLogin, '欢迎回来', '登录你的 Leonote 账号继续记录', () => loginForm(),
-  ));
-  tabRegister.addEventListener('click', () => switchTab(
-    tabRegister, '创建账号', '注册后即可在多端同步你的笔记', () => registerForm(),
-  ));
-  tabForgot.addEventListener('click', () => switchTab(
-    tabForgot, '找回密码', '填写注册邮箱，获取一次性重置链接', () => forgotForm(() => tabLogin.click()),
-  ));
-
-  // 默认渲染登录面板
-  tabLogin.setAttribute('aria-selected', 'true');
-  panel.appendChild(loginForm());
+  // 服务器未配置：先展示配置向导
+  show(session.server_url ? 'login' : 'server');
 
   root.appendChild(card);
+}
+
+/** 认证页标题区：步骤标识 + 标题 + 说明 */
+function authHeader(step: string, title: string, description: string): HTMLElement {
+  const header = el('div', { class: 'auth-box-header' });
+  header.append(
+    el('div', { class: 'auth-step' }, step),
+    el('h2', {}, title),
+    el('p', {}, description),
+  );
+  return header;
+}
+
+/** 页面底部切换链接 */
+function authSwitch(
+  prefix: string,
+  label: string,
+  onClick: () => void,
+  withArrow = false,
+): HTMLElement {
+  const wrap = el('p', { class: 'auth-switch' });
+  if (prefix) wrap.appendChild(el('span', {}, `${prefix} `));
+  const link = el('button', { class: 'link-button', type: 'button' }, label);
+  if (withArrow) link.prepend(icon('arrowLeft', 13));
+  link.addEventListener('click', onClick);
+  wrap.appendChild(link);
+  return wrap;
+}
+
+/** 底部服务器信息条：显示当前地址并提供更换入口 */
+function authServerBar(serverUrl: string, onChange?: () => void): HTMLElement {
+  const bar = el('div', { class: 'auth-server' });
+  bar.appendChild(icon('server', 14));
+  bar.appendChild(el('span', { class: 'truncate' }, serverUrl || '未配置服务器'));
+  if (onChange) {
+    const change = el('button', { class: 'link-button', type: 'button' }, '更换');
+    change.appendChild(icon('chevronRight', 12));
+    change.addEventListener('click', onChange);
+    bar.appendChild(change);
+  }
+  return bar;
 }
 
 /** 登录页品牌侧栏：只承载产品信息与卖点，不包含任何模拟操作。 */
@@ -119,50 +181,75 @@ function authAside(): HTMLElement {
   aside.appendChild(brand);
 
   const copy = el('div', { class: 'auth-brand-copy' });
-  const badge = el('div', { class: 'badge' }, '自托管 · 本地优先');
-  const title = el('h1', {}, '把知识，整理成可信的第二大脑。');
-  const desc = el('p', {}, '笔记本、笔记与标签三级组织，配合本地优先的增量同步，让内容始终停留在你的设备上。');
+  const badge = el('div', { class: 'badge' }, '自托管 · 多端同步');
+  const title = el('h1', {}, '把想法留下，');
+  title.appendChild(el('br', {}));
+  title.appendChild(document.createTextNode('把干扰放下。'));
+  const desc = el('p', {}, '你的笔记、Todo 与思维导图，都保存在自己掌握的服务器中。离线也能持续记录。');
   const features = el('ul', { class: 'auth-feature-list' });
-  for (const text of [
-    '笔记本 / 笔记 / 标签三级组织，层级清晰',
-    '富文本白名单净化、可吊销令牌，安全基线内置',
-    '本地优先、多端增量同步，冲突不丢数据',
-  ]) {
+  for (const [iconName, text] of [
+    ['shield', '数据由你的私有服务器承载'],
+    ['offline', '离线可读、可写，联网自动合并'],
+    ['sync', 'Windows、macOS 与 Linux 同步'],
+  ] as const) {
     const item = el('li');
-    item.appendChild(icon('check', 16));
+    item.appendChild(icon(iconName, 18));
     item.appendChild(el('span', {}, text));
     features.appendChild(item);
   }
   copy.append(badge, title, desc, features);
   aside.appendChild(copy);
-  aside.appendChild(el('div', { class: 'auth-brand-footer' }, '数据始终在你自己的服务器上'));
+  aside.appendChild(el('div', { class: 'auth-brand-footer' }, 'Leonote Desktop · 安静、可靠的知识工具'));
   aside.appendChild(el('div', { class: 'auth-decoration' }));
   return aside;
 }
 
+/** 主题切换按钮：单按钮在浅色/深色之间来回切换，图标表示点击后将切换到的目标主题 */
 function authThemeControls(): HTMLElement {
-  const controls = el('div', { class: 'auth-theme', role: 'group', 'aria-label': '界面主题' });
-  for (const [theme, label] of [['light', '浅色主题'], ['dark', '深色主题']] as const) {
-    const button = el('button', {
-      class: 'icon-button',
-      type: 'button',
-      title: label,
-      'aria-label': label,
-    });
-    button.appendChild(icon(theme === 'light' ? 'sun' : 'moon', 18));
-    button.addEventListener('click', () => setTheme(theme));
-    controls.appendChild(button);
-  }
+  const controls = el('div', { class: 'auth-theme' });
+  const button = el('button', {
+    class: 'icon-button',
+    type: 'button',
+  });
+  const sync = (): void => {
+    // 以当前实际生效的主题为准（偏好可能是「跟随系统」）
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const label = isDark ? '切换到浅色主题' : '切换到深色主题';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', String(isDark));
+    clear(button);
+    button.appendChild(icon(isDark ? 'sun' : 'moon', 18));
+  };
+  button.addEventListener('click', () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    setTheme(isDark ? 'light' : 'dark');
+    sync();
+  });
+  sync();
+  controls.appendChild(button);
   return controls;
 }
 
 /** 服务器配置表单（登录页内嵌，地址保存后刷新到登录表单） */
-function renderServerSetup(root: HTMLElement): HTMLElement {
+function renderServerSetup(root: HTMLElement, currentUrl = ''): HTMLElement {
   const wrap = el('div', { class: 'auth-form' });
 
   const urlInput = inputEl('text', 'https://notes.example.com');
+  urlInput.setAttribute('type', 'url');
+  urlInput.setAttribute('autocomplete', 'url');
+  urlInput.value = currentUrl;
   const err = fieldError();
   const status = el('div', { class: 'status' });
+
+  // 地址输入框带地球图标
+  const urlField = el('div', { class: 'field' });
+  const urlLabel = el('label', { class: 'field-label' }, '服务器地址');
+  urlLabel.appendChild(el('span', { class: 'required', 'aria-hidden': 'true' }, '*'));
+  const urlRow = el('div', { class: 'input-with-icon' });
+  urlRow.appendChild(icon('globe', 18));
+  urlRow.appendChild(urlInput);
+  urlField.append(urlLabel, urlRow);
 
   const form = el('form', { class: 'auth-form' });
   const attempt = async (url: string, confirmClear: boolean): Promise<void> => {
@@ -206,22 +293,33 @@ function renderServerSetup(root: HTMLElement): HTMLElement {
   });
 
   form.append(
-    field('服务器地址', urlInput),
+    requiredField('服务器地址', urlInput),
+    fieldHint('通常不需要填写 /api/v1，客户端会自动识别。'),
     err,
     status,
   );
-  const submitBtn = el('button', { type: 'submit', class: 'primary' }, '连接服务器');
+  const submitBtn = el('button', { type: 'submit', class: 'primary' }, '验证并继续');
+  submitBtn.classList.add('button-wide');
+  submitBtn.appendChild(icon('arrowRight', 17));
   form.append(submitBtn);
+
+  // HTTPS 风险提示
+  const note = el('div', { class: 'auth-security-note' });
+  note.appendChild(icon('shield', 18));
+  note.appendChild(el('span', {}, '正式服务器建议使用 HTTPS。HTTP 仅允许 localhost 或局域网地址，并会显示明确风险提示。'));
   wrap.appendChild(form);
+  wrap.appendChild(note);
   return wrap;
 }
 
 /** 登录表单 */
-function loginForm(): HTMLElement {
+function loginForm(onGoForgot: () => void): HTMLElement {
   const form = el('form', { class: 'auth-form' });
 
   const email = inputEl('text', '邮箱或用户名');
-  const password = inputEl('password', '密码');
+  email.autocomplete = 'username';
+  const password = inputEl('password', '输入密码');
+  password.autocomplete = 'current-password';
   const err = fieldError();
 
   // 验证码区（触发 CAPTCHA_REQUIRED 后展示）
@@ -315,12 +413,22 @@ function loginForm(): HTMLElement {
     await attempt(false);
   });
 
+  // 底部辅助链接：忘记密码
+  const footer = el('div', { class: 'auth-form-footer' });
+  const forgotLink = el('button', { class: 'link-button', type: 'button' }, '忘记密码？');
+  forgotLink.addEventListener('click', onGoForgot);
+  footer.appendChild(forgotLink);
+
+  submitBtn.classList.add('button-wide');
+  submitBtn.appendChild(icon('arrowRight', 17));
+
   form.append(
-    field('账号', email),
-    field('密码', password),
+    requiredField('邮箱或用户名', email),
+    passwordField('密码', password),
     totpRow,
     captchaRow,
     err,
+    footer,
     submitBtn,
   );
   return form;
@@ -330,12 +438,15 @@ function loginForm(): HTMLElement {
 function registerForm(): HTMLElement {
   const form = el('form', { class: 'auth-form' });
 
-  const email = inputEl('email', '邮箱');
-  const username = inputEl('text', '用户名');
-  const password = inputEl('password', '密码（至少 8 位）');
+  const email = inputEl('email', 'you@example.com');
+  email.autocomplete = 'email';
+  const username = inputEl('text', '用于显示与登录');
+  username.autocomplete = 'username';
+  const password = inputEl('password', '至少 8 位，避免常见弱口令');
+  password.autocomplete = 'new-password';
   const err = fieldError();
 
-  const submitBtn = el('button', { type: 'submit', class: 'primary' }, '注册并登录');
+  const submitBtn = el('button', { type: 'submit', class: 'primary' }, '注册并进入工作台');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.textContent = '';
@@ -374,10 +485,14 @@ function registerForm(): HTMLElement {
     await attempt(false);
   });
 
+  submitBtn.classList.add('button-wide');
+  submitBtn.appendChild(icon('arrowRight', 17));
+
   form.append(
-    field('邮箱', email),
-    field('用户名', username),
-    field('密码', password),
+    requiredField('邮箱', email),
+    requiredField('用户名', username),
+    passwordField('密码', password),
+    fieldHint('密码由服务器安全存储。注册成功后自动登录，并可能要求验证邮箱。'),
     err,
     submitBtn,
   );
@@ -389,16 +504,18 @@ function forgotForm(backToLogin: () => void): HTMLElement {
   const form = el('form', { class: 'auth-form' });
 
   const email = inputEl('email', '注册邮箱');
+  email.autocomplete = 'email';
   const err = fieldError();
-  const ok = el('div', { class: 'status' });
+  const ok = el('div', { class: 'auth-inline-status', hidden: 'true' });
 
   // 第二步：重置令牌 + 新密码（发送链接成功后展示）
   const step2 = el('div', { hidden: 'true' });
-  const token = inputEl('text', '邮件中的重置令牌');
-  const newPwd = inputEl('password', '新密码（至少 8 位）');
+  const token = inputEl('text', '粘贴邮件中的重置令牌');
+  const newPwd = inputEl('password', '至少 8 位');
+  newPwd.autocomplete = 'new-password';
   step2.append(
     field('重置令牌', token),
-    field('新密码', newPwd),
+    passwordField('新密码', newPwd),
   );
 
   const submitBtn = el('button', { type: 'submit', class: 'primary' }, '发送重置链接');
@@ -415,10 +532,11 @@ function forgotForm(backToLogin: () => void): HTMLElement {
       if (!isStep2) {
         // 第一步：发送重置链接（统一文案，不泄露账号是否存在）
         await forgotPassword(email.value.trim());
-        ok.textContent = '如果该邮箱已注册，重置链接已发送，请查收邮件并填写令牌与新密码';
+        ok.textContent = '如果该邮箱已注册，重置链接已发送。链接 2 小时内有效且只能使用一次。';
+        ok.removeAttribute('hidden');
         isStep2 = true;
         step2.removeAttribute('hidden');
-        submitBtn.textContent = '重置密码';
+        submitBtn.textContent = '重置密码并返回登录';
       } else {
         // 第二步：提交令牌与新密码
         if (newPwd.value.length < 8) {
@@ -427,7 +545,7 @@ function forgotForm(backToLogin: () => void): HTMLElement {
         }
         await resetPassword(token.value.trim(), newPwd.value);
         ok.textContent = '密码已重置，请使用新密码登录';
-        // 重置完成回到登录 tab，重置表单状态
+        // 重置完成回到登录页，重置表单状态
         isStep2 = false;
         step2.setAttribute('hidden', 'true');
         submitBtn.textContent = '发送重置链接';
@@ -440,6 +558,16 @@ function forgotForm(backToLogin: () => void): HTMLElement {
     }
   });
 
-  form.append(field('邮箱', email), step2, err, ok, submitBtn);
+  submitBtn.classList.add('button-wide');
+  submitBtn.appendChild(icon('mail', 17));
+
+  form.append(
+    requiredField('注册邮箱', email),
+    fieldHint('无论邮箱是否存在，页面都会显示相同结果，避免泄露账号信息。'),
+    step2,
+    err,
+    ok,
+    submitBtn,
+  );
   return form;
 }
