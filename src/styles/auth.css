@@ -276,15 +276,32 @@
   padding-left: 38px;
 }
 
-/* 输入框 + 尾部动作按钮 */
-.input-with-action {
-  display: flex;
-  gap: 8px;
+/* 尾部按钮置于输入框内部右侧，输入框保持满宽 */
+.input-with-trailing {
+  position: relative;
+  display: block;
 }
 
-.input-with-action .input {
-  flex: 1;
+.input-with-trailing .input {
+  width: 100%;
   min-width: 0;
+  padding-right: 40px;
+}
+
+.input-trailing-button {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  color: var(--text-muted);
+}
+
+.input-trailing-button:hover {
+  color: var(--text-primary);
+  background: var(--bg-subtle);
 }
 
 .auth-box h2 {

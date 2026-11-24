@@ -48,14 +48,14 @@ function requiredField(label: string, input: HTMLElement): HTMLElement {
   return wrap;
 }
 
-/** 密码字段：带显示/隐藏切换按钮 */
+/** 密码字段：显示/隐藏按钮置于输入框内部右侧 */
 function passwordField(label: string, input: HTMLInputElement): HTMLElement {
   const wrap = el('div', { class: 'field' });
   const labelNode = el('label', { class: 'field-label' }, label);
   labelNode.appendChild(el('span', { class: 'required', 'aria-hidden': 'true' }, '*'));
-  const row = el('div', { class: 'input-with-action' });
+  const row = el('div', { class: 'input-with-trailing' });
   const toggle = el('button', {
-    class: 'icon-button button-secondary',
+    class: 'icon-button input-trailing-button',
     type: 'button',
     'aria-label': `显示或隐藏${label}`,
   });
