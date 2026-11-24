@@ -48,10 +48,9 @@
   padding: 0;
 }
 
-/* 三栏：事项列表中栏 + 分隔条 + 右侧详情区（宽度由 --todo-list-w 驱动） */
+/* Todo 只有两栏：左栏文件夹树 + 中栏事项列表，事项列表占满主区 */
 .todo-content {
-  display: grid;
-  grid-template-columns: var(--todo-list-w, 380px) 5px minmax(0, 1fr);
+  display: flex;
   height: 100%;
   min-height: 0;
 }
@@ -59,6 +58,7 @@
 .todo-list-pane {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
@@ -66,11 +66,11 @@
   background: var(--bg-app);
 }
 
-.todo-detail-pane {
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--bg-surface);
+/* 事项列表内容限宽居中，避免宽屏下条目被拉得过长 */
+.todo-list-pane > * {
+  width: 100%;
+  max-width: 980px;
+  margin-inline: auto;
 }
 
 .todo-filters {
