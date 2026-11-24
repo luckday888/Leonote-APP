@@ -29,7 +29,7 @@ function field(label: string, input: HTMLElement): HTMLElement {
 
 /** 文本/密码输入 */
 function inputEl(type: 'text' | 'email' | 'password' | 'url', placeholder: string): HTMLInputElement {
-  const input = el('input', { type, placeholder, spellcheck: 'false' });
+  const input = el('input', { class: 'input', type, placeholder, spellcheck: 'false' });
   input.autocomplete = 'off';
   return input;
 }
