@@ -58,6 +58,7 @@ import { setSession, navigate } from '../router';
 import { el, clear } from '../core/dom';
 import { errorText, WORKSPACE_TEXT } from '../core/messages';
 import { attachDropdown, type Dropdown, type MenuItem } from '../components/dropdown';
+import { openContextMenu } from '../components/context-menu';
 import { openModal, openConfirm } from '../components/modal';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
 import { icon, iconButton } from '../components/icons';
@@ -687,6 +688,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     for (const tag of tags) {
       const row = el('div', {
         class: `workspace-tag-row${selectedTagPid === tag.pid ? ' is-selected' : ''}`,
+        title: '右键查看操作',
       });
       const select = el('button', { class: 'workspace-tag-select' }, `# ${tag.name}`);
       select.addEventListener('click', () => {
@@ -694,10 +696,18 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       });
       const count = el('span', { class: 'notebook-count' }, String(tag.usage_count));
       const more = el('button', { class: 'notebook-more', 'aria-label': `标签操作 ${tag.name}` }, '⋯');
-      tagDropdowns.push(attachDropdown(more, () => [
-        { key: 'rename', label: '重命名标签', onSelect: () => renameTag(tag) },
-        { key: 'delete', label: '删除标签', danger: true, onSelect: () => deleteTag(tag) },
-      ]));
+      // 与 Web 端一致：重命名 / 分隔线 / 删除
+      const tagMenuItems: MenuItem[] = [
+        { key: 'rename', label: '重命名', icon: 'edit', onSelect: () => renameTag(tag) },
+        { key: 'divider', label: '', divider: true },
+        { key: 'delete', label: '删除', icon: 'trash', danger: true, onSelect: () => deleteTag(tag) },
+      ];
+      tagDropdowns.push(attachDropdown(more, () => tagMenuItems));
+      // 右键菜单与「⋯」按钮共用同一套菜单项
+      row.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        openContextMenu(event, tagMenuItems);
+      });
       row.append(select, count, more);
       tagsSection.appendChild(row);
     }
@@ -1523,6 +1533,9 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     onCopy: copyNotebook,
     onDelete: deleteNotebook,
     onShare: (notebook) => openShare('notebook', notebook.pid, notebook.title),
+    onImport: (notebook) => {
+      navigate(`/import?notebook=${encodeURIComponent(notebook.pid)}`);
+    },
     onMoveSubmenu: (notebook) => notebookTreeSubmenu(notebook, (targetPid) => {
       void (async () => {
         try {

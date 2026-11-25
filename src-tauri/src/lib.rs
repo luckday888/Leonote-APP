@@ -188,6 +188,7 @@ pub fn run() {
             commands::mindmaps::mindmap_attachment_upload,
             commands::mindmaps::mindmap_attachment_download,
             commands::mindmaps::mindmap_export_write,
+            commands::mindmaps::mindmap_export_write_zip,
             commands::admin::admin_session,
             commands::admin::admin_users_list,
             commands::admin::admin_user_create,

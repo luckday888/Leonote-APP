@@ -18,6 +18,8 @@ export interface NotebookTreeActions {
   onCopy(notebook: Notebook): void;
   onDelete(notebook: Notebook): void;
   onShare(notebook: Notebook): void;
+  /** 「导入到此笔记本」；缺省时该项不展示 */
+  onImport?(notebook: Notebook): void;
   /** 「移动到…」的级联子菜单；缺省时该项不展示 */
   onMoveSubmenu?(notebook: Notebook): MenuItem[];
   /** 「复制到…」的级联子菜单；缺省时该项不展示 */
@@ -258,6 +260,15 @@ export class NotebookTreeView {
       icon: 'share',
       onSelect: () => this.actions.onShare(notebook),
     });
+    if (this.actions.onImport) {
+      items.push({ key: 'divider', label: '', divider: true });
+      items.push({
+        key: 'import',
+        label: '导入到此笔记本',
+        icon: 'upload',
+        onSelect: () => this.actions.onImport?.(notebook),
+      });
+    }
     if (exportSubmenu.length) {
       items.push({ key: 'export', label: '批量导出', icon: 'download', children: exportSubmenu });
     }

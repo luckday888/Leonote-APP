@@ -224,3 +224,24 @@ export async function mindmapExportWrite(
     req: { destination, data_url: dataUrl },
   });
 }
+
+/** 将前端打包好的 ZIP 字节流写入用户选择的绝对路径 */
+export async function mindmapExportWriteZip(
+  bytes: Uint8Array,
+  suggestedName: string,
+): Promise<{ bytes: number; destination: string } | null> {
+  const destination = await pickSavePath({
+    title: '批量导出思维导图',
+    fileName: suggestedName,
+    filter: 'ZIP',
+  });
+  if (!destination) return null;
+  let binary = '';
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
+  }
+  return call<{ bytes: number; destination: string }>('mindmap_export_write_zip', {
+    req: { destination, data_base64: btoa(binary) },
+  });
+}

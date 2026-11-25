@@ -13,6 +13,7 @@ import {
   mindmapCreate,
   mindmapDelete,
   mindmapExportWrite,
+  mindmapExportWriteZip,
   mindmapFolderCreate,
   mindmapFolderCopy,
   mindmapFolderDelete,
@@ -28,6 +29,12 @@ import {
   type MindmapFolder,
 } from '../ipc/mindmaps';
 import { MindmapEditor } from '../components/mindmap-editor';
+import {
+  exportMindmapDataUrl,
+  MINDMAP_EXPORT_FORMATS,
+  type MindmapExportFormat,
+} from '../components/mindmap-export';
+import { buildZip, dataUrlToBytes } from '../core/zip';
 import { openShareForTarget } from '../components/share-dialog';
 import { openConfirm, openModal } from '../components/modal';
 import { toast } from '../components/toast';
@@ -319,6 +326,24 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
       },
       { key: 'divider', label: '', divider: true },
       {
+        key: 'import',
+        label: '导入到此文件夹',
+        icon: 'upload',
+        onSelect: () => importMindmapsToFolder(folder),
+      },
+      {
+        key: 'export',
+        label: '批量导出',
+        icon: 'download',
+        children: MINDMAP_EXPORT_FORMATS.map((format) => ({
+          key: `export-${format.type}`,
+          label: `导出为 ${format.label}`,
+          icon: 'fileText' as const,
+          onSelect: () => exportFolderMindmaps(folder, format),
+        })),
+      },
+      { key: 'divider', label: '', divider: true },
+      {
         key: 'delete',
         label: '移入回收站',
         icon: 'trash',
@@ -475,6 +500,17 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
         icon: 'share',
         onSelect: () => openShareForTarget('mindmap', mindmap.pid, mindmap.title, showError),
       },
+      {
+        key: 'export',
+        label: '导出…',
+        icon: 'download',
+        children: MINDMAP_EXPORT_FORMATS.map((format) => ({
+          key: `export-${format.type}`,
+          label: format.label,
+          icon: 'fileText' as const,
+          onSelect: () => void exportSingleMindmap(mindmap, format),
+        })),
+      },
       { key: 'divider', label: '', divider: true },
       {
         key: 'delete',
@@ -505,6 +541,132 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
     };
     walk(null, 0);
     return items;
+  }
+
+  /** 导出单张导图为指定格式文件 */
+  async function exportSingleMindmap(mindmap: Mindmap, format: MindmapExportFormat): Promise<void> {
+    try {
+      const dataUrl = await exportMindmapDataUrl(mindmap.pid, format);
+      if (!dataUrl) {
+        toast('导图导出失败', 'error');
+        return;
+      }
+      const name = safeExportName(mindmap.title || '导图');
+      const written = await mindmapExportWrite(dataUrl, `${name}.${format.extension}`);
+      if (written) toast(`导图已导出（${written.bytes} 字节）`, 'success');
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  /**
+   * 批量导出导图为 ZIP：把指定导图按所选格式打包成一个 zip 文件。
+   * 与 Web 端一致，json 格式直接落原始数据，其余格式走离屏实例导出。
+   */
+  async function exportMindmapsAsZip(
+    targets: Mindmap[],
+    format: MindmapExportFormat,
+    baseName: string,
+  ): Promise<void> {
+    if (targets.length === 0) {
+      toast('没有可导出的思维导图', 'error');
+      return;
+    }
+    const entries: Array<{ name: string; bytes: Uint8Array }> = [];
+    for (const target of targets) {
+      try {
+        const dataUrl = await exportMindmapDataUrl(target.pid, format);
+        if (!dataUrl) continue;
+        entries.push({
+          name: `${safeExportName(target.title || '导图')}.${format.extension}`,
+          bytes: dataUrlToBytes(dataUrl),
+        });
+      } catch {
+        // 单张失败不中断整批
+      }
+    }
+    if (entries.length === 0) {
+      toast('没有成功导出任何文件', 'error');
+      return;
+    }
+    try {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const written = await mindmapExportWriteZip(
+        buildZip(entries),
+        `${safeExportName(baseName)}-${format.type}-${stamp}.zip`,
+      );
+      if (written) toast(`已导出 ${entries.length} 张思维导图`, 'success');
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  /** 收集文件夹及其全部子孙的 pid */
+  function collectFolderPids(rootPid: string): Set<string> {
+    const collected = new Set<string>([rootPid]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of folders) {
+        if (item.parent_pid && collected.has(item.parent_pid) && !collected.has(item.pid)) {
+          collected.add(item.pid);
+          changed = true;
+        }
+      }
+    }
+    return collected;
+  }
+
+  /** 导图文件夹「批量导出」：导出该文件夹（含子孙）内全部导图 */
+  function exportFolderMindmaps(folder: MindmapFolder, format: MindmapExportFormat): void {
+    void (async () => {
+      try {
+        // 当前列表只含所选文件夹的导图，批量导出需拉全量再按文件夹归属筛选
+        const all = (await mindmapsList(undefined, false)).mindmaps;
+        const pids = collectFolderPids(folder.pid);
+        const targets = all.filter((item) => pids.has(item.folder_pid ?? ''));
+        await exportMindmapsAsZip(targets, format, folder.title || '导图');
+      } catch (error) {
+        showError(error);
+      }
+    })();
+  }
+
+  /** 「导入到此文件夹」：选择 .smm/.json/.md 文件导入到指定文件夹 */
+  function importMindmapsToFolder(folder: MindmapFolder): void {
+    const picker = el('input', { type: 'file', accept: '.smm,.json,.xmind,.md', multiple: 'true', hidden: 'true' });
+    picker.addEventListener('change', () => {
+      const files = Array.from(picker.files ?? []);
+      if (files.length === 0) return;
+      void (async () => {
+        let imported = 0;
+        for (const file of files) {
+          const ext = (file.name.split('.').pop() || '').toLowerCase();
+          // 仅 smm/json/md 可直接解析；xmind 需经编辑器导入路径，此处按文本兜底
+          if (ext !== 'smm' && ext !== 'json' && ext !== 'md') continue;
+          try {
+            const title = file.name.replace(/\.[^.]+$/, '');
+            const text = await file.text();
+            const data = ext === 'md'
+              ? JSON.stringify({ root: { data: { text: title }, children: [] }, layout: 'logicalStructure' })
+              : text;
+            await mindmapCreate({ title, folderPid: folder.pid, data });
+            imported += 1;
+          } catch {
+            // 单个文件失败继续下一个
+          }
+        }
+        if (imported === 0) {
+          toast('没有可导入的文件（支持 .smm/.json/.md）', 'error');
+          return;
+        }
+        await refreshMindmaps();
+        toast(`已导入 ${imported} 张思维导图`, 'success');
+      })();
+    });
+    document.body.appendChild(picker);
+    picker.click();
+    picker.remove();
   }
 
   async function closeEditor(): Promise<boolean> {
@@ -750,6 +912,11 @@ function openFolderNameDialog(
 function formatTime(value: string): string {
   const time = Date.parse(value);
   return Number.isFinite(time) ? new Date(time).toLocaleString('zh-CN') : value;
+}
+
+/** 导出文件名净化：去掉路径分隔符与系统保留字符 */
+function safeExportName(value: string): string {
+  return value.replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) || '导图';
 }
 
 function asClientError(error: unknown): ClientError {

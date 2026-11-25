@@ -108,6 +108,13 @@ pub struct WriteMindmapExportRequest {
     pub data_url: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct WriteMindmapZipRequest {
+    pub destination: String,
+    /// ZIP 字节流的 base64 载荷
+    pub data_base64: String,
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct WriteMindmapExportResult {
     pub bytes: usize,
@@ -840,6 +847,34 @@ pub fn mindmap_export_write(req: WriteMindmapExportRequest) -> Result<WriteMindm
         ));
     }
     let bytes = decode_export_data_url(&req.data_url)?;
+    std::fs::write(&destination, &bytes).map_err(|error| {
+        SerializableError::new("STORAGE", format!("写入导图导出文件失败：{error}"))
+    })?;
+    Ok(WriteMindmapExportResult {
+        bytes: bytes.len(),
+        destination: destination.to_string_lossy().into_owned(),
+    })
+}
+
+/// 将前端打包好的 ZIP 字节流写入用户经原生保存框选择的绝对路径。
+#[tauri::command]
+pub fn mindmap_export_write_zip(
+    req: WriteMindmapZipRequest,
+) -> Result<WriteMindmapExportResult, SerializableError> {
+    let destination = std::path::PathBuf::from(req.destination.trim());
+    if !destination.is_absolute() || destination.is_dir() {
+        return Err(SerializableError::new(
+            "VALIDATION_FAILED",
+            "导图导出路径必须是可写文件的绝对路径",
+        ));
+    }
+    let bytes = decode_base64(&req.data_base64)?;
+    if bytes.len() > 256 * 1024 * 1024 {
+        return Err(SerializableError::new(
+            "VALIDATION_FAILED",
+            "导图批量导出内容不能超过 256MB",
+        ));
+    }
     std::fs::write(&destination, &bytes).map_err(|error| {
         SerializableError::new("STORAGE", format!("写入导图导出文件失败：{error}"))
     })?;

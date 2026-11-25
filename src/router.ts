@@ -211,7 +211,8 @@ export function initRouter(session: SessionInfo): void {
       renderLogin(root, currentSession);
       return;
     }
-    renderImport(root, { onComplete: () => undefined });
+    const { query } = parseHash();
+    renderImport(root, { notebookPid: query.get('notebook') || undefined, onComplete: () => undefined });
   });
 
   const showDesktopError = (error: unknown): void => {

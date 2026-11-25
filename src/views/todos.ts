@@ -448,6 +448,8 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
         icon: 'share',
         onSelect: () => openShareForTarget('todo_folder', folder.pid, folder.title, showError),
       },
+      { key: 'divider', label: '', divider: true },
+      { key: 'import', label: '导入事项', icon: 'upload', onSelect: () => importTodosToFolder(folder) },
       { key: 'export', label: '导出事项（JSON）', icon: 'download', onSelect: () => exportFolderTodos(folder) },
       { key: 'divider', label: '', divider: true },
       { key: 'delete', label: '移入回收站', icon: 'trash', danger: true, onSelect: () => confirmDeleteFolder(folder) },
@@ -885,6 +887,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     })();
   }
 
+  /** 导入 Todo JSON 到根级（工具栏「导入 JSON」入口） */
   function importTodos(file: File): void {
     void (async () => {
       importButton.disabled = true;
@@ -920,6 +923,47 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
         importInput.value = '';
       }
     })();
+  }
+
+  /** 「导入事项」：选择 JSON 文件，把其中的事项导入到指定文件夹 */
+  function importTodosToFolder(folder: TodoFolder): void {
+    const picker = el('input', { type: 'file', accept: '.json,application/json', hidden: 'true' });
+    picker.addEventListener('change', () => {
+      const file = picker.files?.[0];
+      if (file) void importTodosIntoFolder(file, folder);
+    });
+    document.body.appendChild(picker);
+    picker.click();
+    picker.remove();
+  }
+
+  /** 把 Todo JSON 中的事项逐条导入到指定文件夹（与 Web 端「导入事项」一致） */
+  async function importTodosIntoFolder(file: File, folder: TodoFolder): Promise<void> {
+    try {
+      if (file.size > 64 * 1024 * 1024) throw new Error('Todo JSON 不能超过 64MB');
+      const data = parseTodoJson(await file.text());
+      if (data.todos.length === 0) {
+        toast('文件中没有可导入的事项', 'error');
+        return;
+      }
+      let imported = 0;
+      for (const todo of data.todos) {
+        await todoCreate({
+          folderPid: folder.pid,
+          title: todo.title,
+          note: todo.note,
+          done: todo.done,
+          priority: todo.priority,
+          dueAt: todo.due_at,
+          sortOrder: todo.sort_order,
+        });
+        imported += 1;
+      }
+      if (!destroyed) await reload();
+      toast(`已导入 ${imported} 项事项`, 'success');
+    } catch (error) {
+      showError(error);
+    }
   }
 
   function confirmDeleteFolder(folder: TodoFolder): void {
