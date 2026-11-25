@@ -1903,5 +1903,7 @@ function showError(err: unknown): void {
     toast(errorText(err as ClientError), 'error');
     return;
   }
-  toast('操作失败，请稍后重试', 'error');
+  // 非接口错误（如前端初始化失败）保留原始信息，避免吞掉真正的失败原因
+  const detail = err instanceof Error && err.message ? err.message : '操作失败，请稍后重试';
+  toast(detail, 'error');
 }
