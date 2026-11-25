@@ -386,51 +386,133 @@ export function createAdminStyles(): HTMLStyleElement {
 .admin-field-error{color:var(--c-danger);font-size:12px;min-height:0;margin:4px 0 0}.admin-field-error:empty{display:none}
 .admin-hint{color:var(--text-muted);font-size:12px;margin:5px 0 0}.admin-switch{display:flex;align-items:center;gap:8px;padding-top:6px}
 .admin-card-footer{display:flex;justify-content:flex-end;gap:8px;margin-top:0}.admin-card-footer button{height:var(--control-h);min-height:var(--control-h);box-sizing:border-box;padding:0 13px}.admin-check{display:flex!important;flex-direction:row!important;align-items:center;gap:8px}
-/* ---- 站点设置页 ----
- * 风格取 Minimalism & Swiss Style：栅格化布局、清晰排版层次、
- * 靠边框而非阴影分隔、8px 间距节奏（space-4/5/6）。 */
-.admin-settings-panel{display:flex;flex-direction:column;gap:var(--space-5)}
-.admin-settings-header{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-4)}
-.admin-settings-header-text{min-width:0}
-.admin-settings-header h2{margin:0 0 6px;font-size:22px;letter-spacing:-.02em;font-weight:650}
-.admin-settings-header p{margin:0;max-width:640px}
-/* ---- Tab 栏：与 Web 端管理后台同一套结构 ---- */
-.admin-settings-tabs{display:flex;gap:2px;flex-wrap:wrap;border-bottom:1px solid var(--border);margin-bottom:var(--space-6)}
-.admin-settings-tab{position:relative;display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--text-muted);font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;transition:color var(--motion-fast),border-color var(--motion-fast)}
-.admin-settings-tab:hover{color:var(--text-primary)}
-.admin-settings-tab.is-active{color:var(--accent);font-weight:600;border-bottom-color:var(--accent)}
-.admin-settings-tab svg{flex:0 0 auto}
-.admin-settings-panes{min-width:0}
-.admin-settings-pane[hidden]{display:none}
-/* ---- 分组块：无卡片边框，靠下边框分隔 ---- */
-.admin-settings-group{padding:4px 0 var(--space-6);margin-bottom:var(--space-2);border-bottom:1px solid var(--border)}
-.admin-settings-group:last-child{border-bottom:0}
-.admin-settings-group.is-danger{padding:14px 18px 18px;margin-bottom:var(--space-4);border:1px solid var(--c-danger);border-radius:var(--radius);background:var(--c-danger-weak)}
-.admin-settings-group-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
-.admin-settings-group-icon{display:grid;place-items:center;width:30px;height:30px;flex:0 0 auto;border-radius:8px;background:var(--accent-soft);color:var(--accent)}
-.admin-settings-group.is-danger .admin-settings-group-icon{background:var(--c-danger-weak);color:var(--c-danger)}
-.admin-settings-group-head h3{margin:0;font-size:15.5px;font-weight:600;color:var(--text-primary)}
-.admin-danger-badge{display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:12px;font-weight:600;color:var(--c-danger)}
-/* ---- 字段行：标签固定 240px 在左，控件在右 ---- */
-.admin-settings-fields{display:flex;flex-direction:column}
-.admin-settings-fields .admin-field{display:flex;align-items:flex-start;gap:var(--space-4);padding:10px 0}
-.admin-settings-fields .admin-field-label{flex:0 0 240px;min-width:0;padding-top:6px;font-size:13.5px;font-weight:500;color:var(--text-primary);overflow-wrap:anywhere}
-.admin-settings-fields .admin-field-control{flex:1 1 auto;min-width:0}
-.admin-settings-fields .admin-field-control>input:not([type=checkbox]),.admin-settings-fields .admin-field-control>select{width:100%;height:var(--control-h)}
-.admin-settings-fields .admin-field-error{margin:4px 0 0}
-.admin-settings-group-footer{display:flex;align-items:center;gap:8px;margin-top:var(--space-4)}
-.admin-settings-group-footer button{height:var(--control-h);min-height:var(--control-h);box-sizing:border-box;padding:0 13px}
-@media(max-width:760px){
-  .admin-settings-fields .admin-field{flex-direction:column;gap:6px}
-  .admin-settings-fields .admin-field-label{flex:1 1 auto;padding-top:0}
-}
+/* ---- 站点设置页：与 Web 端 admin.css 对齐（adm-* 类名 + bootstrap-icons）---- */
+.adm-settings-wide{max-width:1150px;margin:0 auto;display:flex;flex-direction:column;gap:var(--space-5)}
+.adm-pane-head{margin-bottom:20px}
+.adm-pane-head h1{font-size:22px;font-weight:600;margin:0 0 5px}
+.adm-pane-sub{color:var(--text-muted);margin:0;font-size:13.5px}
+.adm-settings-head{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.adm-settings-head-tools{display:flex;align-items:center;gap:12px}
+.adm-empty{text-align:center;color:var(--text-faint);padding:32px 12px}
+/* 按钮与表单控件（作用域限定，替代 Web 端 Bootstrap 组件） */
+.adm-settings-wide .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:var(--radius-sm);border:1px solid var(--control-border);background:var(--bg-surface);color:var(--text-primary);font-size:14px;font-weight:500;font-family:inherit;line-height:1;white-space:nowrap;cursor:pointer;transition:background .18s ease,border-color .18s ease,color .18s ease}
+.adm-settings-wide .btn:hover:not(:disabled){background:var(--bg-hover)}
+.adm-settings-wide .btn:disabled{opacity:.5;cursor:not-allowed}
+.adm-settings-wide .btn-sm{height:30px;padding:0 11px;font-size:13px}
+.adm-settings-wide .btn-primary{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.adm-settings-wide .btn-primary:hover:not(:disabled){background:var(--primary-hover)}
+.adm-settings-wide .btn-outline-secondary{background:var(--bg-surface);border-color:var(--control-border);color:var(--text-secondary)}
+.adm-settings-wide .btn-outline-secondary:hover:not(:disabled){background:var(--bg-hover);color:var(--text-primary)}
+.adm-settings-wide .form-control,.adm-settings-wide .form-select{width:100%;height:38px;min-height:38px;box-sizing:border-box;padding:8px 12px;font-size:13.5px;line-height:20px;font-family:inherit;color:var(--text-primary);background:var(--bg-surface);border:1px solid var(--control-border);border-radius:var(--radius-sm);transition:border-color .18s ease,box-shadow .18s ease}
+.adm-settings-wide .form-control::placeholder{color:var(--text-faint)}
+.adm-settings-wide .form-control:focus,.adm-settings-wide .form-select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.adm-settings-wide .form-select{height:38px;min-height:38px;line-height:20px;padding-right:32px;cursor:pointer}
+.adm-settings-wide .form-control.is-invalid,.adm-settings-wide .form-select.is-invalid,.adm-settings-wide .is-invalid{border-color:var(--c-danger);box-shadow:0 0 0 3px var(--c-danger-weak)}
+/* Tab 栏 */
+.adm-settings-tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin-bottom:24px}
+.adm-settings-tab{position:relative;display:inline-flex;align-items:center;gap:8px;padding:11px 18px;font-size:14px;font-weight:500;color:var(--text-muted);background:transparent;border:0;border-bottom:2px solid transparent;cursor:pointer;transition:color .15s ease,border-color .15s ease;margin-bottom:-1px}
+.adm-settings-tab:hover{color:var(--text-primary)}
+.adm-settings-tab.is-active{color:var(--accent);font-weight:600;border-bottom-color:var(--accent)}
+.adm-settings-tab i{font-size:16px}
+.adm-settings-pane[hidden]{display:none}
+.adm-dirty-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--c-danger);margin-left:6px;flex:none}
+.adm-settings-tab .adm-dirty-dot{position:absolute;top:8px;right:6px}
+/* 分组块 */
+.adm-wide-group{padding:4px 0 22px;margin-bottom:8px;border-bottom:1px solid var(--border)}
+.adm-wide-group:last-child{border-bottom:0}
+.adm-wide-group.is-danger{background:var(--c-danger-weak);border:1px solid var(--c-danger);border-radius:var(--radius);padding:14px 18px 18px;margin-bottom:16px}
+.adm-wide-group.is-danger .adm-wide-fields{background:var(--bg-surface);border-color:var(--c-danger)}
+.adm-wide-group-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.adm-wide-group-head .adm-group-icon{width:30px;height:30px;border-radius:8px;flex:none;display:grid;place-items:center;font-size:15px;background:var(--accent-soft);color:var(--accent)}
+.adm-wide-group.is-danger .adm-wide-group-head .adm-group-icon{background:var(--c-danger-weak);color:var(--c-danger)}
+.adm-wide-group-head h3{margin:0;font-size:15.5px;font-weight:600;color:var(--text-primary)}
+.adm-danger-badge{display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:12px;font-weight:600;color:var(--c-danger)}
+.adm-wide-group-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+.adm-test-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:116px;height:30px;padding:0 12px;font-size:13px;line-height:1;white-space:nowrap}
+.adm-test-btn i{display:inline-block;width:auto;height:auto;min-width:0;flex:none;font-size:14px;line-height:1;background:none;border-radius:0;color:inherit}
+.adm-test-btn:hover,.adm-test-btn:focus-visible{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+.adm-test-btn:disabled{opacity:.7;cursor:progress}
+.adm-test-btn .bi-arrow-repeat,.adm-eye-btn .bi-hourglass-split{display:inline-block;animation:adm-spin .8s linear infinite}
+@keyframes adm-spin{to{transform:rotate(360deg)}}
+/* 字段卡片与字段行 */
+.adm-wide-fields{background:var(--bg-surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);padding:18px 22px;display:flex;flex-direction:column;gap:18px}
+.adm-wide-fields .adm-wide-row{display:flex;align-items:flex-start;gap:16px;padding:0}
+.adm-wide-label{flex:0 0 240px;display:flex;align-items:center;gap:6px;padding-top:6px}
+.adm-wide-label label{font-size:13.5px;font-weight:500;color:var(--text-primary);margin:0}
+.adm-wide-control{flex:1 1 auto;min-width:0}
+.adm-wide-control .form-control,.adm-wide-control .form-select{max-width:440px}
+.adm-wide-control .adm-tag-box{max-width:560px}
+.adm-range-hint{font-size:12px;color:var(--text-faint);margin-top:5px}
+.adm-field-error{font-size:12px;color:var(--c-danger);margin-top:5px}
+/* 开关（与 Web 端 switch/track 一致） */
+.adm-settings-wide .switch{position:relative;display:inline-block;width:40px;height:22px;flex:none;vertical-align:middle;cursor:pointer}
+.adm-settings-wide .switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.adm-settings-wide .switch .track{position:absolute;inset:0;background:var(--control-border);border-radius:999px;transition:background .18s ease}
+.adm-settings-wide .switch .track::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--bg-surface);transition:transform .18s ease;box-shadow:var(--shadow-sm)}
+.adm-settings-wide .switch input:checked+.track{background:var(--accent)}
+.adm-settings-wide .switch input:checked+.track::after{transform:translateX(18px)}
+.adm-settings-wide .switch input:focus-visible~.track{outline:2px solid var(--focus-ring);outline-offset:2px}
+/* 字节复合控件：大小输入框 + 单位下拉同高（38px），组合总宽与其它输入框一致（440px） */
+.adm-byte-input{display:flex;align-items:stretch;gap:8px;flex-wrap:nowrap;width:100%;max-width:440px}
+.adm-byte-input .form-control{flex:1 1 auto;min-width:0;max-width:none;width:auto;height:38px}
+.adm-byte-input .form-select{flex:0 0 auto;width:auto;min-width:80px;height:38px;line-height:20px}
+/* 扩展名芯片 */
+.adm-tag-box{display:flex;flex-wrap:wrap;gap:6px;border:1px solid var(--control-border);border-radius:var(--radius-sm);padding:6px 8px;min-height:38px;background:var(--bg-surface)}
+.adm-tag-box:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.adm-tag{display:inline-flex;align-items:center;gap:4px;padding:2px 6px 2px 9px;border-radius:6px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:500}
+.adm-tag button{border:0;background:none;color:inherit;padding:0 2px;line-height:1;cursor:pointer}
+.adm-tag-input{border:0;outline:none;flex:1 1 100px;min-width:90px;font-size:13px;padding:2px 4px;background:transparent;color:var(--text-primary)}
+.adm-tag-rejected{margin-top:6px;display:flex;flex-wrap:wrap;gap:6px}
+.adm-tag-rejected .adm-tag{background:var(--c-danger-weak);color:var(--c-danger);cursor:help}
+/* 附件类型卡片控件 */
+.adm-attachment-types .adm-tag-box-hidden{display:none}
+.adm-att-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 12px;margin-bottom:14px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:var(--radius-sm)}
+.adm-att-actions{display:flex;gap:8px;flex-wrap:wrap}
+.adm-att-actions .btn{display:inline-flex;align-items:center;gap:4px}
+.adm-att-count{font-size:12px;font-weight:600;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
+.adm-att-group{margin-top:16px}
+.adm-att-group:first-of-type{margin-top:0}
+.adm-att-group-head{display:flex;align-items:center;gap:6px;margin-bottom:8px;color:var(--text-secondary)}
+.adm-att-group-head>.bi{font-size:14px;color:var(--text-muted)}
+.adm-att-group-title{font-size:13px;font-weight:600;color:var(--text-secondary)}
+.adm-att-group-count{margin-left:auto;font-size:12px;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.adm-att-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:8px}
+.adm-att-item{position:relative;display:flex;align-items:center;gap:8px;padding:9px 12px;margin:0;font-size:13px;font-weight:400;line-height:1.3;color:var(--text-primary);background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-sm);cursor:pointer;transition:border-color .18s ease,background-color .18s ease}
+.adm-att-item:hover{border-color:var(--accent);background:var(--bg-hover)}
+.adm-att-check{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border:1.5px solid var(--control-border);border-radius:5px;background:var(--bg-surface);color:transparent;transition:all .18s ease}
+.adm-att-check .bi{font-size:12px;font-weight:700}
+.adm-att-label{flex:1 1 auto;min-width:0}
+.adm-att-ext{flex:0 0 auto;padding:1px 7px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);background:var(--bg-subtle);border-radius:999px}
+.adm-att-cb{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;clip:rect(0 0 0 0);overflow:hidden;white-space:nowrap}
+.adm-att-item:has(.adm-att-cb:checked),.adm-att-item.is-checked{border-color:var(--accent);background:var(--accent-soft);box-shadow:var(--shadow-sm)}
+.adm-att-item:has(.adm-att-cb:checked) .adm-att-check,.adm-att-item.is-checked .adm-att-check{background:var(--accent);border-color:var(--accent);color:var(--on-primary)}
+.adm-att-item:has(.adm-att-cb:checked) .adm-att-ext,.adm-att-item.is-checked .adm-att-ext{color:var(--accent);background:var(--bg-surface)}
+.adm-att-item:has(.adm-att-cb:focus-visible){outline:2px solid var(--focus-ring);outline-offset:2px}
+/* ? 悬浮提示 */
+.adm-tip{position:relative;display:inline-flex;align-items:center;color:var(--text-faint);cursor:help}
+.adm-tip i{font-size:14px}
+.adm-tip-pop{position:absolute;left:24px;top:50%;transform:translateY(-50%);z-index:30;width:300px;padding:10px 12px;font-size:12.5px;font-weight:400;line-height:1.5;color:var(--text-primary);background:var(--bg-surface);border:1px solid var(--control-border);border-radius:var(--radius-sm);box-shadow:var(--shadow-pop);opacity:0;pointer-events:none;transition:opacity .18s ease}
+.adm-tip:hover .adm-tip-pop,.adm-tip:focus-visible .adm-tip-pop{opacity:1}
+/* 敏感字段：输入框 + 内嵌眼睛按钮 */
+.adm-secret-wrap{display:flex;flex-direction:column;gap:4px;max-width:440px;width:100%}
+.adm-secret-field{display:flex;align-items:center;width:100%;height:38px;min-height:38px;box-sizing:border-box;background:var(--bg-surface);border:1px solid var(--control-border);border-radius:var(--radius-sm);transition:border-color .18s ease,box-shadow .18s ease}
+.adm-secret-field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.adm-secret-field:has(.adm-secret-input.is-invalid){border-color:var(--c-danger);box-shadow:0 0 0 3px var(--c-danger-weak)}
+.adm-secret-input{flex:1 1 auto;min-width:0;border:0;background:transparent;padding:8px 0 8px 12px;font-size:13.5px;font-family:inherit;color:var(--text-primary);outline:none}
+.adm-secret-input::placeholder{color:var(--text-faint)}
+.adm-eye-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:44px;min-height:38px;margin:0;padding:0;border:0;border-left:1px solid var(--border);border-radius:0 var(--radius-sm) var(--radius-sm) 0;background:transparent;color:var(--text-secondary);cursor:pointer;font-size:16px;transition:background .15s ease,color .15s ease}
+.adm-eye-btn:hover{background:var(--bg-subtle);color:var(--accent)}
+.adm-eye-btn[aria-pressed="true"]{color:var(--accent)}
+/* 启用联动灰显 */
+.adm-settings-wide .is-mail-dep{opacity:.45;pointer-events:none}
+.adm-settings-wide .is-mail-dep .form-control,.adm-settings-wide .is-mail-dep .form-select,.adm-settings-wide .is-mail-dep .adm-secret-field{background:var(--bg-subtle)}
 /* 开关：透明原生勾选框覆盖整个开关区域，轨道 + 状态文字负责视觉表达 */
 .admin-switch{display:inline-flex;align-items:center;gap:10px;padding-top:0;cursor:pointer;width:auto;position:relative}
 .admin-switch input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;z-index:1}
-.admin-switch .switch-track{flex:0 0 auto;position:relative}
-.admin-switch .switch-track::after{content:"";display:block;width:18px;height:18px;margin:2px;border-radius:50%;background:var(--bg-surface);box-shadow:var(--shadow-sm);transition:transform var(--motion-base) var(--ease-out)}
+.admin-switch .switch-track{flex:0 0 auto;position:relative;width:40px;height:22px;border-radius:999px;background:var(--control-border)}
+.admin-switch .switch-track::after{content:"";display:block;width:16px;height:16px;margin:3px;border-radius:50%;background:var(--bg-surface);box-shadow:var(--shadow-sm);transition:transform var(--motion-base) var(--ease-out)}
 .admin-switch input:checked+.switch-track{background:var(--accent)}
-.admin-switch input:checked+.switch-track::after{transform:translateX(16px)}
+.admin-switch input:checked+.switch-track::after{transform:translateX(18px)}
 .admin-switch input:focus-visible+.switch-track{outline:2px solid var(--focus-ring);outline-offset:2px}
 .admin-switch-state{font-size:13px;color:var(--text-secondary)}
 .admin-field.is-on .admin-switch-state{color:var(--accent);font-weight:600}
@@ -440,8 +522,8 @@ export function createAdminStyles(): HTMLStyleElement {
 .admin-dialog-form{display:flex;flex-direction:column;gap:12px}.admin-dialog-form input,.admin-dialog-form select{width:100%}
 .admin-dialog-form .error{margin:0}.admin-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
 .admin-danger-note{padding:10px;border:1px solid var(--c-danger);border-radius:var(--radius-sm);color:var(--c-danger);background:var(--c-danger-weak)}
-.admin-chip-box{display:flex;gap:6px;flex-wrap:wrap;padding:7px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-surface);min-width:0}
-.admin-chip-box input{flex:1;min-width:140px;border:0;box-shadow:none;padding:4px}.admin-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:999px;background:var(--bg-subtle);color:var(--text)}
+.admin-chip-box{display:flex;gap:6px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-surface);min-width:0;max-width:560px;min-height:38px}
+.admin-chip-box input{flex:1;min-width:90px;border:0;box-shadow:none;padding:2px 4px}.admin-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 6px 2px 9px;border-radius:6px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:500}
 .admin-chip button{border:0;padding:0;background:transparent;font-size:12px}.admin-chip.is-blocked{background:var(--c-danger-weak);color:var(--c-danger);border:1px solid var(--c-danger)}
 .admin-extension-control{display:flex;flex-direction:column;gap:10px}.admin-type-picker{border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;background:var(--bg-subtle)}
 .admin-type-group+.admin-type-group{margin-top:10px}.admin-type-group-title{font-size:12px;color:var(--text-muted);margin-bottom:6px}
@@ -451,6 +533,8 @@ export function createAdminStyles(): HTMLStyleElement {
 .admin-rejected{margin-top:8px;color:var(--c-danger);font-size:12px}.admin-rejected .admin-chip{margin:3px}
 .admin-detail{font-family:var(--font-mono,monospace);font-size:12px;white-space:pre-wrap;min-width:0;max-width:360px;overflow-wrap:anywhere}.admin-selection{display:flex;align-items:center;gap:10px;margin-bottom:12px}
 .admin-self{font-size:12px;color:var(--text-muted)}
+.admin-toolbar-btns{display:flex;gap:8px;align-items:flex-end}
+.admin-toolbar-spacer{flex:1}
 @media(max-width:760px){.admin-shell{grid-template-columns:1fr}.admin-tabs{flex-direction:row;border-right:0;border-bottom:1px solid var(--border);padding:8px 12px}.admin-header{flex-wrap:wrap;padding:10px 14px}.admin-shell>div:last-child{padding:20px 14px 40px}.admin-content{padding:var(--space-4) var(--space-3) var(--space-6)}.admin-field{grid-template-columns:1fr}.admin-field-label{padding-top:0}.admin-toolbar{align-items:stretch}.admin-toolbar label{width:100%}.admin-toolbar input,.admin-toolbar select{width:100%;min-width:0}}
 `;
   return style;

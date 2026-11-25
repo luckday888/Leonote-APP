@@ -2,6 +2,7 @@
 
 import { clear, el } from '../core/dom';
 import {
+  adminTagCreate,
   adminTagRename,
   adminTagsDelete,
   adminTagsList,
@@ -29,7 +30,13 @@ export function renderAdminTags(root: HTMLElement): () => void {
   userLabel.appendChild(userPid);
   const query = el('button', { type: 'submit', class: 'primary' }, '查询');
   const reset = el('button', { type: 'button' }, '重置');
-  toolbar.append(searchLabel, userLabel, query, reset);
+  // 查询与重置同组并排；右侧放「新增标签」（与 Web 端 tagsPane 工具栏一致）
+  const queryGroup = el('div', { class: 'admin-toolbar-btns' });
+  queryGroup.append(query, reset);
+  const spacer = el('div', { class: 'admin-toolbar-spacer' });
+  const addBtn = el('button', { type: 'button', class: 'primary' }, '新增标签');
+  addBtn.addEventListener('click', openCreateDialog);
+  toolbar.append(searchLabel, userLabel, queryGroup, spacer, addBtn);
 
   const selectionBar = el('div', { class: 'admin-selection', hidden: 'hidden' });
   selectionBar.hidden = true;
@@ -155,7 +162,7 @@ export function renderAdminTags(root: HTMLElement): () => void {
       actions.appendChild(actionBox);
       row.append(
         checkCell,
-        el('td', {}, tag.name),
+        (() => { const td = el('td'); td.appendChild(el('span', { class: 'admin-chip' }, tag.name)); return td; })(),
         owner,
         el('td', {}, String(tag.usage_count)),
         el('td', {}, formatAdminDate(tag.created_at)),
@@ -175,6 +182,49 @@ export function renderAdminTags(root: HTMLElement): () => void {
     checkAll.disabled = currentPids.length === 0;
     selectionText.textContent = `已选 ${selected.size} 个标签`;
     selectionBar.hidden = selected.size === 0;
+  }
+
+  function openCreateDialog(): void {
+    const content = el('div', { class: 'admin-dialog-form' });
+    const userLabel = el('label', {}, '所属用户 PID');
+    const userInput = el('input', { type: 'text', placeholder: '用户 public_id', autocomplete: 'off' });
+    userLabel.appendChild(userInput);
+    const nameLabel = el('label', {}, '标签名');
+    const nameInput = el('input', { type: 'text', maxlength: '64', placeholder: '标签名' });
+    nameLabel.appendChild(nameInput);
+    const errorBox = el('p', { class: 'error', role: 'alert' });
+    content.append(userLabel, nameLabel, errorBox);
+    const footer = el('div', { class: 'admin-modal-actions' });
+    const cancel = el('button', { type: 'button' }, '取消');
+    const create = el('button', { type: 'button', class: 'primary' }, '创建');
+    footer.append(cancel, create);
+    const close = trackedModal({ title: '新增标签', content, footer });
+    cancel.addEventListener('click', close);
+    create.addEventListener('click', () => {
+      void (async () => {
+        const userPid = userInput.value.trim();
+        const name = nameInput.value.trim();
+        if (!userPid) {
+          errorBox.textContent = '请输入所属用户 PID';
+          return;
+        }
+        if (Array.from(name).length === 0 || Array.from(name).length > 64) {
+          errorBox.textContent = '标签名长度必须在 1 到 64 个字符之间';
+          return;
+        }
+        create.disabled = true;
+        try {
+          await adminTagCreate(userPid, name);
+          close();
+          toast('标签已创建', 'success');
+          restart();
+        } catch (error) {
+          errorBox.textContent = describeAdminError(error);
+          create.disabled = false;
+        }
+      })();
+    });
+    userInput.focus();
   }
 
   function openRenameDialog(tag: AdminTag): void {

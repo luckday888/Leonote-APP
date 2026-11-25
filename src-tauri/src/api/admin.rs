@@ -149,6 +149,33 @@ pub struct AdminRedisTestResult {
     pub ok: bool,
 }
 
+/// MySQL 连接测试请求；口令留空表示沿用已保存口令。
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct AdminDatabaseTestRequest {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<i64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub database: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password: String,
+}
+
+/// MySQL 连接测试结果；服务端仅回传是否连通。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminDatabaseTestResult {
+    pub ok: bool,
+}
+
+/// 敏感设置明文回显结果；仅管理员可读，服务端写审计。
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AdminSecretRevealResult {
+    pub value: String,
+}
+
 /// 审计日志 DTO；detail 在前端展示前还会再次脱敏
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AdminAuditLog {
@@ -360,6 +387,20 @@ impl ApiClient {
         self.post("/admin/settings/redis/test", req).await
     }
 
+    /// 测试 MySQL 连通性；按请求草稿与已保存设置合成目标配置，不写任何设置。
+    pub async fn admin_database_test(
+        &self,
+        req: &AdminDatabaseTestRequest,
+    ) -> Result<AdminDatabaseTestResult, ClientError> {
+        self.post("/admin/settings/database/test", req).await
+    }
+
+    /// 回显敏感设置已保存明文；仅管理员可用，服务端写审计。
+    pub async fn admin_secret_reveal(&self, key: &str) -> Result<AdminSecretRevealResult, ClientError> {
+        self.post("/admin/settings/secret/reveal", &serde_json::json!({ "key": key }))
+            .await
+    }
+
     /// 附件类型规则库清单；只读，供管理后台渲染附件类型多选开关。
     pub async fn admin_attachment_types(&self) -> Result<Vec<AdminAttachmentType>, ClientError> {
         self.get("/admin/attachment-types").await
@@ -403,6 +444,15 @@ impl ApiClient {
             None,
         );
         self.get(&query_path("/admin/tags", &params)?).await
+    }
+
+    /// 创建标签；user_pid 为属主 public_id。
+    pub async fn admin_tag_create(&self, user_pid: &str, name: &str) -> Result<AdminTag, ClientError> {
+        self.post(
+            "/admin/tags",
+            &serde_json::json!({ "user_pid": user_pid, "name": name }),
+        )
+        .await
     }
 
     pub async fn admin_tag_rename(&self, pid: &str, name: &str) -> Result<AdminTag, ClientError> {

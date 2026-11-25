@@ -5,11 +5,12 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::api::admin::{
-    AdminActor, AdminAttachmentType, AdminAuditPage, AdminDeleteTagsResult,
+    AdminActor, AdminAttachmentType, AdminAuditPage, AdminDatabaseTestRequest as ApiDatabaseTestRequest,
+    AdminDatabaseTestResult, AdminDeleteTagsResult,
     AdminDeleteUserResult, AdminMailTestResult, AdminRedisTestRequest as ApiRedisTestRequest,
-    AdminRedisTestResult, AdminResetPasswordResult, AdminSettings, AdminSettingsGroupSchema,
-    AdminSettingsPatch, AdminSettingsUpdateResult, AdminSystemLogPage, AdminTag, AdminTagPage,
-    AdminUser, AdminUserPage,
+    AdminRedisTestResult, AdminResetPasswordResult, AdminSecretRevealResult, AdminSettings,
+    AdminSettingsGroupSchema, AdminSettingsPatch, AdminSettingsUpdateResult, AdminSystemLogPage,
+    AdminTag, AdminTagPage, AdminUser, AdminUserPage,
 };
 use crate::error::SerializableError;
 use crate::state::AppState;
@@ -89,6 +90,27 @@ pub struct AdminRedisTestRequest {
     pub enabled: Option<bool>,
 }
 
+/// MySQL 连接测试请求；口令留空表示沿用已保存口令。
+#[derive(Debug, Deserialize)]
+pub struct AdminDatabaseTestRequest {
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: Option<i64>,
+    #[serde(default)]
+    pub database: String,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub password: String,
+}
+
+/// 敏感设置明文回显请求。
+#[derive(Debug, Deserialize)]
+pub struct AdminSecretRevealRequest {
+    pub key: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct AdminAuditListRequest {
     #[serde(default)]
@@ -118,6 +140,12 @@ pub struct AdminTagsListRequest {
     pub cursor: String,
     #[serde(default)]
     pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminTagCreateRequest {
+    pub user_pid: String,
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -385,6 +413,50 @@ pub async fn admin_redis_test(
         .map_err(|error| error.to_serializable())
 }
 
+/// 测试 MySQL 连通性；按草稿与已保存设置合成目标配置，不写任何设置。
+#[tauri::command]
+pub async fn admin_database_test(
+    state: State<'_, AppState>,
+    req: AdminDatabaseTestRequest,
+) -> Result<AdminDatabaseTestResult, SerializableError> {
+    require_admin(state.inner()).await?;
+    if let Some(port) = req.port {
+        if !(1..=65535).contains(&port) {
+            return Err(validation("MySQL 端口必须是 1 到 65535 之间的整数"));
+        }
+    }
+    let request = ApiDatabaseTestRequest {
+        host: req.host.trim().to_string(),
+        port: req.port,
+        database: req.database.trim().to_string(),
+        user: req.user.trim().to_string(),
+        password: req.password,
+    };
+    state
+        .api
+        .admin_database_test(&request)
+        .await
+        .map_err(|error| error.to_serializable())
+}
+
+/// 回显敏感设置已保存明文；仅管理员可用，服务端写审计。
+#[tauri::command]
+pub async fn admin_settings_secret_reveal(
+    state: State<'_, AppState>,
+    req: AdminSecretRevealRequest,
+) -> Result<AdminSecretRevealResult, SerializableError> {
+    require_admin(state.inner()).await?;
+    let key = req.key.trim();
+    if key.is_empty() {
+        return Err(validation("设置键不能为空"));
+    }
+    state
+        .api
+        .admin_secret_reveal(key)
+        .await
+        .map_err(|error| error.to_serializable())
+}
+
 #[tauri::command]
 pub async fn admin_audit_list(
     state: State<'_, AppState>,
@@ -492,6 +564,21 @@ pub async fn admin_tags_list(
             &req.cursor,
             page_limit(req.limit)?,
         )
+        .await
+        .map_err(|error| error.to_serializable())
+}
+
+#[tauri::command]
+pub async fn admin_tag_create(
+    state: State<'_, AppState>,
+    req: AdminTagCreateRequest,
+) -> Result<AdminTag, SerializableError> {
+    require_admin(state.inner()).await?;
+    validate_pid(&req.user_pid)?;
+    validate_tag_name(&req.name)?;
+    state
+        .api
+        .admin_tag_create(req.user_pid.trim(), req.name.trim())
         .await
         .map_err(|error| error.to_serializable())
 }

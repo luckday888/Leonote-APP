@@ -125,6 +125,25 @@ export interface AdminRedisTestResult {
   ok: boolean;
 }
 
+/** MySQL 连接测试请求；口令留空表示沿用已保存口令。 */
+export interface AdminDatabaseTestRequest {
+  host?: string;
+  port?: number;
+  database?: string;
+  user?: string;
+  password?: string;
+}
+
+/** MySQL 连接测试结果；服务端仅回传是否连通。 */
+export interface AdminDatabaseTestResult {
+  ok: boolean;
+}
+
+/** 敏感设置明文回显结果；仅管理员可读，服务端写审计。 */
+export interface AdminSecretRevealResult {
+  value: string;
+}
+
 export interface AdminAuditLog {
   pid: string;
   user_pid: string;
@@ -274,6 +293,21 @@ export function adminAttachmentTypes(): Promise<AdminAttachmentType[]> {
 /** 测试 Redis 连通性；按草稿与已保存设置合成目标配置，不写任何设置。 */
 export function adminRedisTest(req: AdminRedisTestRequest): Promise<AdminRedisTestResult> {
   return call<AdminRedisTestResult>('admin_redis_test', { req });
+}
+
+/** 测试 MySQL 连通性；按草稿与已保存设置合成目标配置，不写任何设置。 */
+export function adminDatabaseTest(req: AdminDatabaseTestRequest): Promise<AdminDatabaseTestResult> {
+  return call<AdminDatabaseTestResult>('admin_database_test', { req });
+}
+
+/** 回显敏感设置已保存明文；仅管理员可用，服务端写审计。 */
+export function adminSecretReveal(key: string): Promise<AdminSecretRevealResult> {
+  return call<AdminSecretRevealResult>('admin_settings_secret_reveal', { req: { key } });
+}
+
+/** 创建标签；user_pid 为属主 public_id。 */
+export function adminTagCreate(userPid: string, name: string): Promise<AdminTag> {
+  return call<AdminTag>('admin_tag_create', { req: { user_pid: userPid, name } });
 }
 
 export function adminAuditList(params: AdminAuditListParams = {}): Promise<AdminAuditPage> {
