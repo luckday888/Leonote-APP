@@ -2,6 +2,7 @@
 
 import { el, clear } from '../core/dom';
 import { toRelativeTime } from '../core/time';
+import { createSelection, handleSelectClick, type Selection } from '../core/selection';
 import type { Note } from '../ipc/notes';
 import { attachDropdown, type Dropdown, type MenuItem } from './dropdown';
 import { openContextMenu } from './context-menu';
@@ -18,6 +19,10 @@ export interface NoteListActions {
   canManage?(note: Note): boolean;
   /** 笔记行菜单项；缺省时使用内置的基础菜单 */
   menuItems?(note: Note): MenuItem[];
+  /** 多选模式下右键命中多篇笔记时的批量操作菜单 */
+  onBatchMenu?(notes: Note[]): MenuItem[];
+  /** 多选选区变化回调 */
+  onSelectionChange?(count: number): void;
 }
 
 export type NoteListViewMode = 'summary' | 'list';
@@ -32,6 +37,10 @@ export class NoteListView {
   private sentinel: HTMLElement | null = null;
   private dropdowns: Dropdown[] = [];
   private viewMode: NoteListViewMode = 'summary';
+  private readonly selection: Selection = createSelection();
+  /** 当前渲染出来的行序，用于 Shift 区间选择 */
+  private visiblePids: string[] = [];
+  private multiSelect = false;
 
   constructor(
     private readonly container: HTMLElement,
@@ -40,6 +49,10 @@ export class NoteListView {
     this.observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) this.startLoadMore();
     }, { root: container, rootMargin: '160px' });
+    this.selection.onChange(() => {
+      this.actions.onSelectionChange?.(this.selection.size());
+      this.syncSelectionStyles();
+    });
   }
 
   setLoading(): void {
@@ -77,6 +90,39 @@ export class NoteListView {
     this.render();
   }
 
+  /** 进入或退出多选模式 */
+  setMultiSelect(on: boolean): void {
+    this.multiSelect = on;
+    if (!on) this.selection.clear();
+    this.render();
+  }
+
+  isMultiSelect(): boolean {
+    return this.multiSelect;
+  }
+
+  /** 清空多选选区 */
+  clearSelection(): void {
+    this.selection.clear();
+  }
+
+  /** 当前选中的笔记 */
+  selectedNotes(): Note[] {
+    const pids = this.selection.set;
+    return this.notes.filter((item) => pids.has(item.pid));
+  }
+
+  /** 只更新卡片的选中样式，避免整列重绘打断键盘菜单锚点 */
+  private syncSelectionStyles(): void {
+    for (const card of Array.from(this.container.querySelectorAll<HTMLElement>('[data-note-pid]'))) {
+      const pid = card.dataset.notePid ?? '';
+      const multi = this.multiSelect && this.selection.isSelected(pid);
+      card.classList.toggle('is-multi-selected', multi);
+      const box = card.querySelector<HTMLInputElement>('.multi-select-checkbox');
+      if (box) box.checked = this.selection.isSelected(pid);
+    }
+  }
+
   getViewMode(): NoteListViewMode {
     return this.viewMode;
   }
@@ -107,6 +153,7 @@ export class NoteListView {
     this.destroyDropdowns();
     const scrollTop = this.container.scrollTop;
     clear(this.container);
+    this.visiblePids = [];
 
     if (this.notes.length === 0 && !this.loading) {
       const empty = el('div', { class: 'note-list-empty' });
@@ -159,8 +206,9 @@ export class NoteListView {
   }
 
   private renderNote(note: Note): HTMLElement {
+    const multiSelected = this.multiSelect && this.selection.isSelected(note.pid);
     const card = el('article', {
-      class: `note-card${note.pid === this.selectedPid ? ' is-selected' : ''}${this.viewMode === 'list' ? ' is-compact' : ''}`,
+      class: `note-card${note.pid === this.selectedPid ? ' is-selected' : ''}${multiSelected ? ' is-multi-selected' : ''}${this.viewMode === 'list' ? ' is-compact' : ''}`,
       role: 'option',
       tabindex: '0',
       'aria-selected': String(note.pid === this.selectedPid),
@@ -168,18 +216,44 @@ export class NoteListView {
       title: '右键或 Shift+F10 查看操作',
     });
     card.dataset.notePid = note.pid;
+    // 行序用于 Shift 区间选择：按渲染顺序追加
+    this.visiblePids.push(note.pid);
     const top = el('div', { class: 'note-card-top' });
     if (note.is_pinned) top.appendChild(el('span', { class: 'note-pin', title: '置顶' }, '◆'));
+    // 多选模式：卡片左上角显示复选框，勾选只改选区不打开笔记
+    if (this.multiSelect) {
+      const box = el('input', {
+        class: 'multi-select-checkbox',
+        type: 'checkbox',
+        'aria-label': `选择笔记 ${note.title || '无标题'}`,
+        title: '勾选以多选',
+      });
+      box.checked = this.selection.isSelected(note.pid);
+      box.addEventListener('click', (event) => event.stopPropagation());
+      box.addEventListener('keydown', (event) => event.stopPropagation());
+      box.addEventListener('change', () => {
+        this.selection.toggle(note.pid);
+      });
+      top.appendChild(box);
+    }
     top.appendChild(el('span', { class: 'note-card-title' }, note.title.trim() || '无标题'));
     const more = el('button', { class: 'note-card-more', type: 'button', 'aria-label': `笔记操作：${note.title || '无标题'}` }, '⋯');
     top.appendChild(more);
     const manageable = this.actions.canManage?.(note) ?? true;
     const menuItems = this.buildMenuItems(note, manageable);
     this.dropdowns.push(attachDropdown(more, () => menuItems));
-    // 右键菜单与「⋯」按钮共用同一套菜单项
+    // 右键菜单与「⋯」按钮共用同一套菜单项；多选命中多项时改用批量菜单
     card.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       event.stopPropagation();
+      const picked = this.multiSelect ? this.selectedNotes() : [];
+      if (picked.length > 1) {
+        const batchMenu = this.actions.onBatchMenu?.(picked);
+        if (batchMenu) {
+          openContextMenu(event, batchMenu);
+          return;
+        }
+      }
       openContextMenu(event, menuItems);
     });
     const summary = el('p', { class: 'note-card-summary' });
@@ -194,12 +268,23 @@ export class NoteListView {
     const select = (): void => this.actions.onSelect(note);
     card.addEventListener('mousedown', (event) => {
       if (event.button !== 0 || (event.target as HTMLElement).closest('.note-card-more')) return;
+      if ((event.target as HTMLElement).closest('.multi-select-checkbox')) return;
       event.preventDefault();
+      // 多选模式或带修饰键时只改选区，不打开笔记
+      if (this.multiSelect || event.ctrlKey || event.metaKey || event.shiftKey) {
+        const plain = handleSelectClick(this.selection, event, note.pid, this.visiblePids);
+        if (plain && !this.multiSelect) select();
+        return;
+      }
       select();
     });
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
+        if (this.multiSelect || event.ctrlKey || event.metaKey || event.shiftKey) {
+          handleSelectClick(this.selection, event as unknown as MouseEvent, note.pid, this.visiblePids);
+          return;
+        }
         select();
       }
       if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {

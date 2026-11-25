@@ -724,6 +724,72 @@
   visibility: visible;
 }
 
+/* ---- 多选：复选框默认隐藏，进入多选模式后显示 ---- */
+.multi-select-checkbox {
+  display: none;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+body.left-multi-select .app-secondary-nav .multi-select-checkbox,
+body.list-multi-select .note-list-scroll .multi-select-checkbox {
+  display: inline-block;
+}
+
+/* 多选模式：复选框占位 15px + gap，子级缩进同步右移使复选框对齐 */
+body.left-multi-select .app-secondary-nav .nav-tree-children {
+  margin-left: 21px;
+}
+
+/* 多选开关与选区操作条 */
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  flex-wrap: wrap;
+  margin: 0 0 6px;
+  padding: 6px 9px;
+  border: 1px solid var(--accent-border);
+  border-radius: 7px;
+  background: var(--accent-soft);
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.selection-bar[hidden] {
+  display: none;
+}
+
+.selection-bar .selection-count {
+  flex: 1;
+  min-width: 56px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 多选高亮 */
+.app-secondary-nav .notebook-row.is-multi-selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.note-card.is-multi-selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.note-card.is-multi-selected .note-card-title {
+  color: var(--accent);
+}
+
 /* ---- 回收站 ---- */
 .trash-view {
   display: flex;

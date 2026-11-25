@@ -51,7 +51,7 @@ import { el, clear } from '../core/dom';
 import { errorText, WORKSPACE_TEXT } from '../core/messages';
 import { attachDropdown, type Dropdown, type MenuItem } from '../components/dropdown';
 import { openContextMenu } from '../components/context-menu';
-import { openModal, openConfirm } from '../components/modal';
+import { openModal, openConfirm, openTextPrompt } from '../components/modal';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
 import { icon, iconButton } from '../components/icons';
 import { NotebookTreeView } from '../components/tree';
@@ -130,11 +130,19 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   const treeHead = el('div', { class: 'nav-section-head' });
   treeHead.appendChild(el('span', { class: 'nav-section-title' }, '笔记本'));
   const newNotebookButton = iconButton('plus', WORKSPACE_TEXT.newNotebook, { className: 'icon-button small', size: 15 });
-  treeHead.appendChild(newNotebookButton);
+  // 左栏多选开关：进入多选模式后笔记本行显示复选框
+  const leftMultiSelectButton = iconButton('checks', '多选', { className: 'icon-button small', size: 15 });
+  leftMultiSelectButton.setAttribute('aria-pressed', 'false');
+  treeHead.append(leftMultiSelectButton, newNotebookButton);
   const treeBody = el('div', { class: 'tree-body' });
+  // 左栏选区操作条：显示已选数量并可一键取消选择
+  const leftSelectionBar = el('div', { class: 'selection-bar', hidden: 'true' });
+  const leftSelectionText = el('span', { class: 'selection-count', role: 'status', 'aria-atomic': 'true' }, '已选 0 项');
+  const leftClearSelectionButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '取消选择');
+  leftSelectionBar.append(leftSelectionText, leftClearSelectionButton);
   const tagsSection = el('section', { class: 'workspace-tags' });
   const navTop = el('section', { class: 'nav-section nav-section-split' });
-  navTop.append(treeHead, treeBody);
+  navTop.append(treeHead, leftSelectionBar, treeBody);
   // 笔记本区与标签区之间的横向分隔条：拖拽调整两区高度
   const splitBar = el('div', {
     class: 'nav-split-bar',
@@ -189,6 +197,9 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   listTitleRow.appendChild(listTitle);
   const viewModeButton = iconButton('list', '切换为紧凑列表', { className: 'icon-button small', size: 15 });
   const sortButton = iconButton('sort', '笔记排序', { className: 'icon-button small', size: 15 });
+  // 中栏多选开关：进入多选模式后笔记卡片显示复选框
+  const listMultiSelectButton = iconButton('checks', '多选', { className: 'icon-button small', size: 15 });
+  listMultiSelectButton.setAttribute('aria-pressed', 'false');
   const searchScopeSelect = el('select', { class: 'select search-scope', 'aria-label': '搜索范围' });
   searchScopeSelect.append(
     el('option', { value: 'all' }, '全部'),
@@ -196,10 +207,15 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     el('option', { value: 'tag' }, '当前标签'),
   );
   searchScopeSelect.hidden = true;
-  listTitleRow.append(searchScopeSelect, viewModeButton, sortButton);
+  listTitleRow.append(searchScopeSelect, listMultiSelectButton, viewModeButton, sortButton);
   const listToolbar = el('div', { class: 'note-list-toolbar' });
   listToolbar.appendChild(newNoteButton);
-  listHead.append(listTitleRow, listToolbar);
+  // 中栏选区操作条：显示已选数量并可一键取消选择
+  const listSelectionBar = el('div', { class: 'selection-bar', hidden: 'true' });
+  const listSelectionText = el('span', { class: 'selection-count', role: 'status', 'aria-atomic': 'true' }, '已选 0 项');
+  const listClearSelectionButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '取消选择');
+  listSelectionBar.append(listSelectionText, listClearSelectionButton);
+  listHead.append(listTitleRow, listToolbar, listSelectionBar);
   const listBody = el('div', { class: 'note-list-scroll', role: 'listbox' });
   listPane.append(listHead, listBody);
   const listSeparator = el('div', { class: 'pane-separator' });
@@ -368,8 +384,61 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
         { key: 'delete', label: '移入回收站', icon: 'trash', danger: true, disabled: !manageable, onSelect: () => trashNote(note) },
       ];
     },
+    onSelectionChange: (count) => syncListSelectionBar(count),
+    onBatchMenu: (notes) => buildNoteBatchMenu(notes),
   });
   noteList.setViewMode(storageGet('leonote.notes.view-mode') === 'list' ? 'list' : 'summary');
+
+  /** 同步中栏选区操作条：多选模式下常驻，显示已选数量 */
+  const syncListSelectionBar = (count: number): void => {
+    listSelectionText.textContent = `已选 ${count} 项`;
+    listSelectionBar.hidden = !noteList.isMultiSelect();
+  };
+
+  /** 切换中栏多选模式 */
+  const setListMultiSelect = (on: boolean): void => {
+    noteList.setMultiSelect(on);
+    document.body.classList.toggle('list-multi-select', on);
+    listMultiSelectButton.setAttribute('aria-pressed', String(on));
+    listMultiSelectButton.setAttribute('aria-label', on ? '退出多选' : '多选');
+    listMultiSelectButton.classList.toggle('active', on);
+    syncListSelectionBar(on ? noteList.selectedNotes().length : 0);
+  };
+  listMultiSelectButton.addEventListener('click', () => setListMultiSelect(!noteList.isMultiSelect()));
+  listClearSelectionButton.addEventListener('click', () => noteList.clearSelection());
+
+  /** 多选笔记的批量操作菜单：与 Web 端批量右键菜单一致 */
+  const buildNoteBatchMenu = (notes: Note[]): MenuItem[] => {
+    const manageable = notes.filter((note) => notebooks.find(
+      (item) => item.pid === note.notebook_pid,
+    )?.shared_role === 'none');
+    const moveSubmenu = notebookMoveSubmenu((targetPid) => void batchMoveNotes(notes, targetPid));
+    const copySubmenu = notebookMoveSubmenu((targetPid) => void batchCopyNotes(notes, targetPid));
+    return [
+      { key: 'rename', label: '重命名', icon: 'edit', onSelect: () => void batchRenameNotes(notes) },
+      ...(moveSubmenu.length
+        ? [{ key: 'move', label: '移动到笔记本', icon: 'arrowRight' as const, children: moveSubmenu }]
+        : []),
+      ...(copySubmenu.length
+        ? [{ key: 'copy', label: '复制到笔记本', icon: 'copy' as const, children: copySubmenu }]
+        : []),
+      { key: 'export', label: '导出…', icon: 'download', children: [
+        { key: 'export-md', label: 'Markdown', icon: 'fileText', onSelect: () => void batchExportNotes(notes, 'markdown') },
+        { key: 'export-html', label: 'HTML', icon: 'fileText', onSelect: () => void batchExportNotes(notes, 'html') },
+        { key: 'export-pdf', label: 'PDF', icon: 'fileText', onSelect: () => void batchExportNotes(notes, 'pdf') },
+      ] },
+      { key: 'divider', label: '', divider: true },
+      {
+        key: 'delete',
+        label: '移到回收站',
+        icon: 'trash',
+        danger: true,
+        disabled: manageable.length !== notes.length,
+        onSelect: () => void batchTrashNotes(notes),
+      },
+    ];
+  };
+
   const syncViewModeButton = (): void => {
     const compact = noteList.getViewMode() === 'list';
     viewModeButton.setAttribute('aria-label', compact ? '切换为摘要列表' : '切换为紧凑列表');
@@ -863,6 +932,151 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
         return;
       }
       toast('未找到该共享笔记，可能已被删除或收回授权', 'error');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  /** 多选笔记批量移入回收站 */
+  const batchTrashNotes = async (notes: Note[]): Promise<void> => {
+    openConfirm({
+      title: '移到回收站',
+      message: `确定将选中的 ${notes.length} 篇笔记移入回收站吗？`,
+      confirmText: '移到回收站',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          if (activeEditor && !(await activeEditor.destroy())) {
+            toast('请先处理当前笔记的保存状态', 'error');
+            return;
+          }
+          try {
+            for (const note of notes) await noteTrash(note.pid);
+            activeEditor = null;
+            activeNotePid = null;
+            noteList.clearSelection();
+            renderEditorPlaceholder();
+            await Promise.all([loadNotes(), refreshTree()]);
+            toast(`已将 ${notes.length} 篇笔记移入回收站`, 'success');
+          } catch (err) {
+            showError(err);
+          }
+        })();
+      },
+    });
+  };
+
+  /** 多选笔记批量移动到目标笔记本 */
+  const batchMoveNotes = async (notes: Note[], targetPid: string): Promise<void> => {
+    try {
+      if (activeEditor && !(await activeEditor.destroy())) {
+        toast('请先处理当前笔记的保存状态', 'error');
+        return;
+      }
+      for (const note of notes) await noteMove(note.pid, targetPid);
+      activeEditor = null;
+      activeNotePid = null;
+      noteList.clearSelection();
+      await Promise.all([loadNotes(), refreshTree(targetPid)]);
+      toast(`已移动 ${notes.length} 篇笔记`, 'success');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  /** 多选笔记批量复制到目标笔记本 */
+  const batchCopyNotes = async (notes: Note[], targetPid: string): Promise<void> => {
+    try {
+      for (const note of notes) {
+        const source = await noteContentGet(note.pid);
+        const created = await noteCreate(targetPid, source.content_type);
+        await noteSaveContent({
+          pid: created.pid,
+          baseVersion: created.version,
+          title: `${source.title.trim() || '无标题'} 副本`,
+          content: source.content,
+          contentType: source.content_type,
+        });
+        if (note.tag_pids.length > 0) await noteSetTags(created.pid, note.tag_pids);
+      }
+      noteList.clearSelection();
+      await Promise.all([loadNotes(), refreshTree()]);
+      toast(`已复制 ${notes.length} 篇笔记`, 'success');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  /** 多选笔记批量重命名：逐条打开重命名对话框 */
+  const batchRenameNotes = async (notes: Note[]): Promise<void> => {
+    let renamed = 0;
+    for (const note of notes) {
+      const title = await openTextPrompt({
+        title: '重命名笔记',
+        label: '笔记标题',
+        value: note.title || '',
+        confirmText: '保存',
+      });
+      if (title === null) continue;
+      const next = title.trim();
+      if (!next || next === note.title) continue;
+      try {
+        const source = await noteContentGet(note.pid);
+        await noteSaveContent({
+          pid: note.pid,
+          baseVersion: source.version,
+          title: next,
+          content: source.content,
+          contentType: source.content_type,
+        });
+        renamed += 1;
+      } catch (err) {
+        showError(err);
+      }
+    }
+    noteList.clearSelection();
+    await loadNotes();
+    if (renamed > 0) toast(`已重命名 ${renamed} 篇笔记`, 'success');
+  };
+
+  /** 多选笔记批量导出 */
+  const batchExportNotes = async (notes: Note[], format: ExportFormat): Promise<void> => {
+    try {
+      const started = await exportBatch({
+        notePids: notes.map((note) => note.pid),
+        format,
+      });
+      if (!started) return;
+      if (started.result.kind === 'file') {
+        toast('批量导出已保存', 'success');
+        return;
+      }
+      const task = started.result.task;
+      if (!task) return;
+      toast('PDF 批量导出任务已创建', 'success');
+      let attempts = 0;
+      window.clearInterval(exportPoll);
+      exportPoll = window.setInterval(() => {
+        void (async () => {
+          try {
+            const current = await exportTaskGet(task.task_id);
+            if (current.status === 'completed') {
+              window.clearInterval(exportPoll);
+              await exportTaskDownload(task.task_id, started.destination);
+              toast('PDF 批量导出已保存', 'success');
+            } else if (current.status === 'failed') {
+              window.clearInterval(exportPoll);
+              toast(current.error_msg || 'PDF 导出失败', 'error');
+            } else if (++attempts > 450) {
+              window.clearInterval(exportPoll);
+              toast('导出任务等待超时，请稍后重试', 'error');
+            }
+          } catch (err) {
+            window.clearInterval(exportPoll);
+            showError(err);
+          }
+        })();
+      }, 2000);
     } catch (err) {
       showError(err);
     }
@@ -1376,6 +1590,45 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     return items;
   };
 
+  /**
+   * 批量移动/复制的目标子菜单：排除全部选中笔记本及其所有子孙，
+   * 避免把笔记本移动到自己的子树里。
+   */
+  const notebookTreeSubmenuBatch = (
+    items: Notebook[],
+    onPick: (targetPid?: string) => void,
+  ): MenuItem[] => {
+    const excluded = new Set<string>(items.map((item) => item.pid));
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of notebooks) {
+        if (item.parent_pid && excluded.has(item.parent_pid) && !excluded.has(item.pid)) {
+          excluded.add(item.pid);
+          changed = true;
+        }
+      }
+    }
+    const menu: MenuItem[] = [
+      { key: 'top', label: '顶级', icon: 'arrowRight', onSelect: () => onPick(undefined) },
+    ];
+    const walk = (parentPid: string | null, depth: number): void => {
+      for (const item of notebooks) {
+        if ((item.parent_pid ?? null) !== parentPid) continue;
+        if (item.shared_role !== 'none' || excluded.has(item.pid)) continue;
+        menu.push({
+          key: item.pid,
+          label: `${'　'.repeat(depth)}${item.title}`,
+          icon: 'folder',
+          onSelect: () => onPick(item.pid),
+        });
+        walk(item.pid, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return menu;
+  };
+
   const tree = new NotebookTreeView(treeBody, {
     onSelect: selectNotebook,
     onCreate: createNotebook,
@@ -1414,7 +1667,154 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       { key: 'export-html', label: '导出为 HTML', icon: 'fileText', onSelect: () => void startBatchExport('html', notebook.pid) },
       { key: 'export-pdf', label: '导出为 PDF', icon: 'fileText', onSelect: () => void startBatchExport('pdf', notebook.pid) },
     ],
+    onSelectionChange: (count) => syncLeftSelectionBar(count),
+    onBatchMenu: (items) => buildNotebookBatchMenu(items),
   });
+
+  /** 同步左栏选区操作条：多选模式下常驻，显示已选数量 */
+  const syncLeftSelectionBar = (count: number): void => {
+    leftSelectionText.textContent = `已选 ${count} 项`;
+    leftSelectionBar.hidden = !tree.isMultiSelect();
+  };
+
+  /** 切换左栏多选模式 */
+  const setLeftMultiSelect = (on: boolean): void => {
+    tree.setMultiSelect(on);
+    document.body.classList.toggle('left-multi-select', on);
+    leftMultiSelectButton.setAttribute('aria-pressed', String(on));
+    leftMultiSelectButton.setAttribute('aria-label', on ? '退出多选' : '多选');
+    leftMultiSelectButton.classList.toggle('active', on);
+    syncLeftSelectionBar(tree.isMultiSelect() ? tree.selectedNotebooks().length : 0);
+  };
+  leftMultiSelectButton.addEventListener('click', () => setLeftMultiSelect(!tree.isMultiSelect()));
+  leftClearSelectionButton.addEventListener('click', () => tree.clearSelection());
+
+  /** 多选笔记本的批量操作菜单：与 Web 端批量右键菜单一致 */
+  const buildNotebookBatchMenu = (items: Notebook[]): MenuItem[] => [
+    { key: 'rename', label: '重命名', icon: 'edit', onSelect: () => void batchRenameNotebooks(items) },
+    {
+      key: 'move',
+      label: '移动到…',
+      icon: 'arrowRight',
+      children: notebookTreeSubmenuBatch(items, (targetPid) => void batchMoveNotebooks(items, targetPid)),
+    },
+    {
+      key: 'copy',
+      label: '复制到…',
+      icon: 'copy',
+      children: notebookTreeSubmenuBatch(items, (targetPid) => void batchCopyNotebooks(items, targetPid)),
+    },
+    {
+      key: 'share',
+      label: '分享…',
+      icon: 'share',
+      onSelect: () => void batchShareNotebooks(items),
+    },
+    {
+      key: 'export',
+      label: '批量导出',
+      icon: 'download',
+      children: [
+        { key: 'export-md', label: '导出为 Markdown', icon: 'fileText', onSelect: () => void startBatchExport('markdown', items[0]?.pid) },
+        { key: 'export-html', label: '导出为 HTML', icon: 'fileText', onSelect: () => void startBatchExport('html', items[0]?.pid) },
+        { key: 'export-pdf', label: '导出为 PDF', icon: 'fileText', onSelect: () => void startBatchExport('pdf', items[0]?.pid) },
+      ],
+    },
+    { key: 'divider', label: '', divider: true },
+    { key: 'delete', label: '移到回收站', icon: 'trash', danger: true, onSelect: () => void batchDeleteNotebooks(items) },
+  ];
+
+  /** 批量重命名笔记本：逐条打开重命名对话框 */
+  const batchRenameNotebooks = async (items: Notebook[]): Promise<void> => {
+    let renamed = 0;
+    for (const notebook of items) {
+      const title = await openTextPrompt({
+        title: '重命名笔记本',
+        label: '笔记本名称',
+        value: notebook.title,
+        confirmText: '保存',
+      });
+      if (title === null) continue;
+      const next = title.trim();
+      if (!next || next === notebook.title) continue;
+      try {
+        await notebookRename(notebook.pid, next);
+        renamed += 1;
+      } catch (err) {
+        showError(err);
+      }
+    }
+    tree.clearSelection();
+    await refreshTree();
+    if (renamed > 0) toast(`已重命名 ${renamed} 个笔记本`, 'success');
+  };
+
+  /** 批量移动笔记本到目标位置；targetPid 为空表示移到顶级 */
+  const batchMoveNotebooks = async (items: Notebook[], targetPid?: string): Promise<void> => {
+    try {
+      for (const notebook of items) await notebookMove(notebook.pid, targetPid);
+      tree.clearSelection();
+      await refreshTree();
+      toast(`已移动 ${items.length} 个笔记本`, 'success');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  /** 批量复制笔记本到目标位置；targetPid 为空表示复制到顶级 */
+  const batchCopyNotebooks = async (items: Notebook[], targetPid?: string): Promise<void> => {
+    try {
+      for (const notebook of items) await notebookCopy(notebook.pid, targetPid);
+      tree.clearSelection();
+      await refreshTree();
+      toast(`已复制 ${items.length} 个笔记本`, 'success');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  /** 批量分享笔记本：为每个笔记本生成一个只读分享链接 */
+  const batchShareNotebooks = async (items: Notebook[]): Promise<void> => {
+    let shared = 0;
+    for (const notebook of items) {
+      try {
+        await shareCreate({
+          targetType: 'notebook',
+          targetPid: notebook.pid,
+          shareType: 'link',
+          permission: 'read',
+        });
+        shared += 1;
+      } catch (err) {
+        showError(err);
+        break;
+      }
+    }
+    tree.clearSelection();
+    if (shared > 0) toast(`已为 ${shared} 个笔记本生成分享链接`, 'success');
+  };
+
+  /** 批量删除笔记本 */
+  const batchDeleteNotebooks = async (items: Notebook[]): Promise<void> => {
+    openConfirm({
+      title: '移到回收站',
+      message: `确定将选中的 ${items.length} 个笔记本移入回收站吗？`,
+      confirmText: '移到回收站',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          try {
+            for (const notebook of items) await notebookDelete(notebook.pid);
+            tree.clearSelection();
+            await refreshTree();
+            toast(`已将 ${items.length} 个笔记本移入回收站`, 'success');
+          } catch (err) {
+            showError(err);
+          }
+        })();
+      },
+    });
+  };
   newNotebookButton.addEventListener('click', () => createNotebook(null));
   newNoteButton.addEventListener('click', () => {
     void createNote();
