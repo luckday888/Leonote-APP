@@ -19,6 +19,7 @@ import {
 import type { ClientError } from '../ipc/client';
 import { openModal, type ModalOptions } from './modal';
 import { toast } from './toast';
+import { icon } from './icons';
 import { confirmAdminAction, describeAdminError, validAdminEmail } from './admin-ui';
 
 // 与服务端 fileup 硬黑名单同步用于即时标红；最终剔除和安全防线仍以服务端为准
@@ -44,6 +45,62 @@ const CATEGORY_LABELS: Record<string, string> = {
   media: '音视频',
 };
 
+/**
+ * 分组图标映射：与 Web 端管理后台 groupIcon 保持同一套语义。
+ * 图标名取自 components/icons.ts 的图标集。
+ */
+const GROUP_ICONS: Record<string, string> = {
+  site: 'globe',
+  general: 'settings',
+  auth: 'key',
+  account: 'user',
+  password: 'shield',
+  ratelimit: 'server',
+  upload: 'upload',
+  note: 'fileText',
+  mindmap: 'mindmap',
+  filesecurity: 'lock',
+  trash: 'trash',
+  history: 'history',
+  file: 'file',
+  quota: 'database',
+  sync: 'sync',
+  mail: 'mail',
+  database: 'database',
+  redis: 'database',
+  log: 'history',
+  session: 'history',
+  token: 'key',
+  storage: 'database',
+  share: 'share',
+  image: 'image',
+  server: 'server',
+  security: 'shield',
+};
+
+/** 取分组图标名；未登记的分组回退到通用设置图标。 */
+function groupIcon(group: string): string {
+  if (GROUP_ICONS[group]) return GROUP_ICONS[group];
+  // 形如 mail.smtp 的子分组取前缀
+  const prefix = group.split('.')[0];
+  return GROUP_ICONS[prefix] ?? 'settings';
+}
+
+/**
+ * 设置 Tab 定义：与 Web 端 SETTINGS_TABS / SECURITY_TABS 同一套语义板块。
+ * 客户端的「标签管理」是独立二级导航项，故此处不含标签 Tab。
+ */
+const SETTINGS_TABS: Array<{ id: string; label: string; icon: string; groups: string[] }> = [
+  { id: 'base', label: '基础', icon: 'home', groups: ['site', 'account', 'upload', 'quota', 'log'] },
+  { id: 'content', label: '内容', icon: 'fileText', groups: ['note', 'mindmap', 'history', 'sync', 'file', 'trash'] },
+  { id: 'security', label: '安全', icon: 'shield', groups: ['password', 'auth', 'ratelimit', 'filesecurity'] },
+  { id: 'database', label: '数据库', icon: 'database', groups: ['database', 'redis'] },
+  { id: 'mail', label: '通知', icon: 'mail', groups: ['mail'] },
+];
+
+/** 危险分组：涉及不可逆自动清理，单独标红提示。 */
+const DANGER_GROUPS = new Set(['trash', 'file']);
+
 interface SettingControl {
   element: HTMLElement;
   input: HTMLElement;
@@ -56,12 +113,21 @@ let fieldSequence = 0;
 
 export function renderAdminSettings(root: HTMLElement): () => void {
   clear(root);
-  const panel = el('section', { class: 'admin-panel', 'aria-label': '站点设置' });
-  const intro = el('p', { class: 'muted' },
-    '设置按服务端分组展示，保存后立即生效。红色扩展名命中硬黑名单或不受支持，服务端会强制剔除。');
-  const cards = el('div', { class: 'admin-cards' });
+  const panel = el('section', { class: 'admin-panel admin-settings-panel', 'aria-label': '站点设置' });
+
+  const header = el('header', { class: 'admin-settings-header' });
+  const headerText = el('div', { class: 'admin-settings-header-text' });
+  headerText.append(
+    el('h2', {}, '站点设置'),
+    el('p', { class: 'muted' },
+      '设置按语义板块分组，每个分组独立保存并立即生效。'),
+  );
+  header.appendChild(headerText);
+
+  const tabBar = el('div', { class: 'admin-settings-tabs', role: 'tablist', 'aria-label': '站点设置分组' });
+  const panes = el('div', { class: 'admin-settings-panes' });
   const loading = el('div', { class: 'admin-empty' }, '正在读取站点设置…');
-  panel.append(intro, loading, cards);
+  panel.append(header, loading, tabBar, panes);
   root.appendChild(panel);
 
   let settings: AdminSettings = {};
@@ -70,6 +136,8 @@ export function renderAdminSettings(root: HTMLElement): () => void {
   const rejectedByGroup = new Map<string, string[]>();
   /** 附件类型规则库清单；为空时附件类型字段退化为纯文本输入。 */
   let attachmentTypes: AdminAttachmentType[] = [];
+  /** 当前激活的 Tab 标识。 */
+  let activeTab = SETTINGS_TABS[0].id;
 
   function trackedModal(options: ModalOptions): () => void {
     let close: () => void;
@@ -97,15 +165,7 @@ export function renderAdminSettings(root: HTMLElement): () => void {
       }
       if (disposed) return;
       loading.remove();
-      clear(cards);
-      for (const group of schema) {
-        const host = el('div');
-        cards.appendChild(host);
-        renderGroup(host, group);
-      }
-      if (schema.length === 0) {
-        cards.appendChild(el('div', { class: 'admin-empty' }, '服务端尚未提供设置元数据'));
-      }
+      renderTabs(schema);
     } catch (error) {
       if (disposed) return;
       loading.textContent = describeAdminError(error);
@@ -113,13 +173,99 @@ export function renderAdminSettings(root: HTMLElement): () => void {
     }
   }
 
+  /**
+   * 按语义板块渲染 Tab 与面板。
+   *
+   * 服务端新增的分组不在预设板块里时归入「其他」，避免设置项丢失。
+   */
+  function renderTabs(schema: AdminSettingsGroupSchema[]): void {
+    clear(tabBar);
+    clear(panes);
+
+    const byGroup = new Map(schema.map((group) => [group.group, group]));
+    const used = new Set<string>();
+    const tabs = SETTINGS_TABS.map((tab) => {
+      const groups = tab.groups
+        .map((name) => byGroup.get(name))
+        .filter((group): group is AdminSettingsGroupSchema => group !== undefined);
+      groups.forEach((group) => used.add(group.group));
+      return { ...tab, groups };
+    }).filter((tab) => tab.groups.length > 0);
+
+    const rest = schema.filter((group) => !used.has(group.group));
+    if (rest.length > 0) {
+      tabs.push({ id: 'other', label: '其他', icon: 'settings', groups: rest });
+    }
+    if (tabs.length === 0) {
+      panes.appendChild(el('div', { class: 'admin-empty' }, '服务端尚未提供设置元数据'));
+      return;
+    }
+    if (!tabs.some((tab) => tab.id === activeTab)) activeTab = tabs[0].id;
+
+    for (const tab of tabs) {
+      const isActive = tab.id === activeTab;
+      const button = el('button', {
+        class: `admin-settings-tab${isActive ? ' is-active' : ''}`,
+        type: 'button',
+        role: 'tab',
+        'aria-selected': isActive ? 'true' : 'false',
+        'aria-controls': `admin-tab-${tab.id}`,
+      });
+      button.appendChild(icon(tab.icon, 16));
+      button.appendChild(el('span', {}, tab.label));
+      button.addEventListener('click', () => activateTab(tab.id));
+      tabBar.appendChild(button);
+
+      const pane = el('div', {
+        class: 'admin-settings-pane',
+        role: 'tabpanel',
+        id: `admin-tab-${tab.id}`,
+        'aria-labelledby': `admin-tab-${tab.id}`,
+      });
+      pane.hidden = !isActive;
+      for (const group of tab.groups) renderGroup(pane, group);
+      panes.appendChild(pane);
+    }
+  }
+
+  /** 切换 Tab：只显示目标面板，其余隐藏。 */
+  function activateTab(id: string): void {
+    if (disposed) return;
+    activeTab = id;
+    for (const node of Array.from(tabBar.children)) {
+      const button = node as HTMLElement;
+      const on = button.getAttribute('aria-controls') === `admin-tab-${id}`;
+      button.classList.toggle('is-active', on);
+      button.setAttribute('aria-selected', String(on));
+    }
+    for (const node of Array.from(panes.children)) {
+      (node as HTMLElement).hidden = node.id !== `admin-tab-${id}`;
+    }
+  }
+
   function renderGroup(host: HTMLElement, group: AdminSettingsGroupSchema): void {
-    clear(host);
-    const card = el('article', { class: 'admin-card', 'data-group': group.group });
-    const heading = el('div', { class: 'admin-card-head' });
-    heading.appendChild(el('h2', {}, group.title));
-    card.appendChild(heading);
-    const fields = el('div', { class: 'admin-fields' });
+    const danger = DANGER_GROUPS.has(group.group);
+    // 重绘前先移除同组旧块，避免保存后残留重复内容
+    for (const node of Array.from(host.children)) {
+      if (node.getAttribute('data-group') === group.group) node.remove();
+    }
+    const block = el('section', {
+      class: `admin-settings-group${danger ? ' is-danger' : ''}`,
+      'data-group': group.group,
+    });
+
+    const heading = el('div', { class: 'admin-settings-group-head' });
+    const iconBox = el('span', { class: 'admin-settings-group-icon', 'aria-hidden': 'true' });
+    iconBox.appendChild(icon(groupIcon(group.group), 15));
+    heading.appendChild(iconBox);
+    heading.appendChild(el('h3', {}, group.title));
+    if (danger) {
+      const badge = el('span', { class: 'admin-danger-badge' }, '不可逆');
+      heading.appendChild(badge);
+    }
+    block.appendChild(heading);
+
+    const fields = el('div', { class: 'admin-settings-fields' });
     const controls = new Map<string, SettingControl>();
     const generalError = el('p', { class: 'error', role: 'alert' });
     let saveButton: HTMLButtonElement | null = null;
@@ -132,7 +278,7 @@ export function renderAdminSettings(root: HTMLElement): () => void {
       controls.set(field.key, control);
       fields.appendChild(control.element);
     }
-    card.appendChild(fields);
+    block.appendChild(fields);
 
     const rejected = rejectedByGroup.get(group.group) ?? [];
     if (rejected.length > 0) {
@@ -141,17 +287,18 @@ export function renderAdminSettings(root: HTMLElement): () => void {
       for (const extension of rejected) {
         rejectedBox.appendChild(el('span', { class: 'admin-chip is-blocked' }, extension));
       }
-      card.appendChild(rejectedBox);
+      block.appendChild(rejectedBox);
     }
-    card.appendChild(generalError);
-    const footer = el('div', { class: 'admin-card-footer' });
+    block.appendChild(generalError);
+
+    const footer = el('div', { class: 'admin-settings-group-footer' });
     if (group.group === 'mail') {
-      const testButton = el('button', { type: 'button' }, '发送测试邮件');
+      const testButton = el('button', { type: 'button' }, '发送测试邮件…');
       testButton.addEventListener('click', openMailTestDialog);
       footer.appendChild(testButton);
     }
     if (group.group === 'redis') {
-      const testButton = el('button', { type: 'button' }, '测试连接');
+      const testButton = el('button', { type: 'button' }, '测试连接…');
       testButton.addEventListener('click', () => {
         void testRedisConnection(controls, testButton, generalError);
       });
@@ -164,8 +311,8 @@ export function renderAdminSettings(root: HTMLElement): () => void {
       void saveGroup(group, controls, generalError, save, host);
     });
     footer.appendChild(save);
-    card.appendChild(footer);
-    host.appendChild(card);
+    block.appendChild(footer);
+    host.appendChild(block);
   }
 
   async function saveGroup(
@@ -347,12 +494,16 @@ function buildSettingControl(
     input.checked = value === true;
     input.addEventListener('change', onChange);
     const switchLabel = el('label', { class: 'admin-switch', for: id });
-    switchLabel.append(input, el('span', {}, input.checked ? '已启用' : '已关闭'));
+    const track = el('span', { class: 'switch-track', 'aria-hidden': 'true' });
+    const state = el('span', { class: 'admin-switch-state' }, input.checked ? '已启用' : '已关闭');
+    switchLabel.append(input, track, state);
     input.addEventListener('change', () => {
-      const text = switchLabel.querySelector('span');
-      if (text) text.textContent = input.checked ? '已启用' : '已关闭';
+      state.textContent = input.checked ? '已启用' : '已关闭';
+      row.classList.toggle('is-on', input.checked);
     });
-    controlBox.append(switchLabel, error);
+    row.classList.toggle('is-on', input.checked);
+    controlBox.appendChild(switchLabel);
+    controlBox.appendChild(error);
     return {
       element: row,
       input,

@@ -376,14 +376,67 @@ export function createAdminStyles(): HTMLStyleElement {
 .admin-pager-page.is-editing{border-color:var(--c-primary)}
 .admin-pager-edit.is-invalid{color:var(--c-danger)}
 .admin-pager-size{width:auto;min-width:96px;font-size:13px}
-.admin-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:16px;align-items:start;min-width:0}
 .admin-card{padding:20px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg-surface);min-width:0}
-.admin-card-head{display:flex;align-items:center;gap:10px;margin-bottom:16px}.admin-card-head h2{margin:0;font-size:17px;flex:1}
+.admin-card-head{display:flex;align-items:center;gap:10px;margin-bottom:16px}.admin-card-head h2,.admin-card-head h3{margin:0;font-size:17px;flex:1}
+.admin-card-head-text{flex:1;min-width:0}
+.admin-card-meta{margin:2px 0 0;color:var(--text-muted);font-size:12px}
+.admin-card-icon{display:grid;place-items:center;width:32px;height:32px;flex:0 0 auto;border-radius:8px;background:var(--accent-soft);color:var(--accent)}
 .admin-fields{display:flex;flex-direction:column;gap:14px}.admin-field{display:grid;grid-template-columns:minmax(150px,1fr) 2fr;gap:14px;align-items:start}
 .admin-field-label{padding-top:8px;min-width:0;overflow-wrap:anywhere}.admin-field-control{min-width:0}.admin-field-control>input:not([type=checkbox]),.admin-field-control>select{width:100%}
 .admin-field-error{color:var(--c-danger);font-size:12px;min-height:0;margin:4px 0 0}.admin-field-error:empty{display:none}
 .admin-hint{color:var(--text-muted);font-size:12px;margin:5px 0 0}.admin-switch{display:flex;align-items:center;gap:8px;padding-top:6px}
-.admin-card-footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}.admin-check{display:flex!important;flex-direction:row!important;align-items:center;gap:8px}
+.admin-card-footer{display:flex;justify-content:flex-end;gap:8px;margin-top:0}.admin-card-footer button{height:var(--control-h);min-height:var(--control-h);box-sizing:border-box;padding:0 13px}.admin-check{display:flex!important;flex-direction:row!important;align-items:center;gap:8px}
+/* ---- 站点设置页 ----
+ * 风格取 Minimalism & Swiss Style：栅格化布局、清晰排版层次、
+ * 靠边框而非阴影分隔、8px 间距节奏（space-4/5/6）。 */
+.admin-settings-panel{display:flex;flex-direction:column;gap:var(--space-5)}
+.admin-settings-header{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-4)}
+.admin-settings-header-text{min-width:0}
+.admin-settings-header h2{margin:0 0 6px;font-size:22px;letter-spacing:-.02em;font-weight:650}
+.admin-settings-header p{margin:0;max-width:640px}
+/* ---- Tab 栏：与 Web 端管理后台同一套结构 ---- */
+.admin-settings-tabs{display:flex;gap:2px;flex-wrap:wrap;border-bottom:1px solid var(--border);margin-bottom:var(--space-6)}
+.admin-settings-tab{position:relative;display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--text-muted);font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;transition:color var(--motion-fast),border-color var(--motion-fast)}
+.admin-settings-tab:hover{color:var(--text-primary)}
+.admin-settings-tab.is-active{color:var(--accent);font-weight:600;border-bottom-color:var(--accent)}
+.admin-settings-tab svg{flex:0 0 auto}
+.admin-settings-panes{min-width:0}
+.admin-settings-pane[hidden]{display:none}
+/* ---- 分组块：无卡片边框，靠下边框分隔 ---- */
+.admin-settings-group{padding:4px 0 var(--space-6);margin-bottom:var(--space-2);border-bottom:1px solid var(--border)}
+.admin-settings-group:last-child{border-bottom:0}
+.admin-settings-group.is-danger{padding:14px 18px 18px;margin-bottom:var(--space-4);border:1px solid var(--c-danger);border-radius:var(--radius);background:var(--c-danger-weak)}
+.admin-settings-group-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.admin-settings-group-icon{display:grid;place-items:center;width:30px;height:30px;flex:0 0 auto;border-radius:8px;background:var(--accent-soft);color:var(--accent)}
+.admin-settings-group.is-danger .admin-settings-group-icon{background:var(--c-danger-weak);color:var(--c-danger)}
+.admin-settings-group-head h3{margin:0;font-size:15.5px;font-weight:600;color:var(--text-primary)}
+.admin-danger-badge{display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-size:12px;font-weight:600;color:var(--c-danger)}
+/* ---- 字段行：标签固定 240px 在左，控件在右 ---- */
+.admin-settings-fields{display:flex;flex-direction:column}
+.admin-settings-fields .admin-field{display:flex;align-items:flex-start;gap:var(--space-4);padding:10px 0}
+.admin-settings-fields .admin-field-label{flex:0 0 240px;min-width:0;padding-top:6px;font-size:13.5px;font-weight:500;color:var(--text-primary);overflow-wrap:anywhere}
+.admin-settings-fields .admin-field-control{flex:1 1 auto;min-width:0}
+.admin-settings-fields .admin-field-control>input:not([type=checkbox]),.admin-settings-fields .admin-field-control>select{width:100%;height:var(--control-h)}
+.admin-settings-fields .admin-field-error{margin:4px 0 0}
+.admin-settings-group-footer{display:flex;align-items:center;gap:8px;margin-top:var(--space-4)}
+.admin-settings-group-footer button{height:var(--control-h);min-height:var(--control-h);box-sizing:border-box;padding:0 13px}
+@media(max-width:760px){
+  .admin-settings-fields .admin-field{flex-direction:column;gap:6px}
+  .admin-settings-fields .admin-field-label{flex:1 1 auto;padding-top:0}
+}
+/* 开关：透明原生勾选框覆盖整个开关区域，轨道 + 状态文字负责视觉表达 */
+.admin-switch{display:inline-flex;align-items:center;gap:10px;padding-top:0;cursor:pointer;width:auto;position:relative}
+.admin-switch input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;z-index:1}
+.admin-switch .switch-track{flex:0 0 auto;position:relative}
+.admin-switch .switch-track::after{content:"";display:block;width:18px;height:18px;margin:2px;border-radius:50%;background:var(--bg-surface);box-shadow:var(--shadow-sm);transition:transform var(--motion-base) var(--ease-out)}
+.admin-switch input:checked+.switch-track{background:var(--accent)}
+.admin-switch input:checked+.switch-track::after{transform:translateX(16px)}
+.admin-switch input:focus-visible+.switch-track{outline:2px solid var(--focus-ring);outline-offset:2px}
+.admin-switch-state{font-size:13px;color:var(--text-secondary)}
+.admin-field.is-on .admin-switch-state{color:var(--accent);font-weight:600}
+/* 分组级错误框：无内容时不占位，避免在 gap 布局里留下空行 */
+.admin-settings-group .error{margin:0;min-height:0}
+.admin-settings-group .error:empty{display:none}
 .admin-dialog-form{display:flex;flex-direction:column;gap:12px}.admin-dialog-form input,.admin-dialog-form select{width:100%}
 .admin-dialog-form .error{margin:0}.admin-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
 .admin-danger-note{padding:10px;border:1px solid var(--c-danger);border-radius:var(--radius-sm);color:var(--c-danger);background:var(--c-danger-weak)}
@@ -392,7 +445,7 @@ export function createAdminStyles(): HTMLStyleElement {
 .admin-chip button{border:0;padding:0;background:transparent;font-size:12px}.admin-chip.is-blocked{background:var(--c-danger-weak);color:var(--c-danger);border:1px solid var(--c-danger)}
 .admin-extension-control{display:flex;flex-direction:column;gap:10px}.admin-type-picker{border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;background:var(--bg-subtle)}
 .admin-type-group+.admin-type-group{margin-top:10px}.admin-type-group-title{font-size:12px;color:var(--text-muted);margin-bottom:6px}
-.admin-type-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr));gap:4px}
+.admin-type-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px}
 .admin-type-item{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;min-width:0}
 .admin-type-ext{font-family:var(--font-mono,monospace);font-size:12px;flex:0 0 auto}.admin-type-label{color:var(--text-muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .admin-rejected{margin-top:8px;color:var(--c-danger);font-size:12px}.admin-rejected .admin-chip{margin:3px}
