@@ -4,6 +4,7 @@
 
 import { el } from '../core/dom';
 import { icon } from './icons';
+import { markMenuClosed, markMenuOpened } from './menu-open-state';
 
 /** 菜单项 */
 export interface MenuItem {
@@ -32,27 +33,31 @@ export interface Dropdown {
 
 /** 绑定一个触发按钮：点击弹出菜单，点击外部/Esc 关闭 */
 export function attachDropdown(trigger: HTMLElement, items: () => MenuItem[]): Dropdown {
+  let root: HTMLElement | null = null;
   let menu: HTMLElement | null = null;
   let submenus: HTMLElement[] = [];
 
   function close(): void {
-    if (menu) {
-      menu.remove();
-      menu = null;
-    }
+    if (!root) return;
+    root.remove();
+    root = null;
+    menu = null;
     for (const sub of submenus) sub.remove();
     submenus = [];
     document.removeEventListener('mousedown', onDocMousedown, true);
     document.removeEventListener('keydown', onKeydown, true);
+    markMenuClosed();
   }
 
   function open(): void {
     close();
+    root = el('div', { class: 'dropdown is-open dropdown-context-root' });
     menu = el('div', { class: 'dropdown-menu', role: 'menu' });
-    renderLevel(menu, items(), 0);
+    root.appendChild(menu);
+    renderLevel(menu, items());
     // 优先在触发按钮下方展开；空间不足时向上翻转，并限制在视口内。
     const rect = trigger.getBoundingClientRect();
-    document.body.appendChild(menu);
+    document.body.appendChild(root);
     const menuWidth = menu.offsetWidth;
     const menuHeight = menu.offsetHeight;
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
@@ -62,6 +67,8 @@ export function attachDropdown(trigger: HTMLElement, items: () => MenuItem[]): D
       : Math.max(8, rect.top - menuHeight - 4);
     menu.style.left = `${left}px`;
     menu.style.top = `${top}px`;
+    // 菜单展开期间隐藏底层滚动容器的滚动条，避免滚动条穿透菜单形成双滚动条
+    markMenuOpened();
     document.addEventListener('mousedown', onDocMousedown, true);
     document.addEventListener('keydown', onKeydown, true);
   }
@@ -70,7 +77,7 @@ export function attachDropdown(trigger: HTMLElement, items: () => MenuItem[]): D
    * 渲染一层菜单。父项带 children 时，hover/focus 展开子菜单；
    * 子菜单位于父项右侧，越出视口右缘时翻转到左侧。
    */
-  function renderLevel(container: HTMLElement, levelItems: MenuItem[], depth: number): void {
+  function renderLevel(container: HTMLElement, levelItems: MenuItem[]): void {
     for (const item of levelItems) {
       if (item.divider) {
         container.appendChild(el('div', { class: 'dropdown-divider' }));
@@ -92,26 +99,21 @@ export function attachDropdown(trigger: HTMLElement, items: () => MenuItem[]): D
       if (item.disabled) button.setAttribute('disabled', 'true');
 
       if (children.length) {
-        const submenu = el('div', { class: 'dropdown-menu dropdown-submenu', role: 'menu' });
-        let openSub: HTMLElement | null = null;
+        // 子菜单只渲染一次并常驻浮层内，反复展开收起复用同一节点，
+        // 避免二次弹出时内容重复或节点已被移除而无法显示。
+        const submenu = el('div', { class: 'dropdown-menu dropdown-submenu', role: 'menu', hidden: 'true' });
+        root!.appendChild(submenu);
+        submenus.push(submenu);
+        renderLevel(submenu, children);
 
         const closeSub = (): void => {
-          if (openSub) {
-            openSub.hidden = true;
-            openSub.remove();
-            const index = submenus.indexOf(openSub);
-            if (index >= 0) submenus.splice(index, 1);
-            openSub = null;
-          }
+          if (submenu.hidden) return;
+          submenu.hidden = true;
           button.setAttribute('aria-expanded', 'false');
         };
 
         const showSub = (): void => {
-          if (openSub) return;
-          renderLevel(submenu, children, depth + 1);
-          document.body.appendChild(submenu);
-          submenus.push(submenu);
-          openSub = submenu;
+          submenu.hidden = false;
           button.setAttribute('aria-expanded', 'true');
           const anchor = button.getBoundingClientRect();
           const width = submenu.offsetWidth;
@@ -131,7 +133,7 @@ export function attachDropdown(trigger: HTMLElement, items: () => MenuItem[]): D
         button.addEventListener('mouseleave', (event) => {
           // 指针仍留在子菜单内时不收起
           const to = event.relatedTarget as Node | null;
-          if (to && openSub?.contains(to)) return;
+          if (to && submenu.contains(to)) return;
           closeSub();
         });
       }
@@ -147,10 +149,7 @@ export function attachDropdown(trigger: HTMLElement, items: () => MenuItem[]): D
 
   function onDocMousedown(e: MouseEvent): void {
     const target = e.target as Node;
-    if (menu && !menu.contains(target) && target !== trigger) {
-      const inSubmenu = submenus.some((sub) => sub.contains(target));
-      if (!inSubmenu) close();
-    }
+    if (root && !root.contains(target) && target !== trigger) close();
   }
 
   function onKeydown(e: KeyboardEvent): void {

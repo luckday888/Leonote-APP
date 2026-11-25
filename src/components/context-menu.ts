@@ -3,6 +3,7 @@
 
 import { el } from '../core/dom';
 import { icon } from './icons';
+import { markMenuClosed, markMenuOpened } from './menu-open-state';
 import type { MenuItem } from './dropdown';
 
 /** 右键菜单锚点：鼠标事件（有坐标）或 DOM 元素（贴其左下角） */
@@ -26,12 +27,12 @@ export function openContextMenu(target: ContextMenuTarget, items: MenuItem[]): (
     root.remove();
     for (const sub of submenus) sub.remove();
     submenus.length = 0;
+    markMenuClosed();
   }
 
   function onDocMousedown(event: MouseEvent): void {
     const node = event.target as Node;
     if (root.contains(node)) return;
-    if (submenus.some((sub) => sub.contains(node))) return;
     close();
   }
 
@@ -62,26 +63,21 @@ export function openContextMenu(target: ContextMenuTarget, items: MenuItem[]): (
       if (item.disabled) button.setAttribute('disabled', 'true');
 
       if (children.length) {
-        const submenu = el('div', { class: 'dropdown-menu dropdown-submenu', role: 'menu' });
-        let openSub: HTMLElement | null = null;
+        // 子菜单只渲染一次并常驻根浮层内，反复展开收起复用同一节点，
+        // 避免二次弹出时内容重复或节点已被移除而无法显示。
+        const submenu = el('div', { class: 'dropdown-menu dropdown-submenu', role: 'menu', hidden: 'true' });
+        root.appendChild(submenu);
+        submenus.push(submenu);
+        renderLevel(submenu, children);
 
         const closeSub = (): void => {
-          if (openSub) {
-            openSub.hidden = true;
-            openSub.remove();
-            const index = submenus.indexOf(openSub);
-            if (index >= 0) submenus.splice(index, 1);
-            openSub = null;
-          }
+          if (submenu.hidden) return;
+          submenu.hidden = true;
           button.setAttribute('aria-expanded', 'false');
         };
 
         const showSub = (): void => {
-          if (openSub) return;
-          renderLevel(submenu, children);
-          document.body.appendChild(submenu);
-          submenus.push(submenu);
-          openSub = submenu;
+          submenu.hidden = false;
           button.setAttribute('aria-expanded', 'true');
           const anchor = button.getBoundingClientRect();
           const width = submenu.offsetWidth;
@@ -102,7 +98,7 @@ export function openContextMenu(target: ContextMenuTarget, items: MenuItem[]): (
         button.addEventListener('focus', showSub);
         button.addEventListener('mouseleave', (event) => {
           const to = event.relatedTarget as Node | null;
-          if (to && openSub?.contains(to)) return;
+          if (to && submenu.contains(to)) return;
           closeSub();
         });
       }
@@ -144,6 +140,8 @@ export function openContextMenu(target: ContextMenuTarget, items: MenuItem[]): (
 
   menu.style.left = `${x}px`;
   menu.style.top = `${y}px`;
+  // 菜单展开期间隐藏底层滚动容器的滚动条，避免滚动条穿透菜单形成双滚动条
+  markMenuOpened();
   document.addEventListener('mousedown', onDocMousedown, true);
   document.addEventListener('keydown', onKeydown, true);
   return close;
