@@ -34,14 +34,6 @@ import {
   type ExportFormat,
 } from '../ipc/export';
 import {
-  trashList,
-  trashRestore,
-  trashPurge,
-  trashEmpty,
-  type TrashItem,
-  type TrashKind,
-} from '../ipc/trash';
-import {
   notesList,
   noteCreate,
   noteContentGet,
@@ -165,15 +157,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     ariaLabel: '拖动调整笔记本与标签区域高度',
   });
 
-  // 回收站入口移到最左侧模块栏「管理」下方
-  const trashRailEntry = el('button', {
-    class: 'rail-link',
-    type: 'button',
-    title: '回收站',
-  });
-  trashRailEntry.appendChild(icon('trash', 20));
-  trashRailEntry.appendChild(el('span', {}, '回收站'));
-
   const shell = createAppShell({
     active: 'notes',
     title: '笔记',
@@ -193,7 +176,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       ...sharedUserMenuItems(),
       { key: 'desktop', label: '桌面设置与更新', onSelect: () => void openDesktopSettings().catch(showError) },
     ],
-    railExtraItems: [trashRailEntry],
   });
 
   const main = shell.main;
@@ -261,8 +243,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   let tags: Tag[] = [];
   let selectedPid: string | null = null;
   let selectedTagPid: string | null = null;
-  let trashMode = false;
-  let trashKind: TrashKind | undefined;
   let searchQuery = '';
   let searchScope: SearchScope = 'all';
   let exportPoll: number | undefined;
@@ -454,13 +434,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   page.addEventListener('keydown', handleWritingShortcut);
   applyWritingMode(storageGet('leonote.writing.mode') === '1');
 
-  function exitTrashMode(): void {
-    trashMode = false;
-    newNoteButton.disabled = false;
-    sortButton.disabled = false;
-    trashRailEntry.classList.remove('is-active');
-  }
-
   function clearSearchMode(): void {
     searchQuery = '';
     search.value = '';
@@ -471,10 +444,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   }
 
   const updateListTitle = (): void => {
-    if (trashMode) {
-      listTitle.textContent = '回收站';
-      return;
-    }
     const selected = notebooks.find((item) => item.pid === selectedPid);
     const tag = tags.find((item) => item.pid === selectedTagPid);
     listTitle.textContent = tag ? `# ${tag.name}` : (selected?.title ?? WORKSPACE_TEXT.allNotes);
@@ -486,7 +455,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
 
   const switchNotebook = async (pid: string | null): Promise<void> => {
     // 回收站也使用 null 作为树选中值，但不能因此拦截“全部笔记”的退出操作。
-    if (!trashMode && pid === selectedPid) return;
+    if (pid === selectedPid) return;
     editorSequence += 1;
     if (activeEditor) {
       const destroyed = await activeEditor.destroy();
@@ -501,7 +470,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     }
     selectedPid = pid;
     selectedTagPid = null;
-    exitTrashMode();
     clearSearchMode();
     renderTags();
     tree.setSelected(pid);
@@ -518,7 +486,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       if (preferredPid !== undefined) {
         selectedPid = preferredPid;
         selectedTagPid = null;
-        exitTrashMode();
         clearSearchMode();
         renderTags();
       }
@@ -532,148 +499,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     } catch (err) {
       showError(err);
     }
-  };
-
-  const openTrash = async (): Promise<void> => {
-    if (activeEditor && !(await activeEditor.destroy())) {
-      toast('请先处理当前笔记的保存状态', 'error');
-      return;
-    }
-    activeEditor = null;
-    activeNotePid = null;
-    selectedPid = null;
-    selectedTagPid = null;
-    trashMode = true;
-    clearSearchMode();
-    listSequence += 1;
-    tree.setSelected(null);
-    renderTags();
-    renderEditorPlaceholder();
-    newNoteButton.disabled = true;
-    sortButton.disabled = true;
-    trashRailEntry.classList.add('is-active');
-    listTitle.textContent = '回收站';
-    await renderTrashList();
-  };
-
-  const renderTrashList = async (): Promise<void> => {
-    noteList.reset([], false);
-    clear(listBody);
-    const controls = el('div', { class: 'trash-controls' });
-    const filter = el('select', { class: 'select', 'aria-label': '回收站类型' });
-    const options: Array<[string, string]> = [
-      ['', '全部类型'],
-      ['note', '笔记'],
-      ['notebook', '笔记本'],
-    ];
-    for (const [value, label] of options) {
-      const option = el('option', { value }, label);
-      option.selected = (trashKind ?? '') === value;
-      filter.appendChild(option);
-    }
-    filter.addEventListener('change', () => {
-      trashKind = (filter.value || undefined) as TrashKind | undefined;
-      void renderTrashList();
-    });
-    const emptyButton = el('button', { class: 'danger-outline' }, '清空回收站');
-    emptyButton.addEventListener('click', () => emptyTrash());
-    controls.append(filter, emptyButton);
-    listBody.appendChild(controls);
-    const content = el('div', { class: 'trash-list' }, '加载中…');
-    listBody.appendChild(content);
-    try {
-      const items = await trashList(trashKind);
-      clear(content);
-      if (items.length === 0) {
-        content.appendChild(el('div', { class: 'note-list-empty' }, '回收站为空'));
-        emptyButton.disabled = true;
-        return;
-      }
-      for (const item of items) content.appendChild(renderTrashItem(item));
-    } catch (err) {
-      clear(content);
-      content.appendChild(el('div', { class: 'empty-hint' }, '回收站加载失败'));
-      showError(err);
-    }
-  };
-
-  const renderTrashItem = (item: TrashItem): HTMLElement => {
-    const card = el('article', { class: 'trash-card' });
-    const days = Math.max(0, Math.ceil((Date.parse(item.expires_at) - Date.now()) / 86400000));
-    const info = el('div', { class: 'trash-info' });
-    info.append(
-      el('strong', {}, item.title || '无标题'),
-      el('p', {}, `${trashTypeLabel(item.type)} · 剩余 ${days} 天`),
-    );
-    const actions = el('div', { class: 'trash-actions' });
-    const restore = el('button', {}, '还原');
-    restore.addEventListener('click', () => restoreTrashItem(item));
-    const purge = el('button', { class: 'danger-outline' }, '彻底删除');
-    purge.addEventListener('click', () => {
-      openConfirm({
-        title: '彻底删除',
-        message: `“${item.title || '无标题'}”将被永久删除，无法恢复。`,
-        confirmText: '彻底删除',
-        danger: true,
-        onConfirm: () => {
-          void (async () => {
-            try {
-              await trashPurge(item.type, item.pid);
-              await renderTrashList();
-              await refreshTree();
-              toast('对象已彻底删除', 'success');
-            } catch (err) {
-              showError(err);
-            }
-          })();
-        },
-      });
-    });
-    actions.append(restore, purge);
-    card.append(info, actions);
-    return card;
-  };
-
-  const restoreTrashItem = (item: TrashItem, targetNotebookPid?: string): void => {
-    void (async () => {
-      try {
-        await trashRestore(item.type, item.pid, targetNotebookPid);
-        await renderTrashList();
-        await refreshTree();
-        toast('对象已还原', 'success');
-      } catch (err) {
-        const clientError = err as ClientError;
-        if (item.type === 'note' && clientError.fields && 'target_notebook_pid' in clientError.fields) {
-          openTargetNotebookDialog(item.title || '无标题', notebooks.filter((nb) => nb.shared_role === 'none'), (pid) => {
-            restoreTrashItem(item, pid);
-          });
-        } else {
-          showError(err);
-        }
-      }
-    })();
-  };
-
-  const emptyTrash = (): void => {
-    openConfirm({
-      title: '清空回收站',
-      message: '回收站内可删除的对象将被永久清除，此操作无法撤销。非空笔记本可能按服务端规则跳过。',
-      confirmText: '清空回收站',
-      danger: true,
-      onConfirm: () => {
-        void (async () => {
-          try {
-            const result = await trashEmpty();
-            await renderTrashList();
-            await refreshTree();
-            const skipped = result.notebooks_skipped > 0 ? `，跳过 ${result.notebooks_skipped} 个非空笔记本` : '';
-            toast(`回收站已清空${skipped}`, 'success');
-          } catch (err) {
-            showError(err);
-          }
-        })();
-      },
-    });
   };
 
   function renderTags(): void {
@@ -721,7 +546,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     }
     activeEditor = null;
     activeNotePid = null;
-    exitTrashMode();
     clearSearchMode();
     selectedPid = null;
     selectedTagPid = pid;
@@ -823,7 +647,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       toast('请先选择要搜索的标签', 'error');
       return;
     }
-    trashMode = false;
     searchQuery = query;
     searchScopeSelect.hidden = false;
     sortButton.disabled = true;
@@ -855,7 +678,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   };
 
   const loadNotes = async (): Promise<void> => {
-    if (trashMode) return;
     if (searchQuery) {
       await loadSearchResults();
       return;
@@ -1565,9 +1387,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     ],
   });
   newNotebookButton.addEventListener('click', () => createNotebook(null));
-  trashRailEntry.addEventListener('click', () => {
-    void openTrash();
-  });
   newNoteButton.addEventListener('click', () => {
     void createNote();
   });
@@ -2012,18 +1831,6 @@ function toSearchNote(result: SearchResult): Note {
     updated_at: result.updated_at,
     search_snippet: result.snippet,
   };
-}
-
-function trashTypeLabel(kind: TrashKind): string {
-  const labels: Record<TrashKind, string> = {
-    note: '笔记',
-    notebook: '笔记本',
-    todo: 'Todo',
-    folder: 'Todo 文件夹',
-    mindmap: '思维导图',
-    mindmap_folder: '导图文件夹',
-  };
-  return labels[kind];
 }
 
 async function searchWithOfflineFallback(

@@ -9,7 +9,7 @@ import { toast } from './toast';
 import { logout } from '../ipc/auth';
 import { attachPaneResizer, type PaneResizer } from './pane-resizer';
 
-export type ModuleId = 'notes' | 'todos' | 'mindmaps' | 'import' | 'admin' | 'preferences' | 'account';
+export type ModuleId = 'notes' | 'todos' | 'mindmaps' | 'import' | 'admin' | 'trash' | 'preferences' | 'account';
 
 export interface ModuleEntry {
   id: ModuleId;
@@ -31,6 +31,14 @@ export const PRIMARY_MODULES: ModuleEntry[] = [
   { id: 'import', label: '导入', path: '/import', icon: 'import' },
   { id: 'admin', label: '管理', path: '/admin', icon: 'shield' },
 ];
+
+/** 回收站为全局公用模块，固定挂在「管理」下方 */
+export const TRASH_MODULE: ModuleEntry = {
+  id: 'trash',
+  label: '回收站',
+  path: '/trash',
+  icon: 'trash',
+};
 
 export interface AppShellOptions {
   /** 当前激活的一级模块 */
@@ -90,6 +98,8 @@ function buildRail(options: AppShellOptions): HTMLElement {
     if (module.id === 'admin' && !isAdmin) continue;
     nav.appendChild(buildRailLink(module, options));
   }
+  // 回收站是全局公用模块，固定挂在「管理」下方
+  nav.appendChild(buildRailLink(TRASH_MODULE, options));
   for (const extra of options.railExtraItems ?? []) {
     nav.appendChild(extra);
   }

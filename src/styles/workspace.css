@@ -725,6 +725,16 @@
 }
 
 /* ---- 回收站 ---- */
+.trash-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+  gap: var(--space-2);
+}
+
 .trash-controls {
   display: flex;
   align-items: center;

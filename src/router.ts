@@ -11,6 +11,7 @@ import { renderMindmaps } from './views/mindmaps';
 import { renderAdmin } from './views/admin';
 import { renderShareView } from './views/share-view';
 import { renderImport } from './views/import';
+import { renderTrash } from './views/trash';
 import { renderDesktop } from './views/desktop';
 import { notebookTree } from './ipc/notebooks';
 import { desktopOpenShare } from './ipc/desktop';
@@ -218,6 +219,15 @@ export function initRouter(session: SessionInfo): void {
   const showDesktopError = (error: unknown): void => {
     toast(errorText(error as ClientError), 'error');
   };
+
+  register('/trash', () => {
+    if (!currentSession.logged_in) {
+      renderLogin(root, currentSession);
+      return;
+    }
+    return renderTrash(root, { onError: showDesktopError });
+  });
+
   const openNewNote = (): void => {
     if (!currentSession.logged_in) {
       toast('请先登录后再新建笔记', 'error');
