@@ -1,5 +1,5 @@
 // 应用外壳：72px 一级模块栏 + 60px 顶栏 + 可选二级导航
-// 一级模块固定为 笔记 / Todo / 思维导图 / 导入 / 管理后台，偏好与账号置于底部
+// 一级模块固定为 笔记 / Todo / 思维导图 / 分享 / 管理后台，偏好与账号置于底部
 
 import { el } from '../core/dom';
 import { icon } from './icons';
@@ -9,7 +9,7 @@ import { toast } from './toast';
 import { logout } from '../ipc/auth';
 import { attachPaneResizer, type PaneResizer } from './pane-resizer';
 
-export type ModuleId = 'notes' | 'todos' | 'mindmaps' | 'import' | 'admin' | 'trash' | 'preferences' | 'account';
+export type ModuleId = 'notes' | 'todos' | 'mindmaps' | 'import' | 'shared' | 'admin' | 'trash' | 'preferences' | 'account';
 
 export interface ModuleEntry {
   id: ModuleId;
@@ -28,7 +28,7 @@ export const PRIMARY_MODULES: ModuleEntry[] = [
   { id: 'notes', label: '笔记', path: '/', icon: 'notes' },
   { id: 'mindmaps', label: '导图', path: '/mindmaps', icon: 'mindmap' },
   { id: 'todos', label: 'Todo', path: '/todos', icon: 'todo' },
-  { id: 'import', label: '导入', path: '/import', icon: 'import' },
+  { id: 'shared', label: '分享', path: '/shared', icon: 'users' },
   { id: 'admin', label: '管理', path: '/admin', icon: 'shield' },
 ];
 

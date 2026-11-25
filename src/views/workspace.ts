@@ -839,6 +839,35 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     }
   };
 
+  /**
+   * 打开共享给我的笔记：先在共享笔记本中定位该笔记，再切到对应笔记本并打开。
+   * 共享笔记只暴露 pid，元信息需要从笔记本列表中反查。
+   */
+  const openSharedNote = async (pid: string): Promise<void> => {
+    try {
+      const result = await notebookTree();
+      notebooks = result.notebooks;
+      tree.setNotebooks(notebooks);
+      const shared = notebooks.filter((item) => item.shared_role !== 'none');
+      for (const notebook of shared) {
+        const list = await notesList({
+          notebookPid: notebook.pid,
+          limit: 100,
+          sort: notesSort,
+          includeSub: true,
+        });
+        const note = list.notes.find((item) => item.pid === pid);
+        if (!note) continue;
+        await switchNotebook(notebook.pid);
+        await openNote(note);
+        return;
+      }
+      toast('未找到该共享笔记，可能已被删除或收回授权', 'error');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
   const startBatchExport = async (format: ExportFormat, notebookPid?: string): Promise<void> => {
     const targetPid = notebookPid ?? selectedPid;
     if (!targetPid) {
@@ -1515,6 +1544,13 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     unregisterWorkspaceActions = registerWorkspaceDesktopActions({
       createNote: () => {
         void createNote();
+      },
+      openNote: (pid) => {
+        void openSharedNote(pid);
+      },
+      openNotebook: (pid) => {
+        navigate('/');
+        void switchNotebook(pid);
       },
     });
   });

@@ -11,6 +11,7 @@ import { renderMindmaps } from './views/mindmaps';
 import { renderAdmin } from './views/admin';
 import { renderShareView } from './views/share-view';
 import { renderImport } from './views/import';
+import { renderShared } from './views/shared';
 import { renderTrash } from './views/trash';
 import { renderDesktop } from './views/desktop';
 import { notebookTree } from './ipc/notebooks';
@@ -219,6 +220,14 @@ export function initRouter(session: SessionInfo): void {
   const showDesktopError = (error: unknown): void => {
     toast(errorText(error as ClientError), 'error');
   };
+
+  register('/shared', () => {
+    if (!currentSession.logged_in) {
+      renderLogin(root, currentSession);
+      return;
+    }
+    return renderShared(root, { onError: showDesktopError });
+  });
 
   register('/trash', () => {
     if (!currentSession.logged_in) {
