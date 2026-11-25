@@ -29,7 +29,7 @@ export function renderAdminSystemLogs(root: HTMLElement): () => void {
   dateLabel.appendChild(date);
 
   const levelLabel = el('label', {}, '级别');
-  const level = el('select', { class: 'form-select form-select-sm' });
+  const level = el('select');
   level.appendChild(el('option', { value: '' }, '全部级别'));
   for (const [value, label] of Object.entries(LEVEL_LABELS)) {
     level.appendChild(el('option', { value }, label));
