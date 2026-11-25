@@ -542,3 +542,655 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================
+ * 账号与安全 — Tab 页形式
+ * ============================================================ */
+
+/* Tab 栏（与站点设置风格一致） */
+.settings-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 24px;
+}
+
+.settings-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 18px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: color .15s ease, border-color .15s ease;
+  margin-bottom: -1px;
+}
+
+.settings-tab:hover {
+  color: var(--text-primary);
+}
+
+.settings-tab.on {
+  color: var(--accent);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+/* Tab 面板 */
+.tab-pane {
+  display: none;
+}
+
+.tab-pane.on {
+  display: block;
+}
+
+/* 资料卡片 */
+.profile-card {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  margin-bottom: 24px;
+}
+
+.profile-avatar-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.profile-avatar {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  display: grid;
+  place-items: center;
+  font-size: 32px;
+  font-weight: 700;
+  overflow: hidden;
+}
+
+.profile-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.profile-avatar-edit {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--on-primary);
+  border: 2px solid var(--bg-surface);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+
+.profile-avatar-edit:hover {
+  background: var(--primary-hover);
+}
+
+.profile-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.profile-name {
+  font-size: 20px;
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.profile-email {
+  font-size: 14px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.profile-meta {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.profile-quota {
+  flex-shrink: 0;
+  width: 200px;
+  padding-left: 24px;
+  border-left: 1px solid var(--border);
+}
+
+.profile-quota-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.profile-quota-value {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.profile-quota-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.profile-quota-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.profile-quota-pct {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-top: 4px;
+}
+
+/* 邮箱状态条 */
+.email-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+
+.email-banner.ok {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.email-banner.warn {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.email-banner span {
+  flex: 1;
+}
+
+/* 设备列表 */
+.dev-list {
+  display: grid;
+}
+
+.dev-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.dev-row:last-child {
+  border-bottom: 0;
+}
+
+.dev-icon {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.dev-row.cur .dev-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dev-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.dev-name {
+  font-size: 14px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dev-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.dev-ua {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 危险提示 */
+.danger-notice {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 13px;
+  border: 1px solid var(--danger);
+  margin-bottom: 16px;
+}
+
+/* 徽章 */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.badge-green {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.badge-blue {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.badge-gray {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+/* 按钮变体 */
+.btn-d {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: transparent;
+}
+
+.btn-d:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.btn-df {
+  background: var(--danger);
+  color: #fff;
+  border-color: var(--danger);
+}
+
+.btn-df:hover:not(:disabled) {
+  background: var(--danger-hover);
+}
+
+.btn-g {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.btn-g:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+/* 响应式 */
+@media (max-width: 860px) {
+  .settings-tab {
+    padding: 9px 12px;
+    font-size: 13px;
+  }
+
+  .settings-tab span {
+    display: none;
+  }
+
+  .settings-tab svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .profile-card {
+    flex-direction: column;
+  }
+
+  .profile-quota {
+    width: 100%;
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    padding-top: 16px;
+  }
+
+  .adm-field {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .adm-field-label {
+    flex: none;
+    padding-top: 0;
+  }
+}
+
+/* ============================================================
+ * 账号与安全：原型对齐（居中容器、两步换绑、字段行、? 悬浮提示）
+ * ============================================================ */
+.account-page .page-container {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 32px 40px 64px;
+}
+
+.account-page .adm-group {
+  padding: 4px 0 22px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.account-page .adm-group:last-child { border-bottom: 0; }
+.account-page .adm-group.danger {
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-md);
+  padding: 14px 18px 18px;
+  margin-bottom: 16px;
+}
+.account-page .adm-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.account-page .adm-group-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.account-page .adm-group.danger .adm-group-icon {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.account-page .adm-group-head h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+.account-page .adm-fields {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.account-page .adm-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.account-page .adm-field-label {
+  flex: 0 0 160px;
+  min-width: 0;
+  padding-top: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.account-page .adm-field-ctrl {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.account-page .adm-field-ctrl .inp { max-width: 440px; }
+.account-page .frow-inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.account-page .frow-inline .inp { flex: 1; }
+.account-page .inp {
+  width: 100%;
+  height: 38px;
+  min-height: 38px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  font-size: 13.5px;
+  line-height: 20px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.account-page .inp:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.account-page .inp::placeholder { color: var(--text-faint); }
+
+/* 换绑邮箱两步步骤条 */
+.account-page .steps {
+  display: flex;
+  align-items: flex-start;
+  margin-bottom: 20px;
+}
+.account-page .step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+.account-page .step-num {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1.5px solid var(--control-border);
+  color: var(--text-muted);
+  background: var(--bg-surface);
+}
+.account-page .step-title { font-size: 13px; font-weight: 500; color: var(--text-muted); }
+.account-page .step-sub { font-size: 11px; color: var(--text-faint); }
+.account-page .step.active .step-num { background: var(--accent); border-color: var(--accent); color: #fff; }
+.account-page .step.active .step-title { color: var(--accent); font-weight: 600; }
+.account-page .step.done .step-num { background: var(--success); border-color: var(--success); color: #fff; }
+.account-page .step.done .step-title { color: var(--success); font-weight: 600; }
+.account-page .step.pending .step-num { border-color: var(--accent); color: var(--accent); }
+.account-page .step.pending .step-title { color: var(--accent); font-weight: 600; }
+.account-page .step-line {
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+  margin: 13px 12px 0;
+  min-width: 24px;
+}
+.account-page .step-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 16px;
+  background: var(--bg-surface);
+}
+.account-page .step-card.todo {
+  border: 1px dashed var(--accent-border);
+  background: var(--accent-soft);
+}
+.account-page .step-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.account-page .step-card.todo .step-card-head { color: var(--accent); }
+.account-page .step-tag {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+/* label 旁 ? 悬浮提示 */
+.account-page .adm-tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  color: var(--text-faint);
+  cursor: help;
+  vertical-align: middle;
+}
+.account-page .adm-tip-pop {
+  position: absolute;
+  left: 22px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 30;
+  width: 280px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s ease;
+}
+.account-page .adm-tip:hover .adm-tip-pop,
+.account-page .adm-tip:focus-visible .adm-tip-pop { opacity: 1; }
+
+/* 按钮：与原型一致的墨黑主按钮与基础尺寸 */
+.account-page .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background .18s ease, border-color .18s ease, color .18s ease;
+}
+.account-page .btn:hover:not(:disabled) { background: var(--bg-hover); }
+.account-page .btn:disabled { opacity: .5; cursor: not-allowed; }
+.account-page .btn-p {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+.account-page .btn-p:hover:not(:disabled) { background: var(--primary-hover); }
+.account-page .btn-sm { height: 30px; padding: 0 11px; font-size: 12px; }
+.account-page .btn-d {
+  background: transparent;
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.account-page .btn-d:hover:not(:disabled) { background: var(--danger-soft); }
+.account-page .btn-df {
+  background: var(--danger);
+  color: #fff;
+  border-color: var(--danger);
+}
+.account-page .btn-df:hover:not(:disabled) { background: var(--danger-hover); }
+.account-page .btn-g {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+.account-page .btn-g:hover:not(:disabled) { background: var(--bg-hover); }
+
+/* 步骤卡内部字段间距（避免新邮箱与当前密码紧贴） */
+.account-page .step-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.account-page .step-card-head { margin-bottom: 0; }
+
+/* 自定义「选择文件」后的文件名显示 */
+.account-page .file-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 文件选择的输入框外框（保留外框，仅内部文字中文） */
+.account-page .file-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  max-width: 440px;
+  height: 38px;
+  padding: 0 6px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+/* 分组标题右侧角标靠右对齐 */
+.account-page .adm-group-head .badge {
+  margin-left: auto;
+}

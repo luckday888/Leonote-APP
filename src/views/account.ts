@@ -1,4 +1,6 @@
-// 账号设置：资料、邮箱、设备、密码、TOTP 与物理注销
+// 账号设置：资料、邮箱换绑（两步）、密码、双重验证、设备与物理注销
+// UI 与 docs/设计文档/客户端重设计原型/redesign-account.html 一致：
+// 个人资料（资料卡/基本信息/邮箱两步/注销） + 安全（密码/双重验证/设备）
 
 import { clear, el } from '../core/dom';
 import { openConfirm } from '../components/modal';
@@ -39,12 +41,12 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
   let destroyed = false;
   let resendTimer: number | undefined;
   let profile: AccountProfile | null = null;
+  let activeTab = 'profile';
 
   const page = el('div', { class: 'settings-page account-page' });
   const errorBox = el('p', { class: 'error settings-error', role: 'alert' });
-  const content = el('div', { class: 'settings-content' });
 
-  // 二级导航：账号与安全是独立入口，偏好分组保持可达
+  // 二级导航：账号与安全入口 + 偏好分组
   const nav = el('aside', { class: 'app-secondary-nav', 'aria-label': '设置导航' });
   const navPref = el('section', { class: 'nav-section' });
   navPref.appendChild(el('div', { class: 'nav-section-head' }, '个人偏好'));
@@ -76,7 +78,7 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
     userMenuItems: sharedUserMenuItems(),
   });
   const container = el('div', { class: 'page-container' });
-  container.append(errorBox, content);
+  container.append(errorBox);
   shell.main.appendChild(container);
   page.appendChild(shell.element);
   root.appendChild(page);
@@ -93,13 +95,68 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
     if (!destroyed && result.relogin_required) options.onSessionInvalid(result.deleted);
   };
 
-  const profileSection = settingSection('个人资料', '头像、昵称、邮箱和存储用量');
-  const passwordSection = settingSection('登录密码', '修改密码后，所有设备都需要重新登录');
-  const emailSection = settingSection('邮箱管理', '验证邮箱或设置待确认的新邮箱');
-  const totpSection = settingSection('双重验证', '使用验证器动态码保护登录');
-  const deviceSection = settingSection('登录设备', '吊销不再使用的设备或退出全部设备');
-  const dangerSection = settingSection('危险操作', '物理删除账号及其全部数据');
-  content.append(profileSection, emailSection, passwordSection, totpSection, deviceSection, dangerSection);
+  // 页头
+  const heading = el('div', { class: 'page-heading' });
+  const headingText = el('div', { class: 'page-heading-text' });
+  headingText.append(
+    el('h2', {}, '账号与安全'),
+    el('p', {}, '管理你的个人资料、登录保护、有效设备和账号数据'),
+  );
+  heading.appendChild(headingText);
+  heading.appendChild(el('span', { class: 'badge badge-green' }, '账号正常'));
+  container.appendChild(heading);
+
+  // Tab 栏
+  const tabBar = el('div', { class: 'settings-tabs', role: 'tablist' });
+  const tabs = [
+    { id: 'profile', label: '个人资料', icon: 'user' },
+    { id: 'security', label: '安全', icon: 'shield' },
+  ];
+  for (const tab of tabs) {
+    const btn = el('button', {
+      class: `settings-tab${tab.id === activeTab ? ' on' : ''}`,
+      role: 'tab', 'aria-selected': tab.id === activeTab ? 'true' : 'false',
+      'data-tab': tab.id, type: 'button',
+    });
+    btn.appendChild(icon(tab.icon, 16));
+    btn.appendChild(el('span', {}, tab.label));
+    btn.addEventListener('click', () => activateTab(tab.id));
+    tabBar.appendChild(btn);
+  }
+  container.appendChild(tabBar);
+
+  const profilePane = el('div', { class: 'tab-pane on', 'data-pane': 'profile' });
+  const securityPane = el('div', { class: 'tab-pane', 'data-pane': 'security' });
+  container.append(profilePane, securityPane);
+
+  function activateTab(id: string): void {
+    activeTab = id;
+    for (const btn of Array.from(tabBar.children)) {
+      const on = (btn as HTMLElement).getAttribute('data-tab') === id;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-selected', String(on));
+    }
+    profilePane.classList.toggle('on', id === 'profile');
+    securityPane.classList.toggle('on', id === 'security');
+  }
+
+  // ===== 个人资料 Tab =====
+  const profileCard = el('div', { class: 'profile-card' });
+  profilePane.appendChild(profileCard);
+  const basicGroup = settingGroup('基本信息', 'user');
+  profilePane.appendChild(basicGroup.element);
+  const emailGroup = settingGroup('邮箱管理', 'mail');
+  profilePane.appendChild(emailGroup.element);
+  const dangerGroup = settingGroup('永久注销账号', 'alert', true);
+  profilePane.appendChild(dangerGroup.element);
+
+  // ===== 安全 Tab =====
+  const passwordGroup = settingGroup('登录密码', 'lock');
+  securityPane.appendChild(passwordGroup.element);
+  const totpGroup = settingGroup('双重验证', 'shield');
+  securityPane.appendChild(totpGroup.element);
+  const deviceGroup = settingGroup('登录设备', 'monitor');
+  securityPane.appendChild(deviceGroup.element);
 
   async function loadProfile(): Promise<void> {
     try {
@@ -115,120 +172,178 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
 
   function renderProfile(): void {
     if (!profile) return;
-    clear(profileSection.body);
-    const summary = el('div', { class: 'account-profile-summary' });
-    const avatar = el('div', { class: 'account-avatar' });
+    clear(profileCard);
+    clear(basicGroup.body);
+
+    // 资料卡：头像 + 信息 + 存储用量
+    const avatarWrap = el('div', { class: 'profile-avatar-wrap' });
+    const avatar = el('div', { class: 'profile-avatar' });
     if (profile.avatar_url) {
-      const image = el('img', { src: profile.avatar_url, alt: '当前头像' });
-      avatar.appendChild(image);
+      avatar.appendChild(el('img', { src: profile.avatar_url, alt: '当前头像' }));
     } else {
       avatar.textContent = profile.username.trim().charAt(0).toUpperCase() || 'L';
     }
-    const identity = el('div', { class: 'account-identity' });
-    identity.append(
-      el('strong', {}, profile.username),
-      el('span', { class: 'muted' }, profile.email),
-    );
-    summary.append(avatar, identity);
+    avatarWrap.appendChild(avatar);
+    const avatarEdit = el('button', { class: 'profile-avatar-edit', title: '更换头像', type: 'button' });
+    avatarEdit.appendChild(icon('edit', 14));
+    avatarWrap.appendChild(avatarEdit);
 
-    const quota = Math.max(0, profile.storage_quota);
-    const used = Math.max(0, profile.storage_used);
-    const usage = el('div', { class: 'account-usage' });
-    const meter = el('progress', {
-      max: String(Math.max(quota, 1)),
-      value: String(Math.min(used, Math.max(quota, 1))),
-    });
-    usage.append(
-      el('div', { class: 'account-usage-label' },
-        `存储用量 ${formatBytes(used)} / ${quota > 0 ? formatBytes(quota) : '不限'}`),
-      meter,
-    );
+    const info = el('div', { class: 'profile-info' });
+    const nameRow = el('div', { class: 'profile-name' });
+    nameRow.appendChild(document.createTextNode(profile.username));
+    if (profile.is_admin) nameRow.appendChild(el('span', { class: 'badge badge-blue' }, '管理员'));
+    info.appendChild(nameRow);
+    info.appendChild(el('div', { class: 'profile-email' }, profile.email));
+    info.appendChild(el('div', { class: 'profile-meta' }, `邮箱${profile.email_verified ? '已验证' : '未验证'}`));
 
+    const quota = el('div', { class: 'profile-quota' });
+    const pct = profile.storage_quota > 0
+      ? Math.min(100, Math.round((profile.storage_used / profile.storage_quota) * 100)) : 0;
+    quota.append(
+      el('div', { class: 'profile-quota-label' }, '存储用量'),
+      el('div', { class: 'profile-quota-value' },
+        `${formatBytes(profile.storage_used)} / ${profile.storage_quota > 0 ? formatBytes(profile.storage_quota) : '不限'}`),
+      (() => { const bar = el('div', { class: 'profile-quota-bar' }); bar.appendChild(el('span', { style: `width:${pct}%` })); return bar; })(),
+      el('div', { class: 'profile-quota-pct' }, `已使用 ${pct}%`),
+    );
+    profileCard.append(avatarWrap, info, quota);
+
+    // 基本信息：昵称 + 头像
     const nameInput = input('text', '输入昵称', profile.username);
-    const saveName = el('button', { class: 'primary', type: 'button' }, '保存昵称');
+    const saveName = el('button', { class: 'btn btn-p', type: 'button' }, '保存');
     saveName.addEventListener('click', () => void run(saveName, async () => {
       profile = await accountUpdateUsername(nameInput.value);
       renderProfile();
       options.onProfileUpdated(profile);
       toast('昵称已更新', 'success');
     }));
-    const nameForm = inlineForm('昵称', nameInput, saveName);
 
-    const avatarActions = el('div', { class: 'account-avatar-actions' });
-    const file = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp' });
-    const upload = el('button', { type: 'button' }, '上传头像');
-    upload.addEventListener('click', () => {
-      const selected = file.files?.[0];
+    const fileInput = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/gif,image/webp' });
+    fileInput.style.display = 'none';
+    // 原生 file input 按钮是英文，改用中文「选择文件」按钮 + 文件名显示
+    const chooseBtn = el('button', { class: 'btn btn-sm', type: 'button' }, '选择文件');
+    const fileName = el('span', { class: 'file-name' }, '未选择文件');
+    chooseBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      fileName.textContent = fileInput.files?.[0]?.name || '未选择文件';
+    });
+    // 保留文件选择的输入框外框，仅把内部文字中文化
+    const fileField = el('div', { class: 'file-field' });
+    fileField.append(chooseBtn, fileName, fileInput);
+    const uploadBtn = el('button', { class: 'btn', type: 'button' }, '上传');
+    uploadBtn.addEventListener('click', () => {
+      const selected = fileInput.files?.[0];
       if (!selected) {
         toast('请先选择头像图片', 'error');
         return;
       }
-      void run(upload, async () => {
+      void run(uploadBtn, async () => {
         profile = await accountUploadAvatar(selected);
         renderProfile();
         options.onProfileUpdated(profile);
         toast('头像已更新', 'success');
       });
     });
-    const clearAvatar = el('button', { type: 'button' }, '移除头像');
-    clearAvatar.disabled = !profile.avatar_url;
-    clearAvatar.addEventListener('click', () => void run(clearAvatar, async () => {
+    const clearAvatarBtn = el('button', { class: 'btn btn-g', type: 'button' }, '移除');
+    clearAvatarBtn.disabled = !profile.avatar_url;
+    clearAvatarBtn.addEventListener('click', () => void run(clearAvatarBtn, async () => {
       profile = await accountClearAvatar();
       renderProfile();
       options.onProfileUpdated(profile);
     }));
-    avatarActions.append(file, upload, clearAvatar);
-    profileSection.body.append(summary, usage, nameForm, avatarActions);
+    avatarEdit.addEventListener('click', () => fileInput.click());
+
+    basicGroup.body.append(
+      fieldRow('昵称', inline(nameInput, saveName)),
+      fieldRow(withTip('头像', '支持 JPG、PNG、GIF、WebP，建议 200×200 以上'), inline(fileField, uploadBtn, clearAvatarBtn)),
+    );
   }
 
+  // 邮箱管理：两步换绑流程（步骤条 + 第二步常驻）
   function renderEmail(): void {
     if (!profile) return;
-    clear(emailSection.body);
-    const state = el('p', {
-      class: profile.email_verified ? 'status' : 'account-email-warning',
-    }, profile.email_verified ? `已验证：${profile.email}` : `邮箱尚未验证：${profile.email}`);
-    emailSection.body.appendChild(state);
-    if (profile.pending_email) {
-      emailSection.body.appendChild(el('p', { class: 'account-email-warning' },
-        `等待确认的新邮箱：${profile.pending_email}，确认前原邮箱继续有效。`));
-    }
+    clear(emailGroup.body);
+
+    // 当前邮箱状态；未验证时在状态条右侧提供「重发验证邮件」
+    const banner = el('div', { class: `email-banner ${profile.email_verified ? 'ok' : 'warn'}` });
+    banner.appendChild(icon(profile.email_verified ? 'check' : 'alert', 16));
+    banner.appendChild(el('span', {},
+      profile.email_verified ? `已验证：${profile.email}` : `邮箱尚未验证：${profile.email}`));
     if (!profile.email_verified) {
-      const resend = el('button', { type: 'button' }, '重发验证邮件');
+      const resend = el('button', { class: 'btn btn-sm', type: 'button' }, '重发验证邮件');
       resend.addEventListener('click', () => void run(resend, async () => {
         await accountResendVerification();
         toast('验证邮件已发送', 'success');
         startResendCountdown(resend, 60);
       }));
-      emailSection.body.appendChild(resend);
+      banner.appendChild(resend);
     }
+    emailGroup.body.appendChild(banner);
 
-    const newEmail = input('email', '新邮箱');
-    const password = input('password', '当前密码');
-    const submit = el('button', { type: 'button' }, '发送换绑确认邮件');
+    const pending = Boolean(profile.pending_email);
+
+    // 步骤条：步骤1 申请（pending 时已完成），步骤2 邮件确认（pending 时待完成高亮）
+    const steps = el('div', { class: 'steps' });
+    const step1 = el('div', { class: `step ${pending ? 'done' : 'active'}` });
+    step1.append(
+      el('span', { class: 'step-num' }, pending ? '✓' : '1'),
+      (() => { const t = el('div'); t.append(el('div', { class: 'step-title' }, '提交换绑申请'), el('div', { class: 'step-sub' }, '新邮箱 + 当前密码')); return t; })(),
+    );
+    const step2 = el('div', { class: `step ${pending ? 'pending' : ''}` });
+    step2.append(
+      el('span', { class: 'step-num' }, '2'),
+      (() => { const t = el('div'); t.append(el('div', { class: 'step-title' }, '邮件确认'), el('div', { class: 'step-sub' }, '输入确认令牌完成换绑')); return t; })(),
+    );
+    steps.append(step1, el('div', { class: 'step-line' }), step2);
+    emailGroup.body.appendChild(steps);
+
+    // 步骤 1：提交换绑申请
+    const card1 = el('div', { class: 'step-card', style: 'margin-bottom:4px' });
+    card1.appendChild(el('div', { class: 'step-card-head' }, '步骤 1 · 提交换绑申请'));
+    const newEmail = input('email', '输入新邮箱地址');
+    const password = input('password', '输入当前密码以确认身份');
+    const submit = el('button', { class: 'btn btn-p', type: 'button' }, '发送换绑确认邮件');
     submit.addEventListener('click', () => void run(submit, async () => {
+      if (!newEmail.value.trim() || !password.value) {
+        errorBox.textContent = '请输入新邮箱和当前密码';
+        return;
+      }
       await accountChangeEmail(newEmail.value.trim(), password.value);
       password.value = '';
-      toast('确认邮件已发送，新邮箱尚未生效', 'success');
+      toast('确认邮件已发送，请完成步骤 2 的邮件确认', 'success');
       await loadProfile();
     }));
-    emailSection.body.appendChild(stackedForm([
-      labeled('新邮箱', newEmail),
-      labeled('当前密码', password),
-      submit,
-    ]));
+    card1.append(
+      fieldRow('新邮箱', newEmail),
+      fieldRow('当前密码', password),
+      (() => { const box = el('div', { style: 'margin-top:14px' }); box.appendChild(submit); return box; })(),
+      el('p', { class: 'hint', style: 'margin-top:8px' }, '发送后新邮箱尚未生效，还需完成下方步骤 2 的邮件确认。'),
+    );
+    emailGroup.body.appendChild(card1);
 
-    const token = input('text', '邮件中的换绑确认令牌');
-    const confirm = el('button', { type: 'button' }, '确认换绑邮箱');
+    // 步骤 2：邮件确认（常驻可见；pending 时高亮待完成）
+    const card2 = el('div', { class: `step-card${pending ? ' todo' : ''}` });
+    const head2 = el('div', { class: 'step-card-head' }, '步骤 2 · 输入邮件确认令牌');
+    if (pending) head2.appendChild(el('span', { class: 'step-tag' }, '待完成'));
+    card2.appendChild(head2);
+    card2.appendChild(el('p', { class: 'hint' },
+      pending
+        ? `确认邮件已发送至 ${profile.pending_email}。请查收邮件，输入其中的确认令牌完成换绑。`
+        : '提交步骤 1 后，确认邮件会发送到新邮箱。请在此输入邮件中的确认令牌完成换绑。'));
+    const token = input('text', '输入邮件中的确认令牌');
+    const confirm = el('button', { class: 'btn btn-p', type: 'button' }, '确认换绑');
     confirm.addEventListener('click', () => void run(confirm, async () => {
+      if (!token.value.trim()) {
+        errorBox.textContent = '请输入邮件中的确认令牌';
+        return;
+      }
       const result = await accountConfirmEmailChange(token.value.trim());
       sessionInvalid(result);
+      toast('邮箱换绑已确认', 'success');
+      await loadProfile();
     }));
-    const confirmDetails = el('details', { class: 'account-email-confirm' });
-    confirmDetails.append(
-      el('summary', {}, '已有换绑确认令牌'),
-      stackedForm([token, confirm]),
-    );
-    emailSection.body.appendChild(confirmDetails);
+    card2.appendChild(inline(token, confirm));
+    emailGroup.body.appendChild(card2);
   }
 
   function startResendCountdown(button: HTMLButtonElement, seconds: number): void {
@@ -250,11 +365,16 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
     }, 1000);
   }
 
-  const oldPassword = input('password', '当前密码');
-  const newPassword = input('password', '新密码（至少 8 位）');
+  // 登录密码
+  const oldPassword = input('password', '输入当前密码');
+  const newPassword = input('password', '至少 8 位');
   const repeatPassword = input('password', '再次输入新密码');
-  const changePassword = el('button', { class: 'primary', type: 'button' }, '修改密码');
+  const changePassword = el('button', { class: 'btn btn-p', type: 'button' }, '修改密码');
   changePassword.addEventListener('click', () => {
+    if (!oldPassword.value || !newPassword.value) {
+      errorBox.textContent = '请输入当前密码和新密码';
+      return;
+    }
     if (newPassword.value !== repeatPassword.value) {
       errorBox.textContent = '两次输入的新密码不一致';
       return;
@@ -264,12 +384,13 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
       sessionInvalid(result);
     });
   });
-  passwordSection.body.appendChild(stackedForm([
-    labeled('当前密码', oldPassword),
-    labeled('新密码', newPassword),
-    labeled('确认新密码', repeatPassword),
-    changePassword,
-  ]));
+  passwordGroup.body.append(
+    el('p', { class: 'hint' }, '修改密码后，所有设备都需要重新登录'),
+    fieldRow('当前密码', oldPassword),
+    fieldRow('新密码', newPassword),
+    fieldRow('确认新密码', repeatPassword),
+    fieldRow('', changePassword),
+  );
 
   async function loadTotp(): Promise<void> {
     try {
@@ -281,43 +402,54 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
   }
 
   function renderTotp(status: TotpStatus): void {
-    clear(totpSection.body);
+    clear(totpGroup.body);
+    totpGroup.badge.hidden = false;
+    totpGroup.badge.textContent = status.enabled ? '已启用' : '未启用';
     if (status.enabled) {
-      totpSection.body.appendChild(el('p', { class: 'status' },
+      totpGroup.body.appendChild(el('p', { class: 'hint' },
         `双重验证已启用，剩余 ${status.recovery_remaining} 个恢复码。`));
       const password = input('password', '当前密码（二选一）');
       const code = input('text', '或 6 位动态码');
-      const disable = el('button', { class: 'danger-outline', type: 'button' }, '关闭双重验证');
+      const disable = el('button', { class: 'btn btn-d', type: 'button' }, '关闭双重验证');
       disable.addEventListener('click', () => void run(disable, async () => {
         await totpDisable({ password: password.value || undefined, totp_code: code.value.trim() || undefined });
         toast('双重验证已关闭', 'success');
         await loadTotp();
       }));
-      totpSection.body.appendChild(stackedForm([password, code, disable]));
+      totpGroup.body.append(
+        fieldRow('当前密码', password),
+        fieldRow('动态码', code),
+        fieldRow('', disable),
+      );
       return;
     }
     if (status.configured) {
-      totpSection.body.appendChild(el('p', { class: 'account-email-warning' }, '上次绑定尚未确认，可重新生成二维码。'));
+      totpGroup.body.appendChild(el('p', { class: 'hint' }, '上次绑定尚未确认，可重新生成二维码。'));
     }
-    const begin = el('button', { class: 'primary', type: 'button' }, '设置双重验证');
+    totpGroup.body.appendChild(el('p', { class: 'hint' },
+      '启用后，登录时除密码外还需输入验证器生成的 6 位动态码，大幅提升账号安全性。'));
+    const begin = el('button', { class: 'btn btn-p', type: 'button' }, '设置双重验证');
     begin.addEventListener('click', () => void run(begin, async () => {
       const setup = await totpEnable();
       renderTotpSetup(setup.secret, setup.otpauth_uri);
     }));
-    totpSection.body.appendChild(begin);
+    totpGroup.body.appendChild(begin);
   }
 
   function renderTotpSetup(secret: string, otpauthUri: string): void {
-    clear(totpSection.body);
+    clear(totpGroup.body);
     const canvas = el('canvas', { class: 'totp-qr' });
     const code = input('text', '输入验证器中的 6 位动态码');
     code.inputMode = 'numeric';
     code.maxLength = 6;
-    const confirm = el('button', { class: 'primary', type: 'button' }, '确认启用');
-    const copy = el('button', { type: 'button' }, '复制密钥');
+    const confirm = el('button', { class: 'btn btn-p', type: 'button' }, '确认启用');
+    const copy = el('button', { class: 'btn', type: 'button' }, '复制密钥');
     copy.addEventListener('click', () => void navigator.clipboard.writeText(secret)
       .then(() => toast('密钥已复制', 'success'))
       .catch(showError));
+    // 取消：退出二维码绑定流程，回到双重验证初始状态
+    const cancel = el('button', { class: 'btn', type: 'button' }, '取消');
+    cancel.addEventListener('click', () => { void loadTotp(); });
     confirm.addEventListener('click', () => {
       if (!/^\d{6}$/.test(code.value.trim())) {
         errorBox.textContent = '请输入 6 位数字动态码';
@@ -328,16 +460,12 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
         renderRecoveryCodes(result.recovery_codes, result.relogin_required);
       });
     });
-    totpSection.body.append(
-      el('p', {}, '1. 使用验证器扫描二维码，或手动输入密钥'),
+    totpGroup.body.append(
+      el('p', { class: 'hint' }, '1. 使用验证器扫描二维码，或手动输入密钥'),
       canvas,
-      (() => {
-        const row = el('div', { class: 'totp-secret' });
-        row.append(el('code', {}, secret), copy);
-        return row;
-      })(),
-      el('p', {}, '2. 输入动态码完成绑定'),
-      stackedForm([code, confirm]),
+      (() => { const row = el('div', { class: 'totp-secret' }); row.append(el('code', {}, secret), copy); return row; })(),
+      el('p', { class: 'hint' }, '2. 输入动态码完成绑定'),
+      fieldRow('动态码', inline(code, confirm, cancel)),
     );
     try {
       drawQRCode(canvas, otpauthUri);
@@ -347,22 +475,22 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
   }
 
   function renderRecoveryCodes(codes: string[], reloginRequired: boolean): void {
-    clear(totpSection.body);
-    const warning = el('p', { class: 'account-delete-warning' },
+    clear(totpGroup.body);
+    const warning = el('p', { class: 'danger-notice' },
       '恢复码只显示这一次。每个恢复码只能使用一次，请立即保存。');
     const grid = el('div', { class: 'totp-recovery-grid' });
     for (const code of codes) grid.appendChild(el('code', {}, code));
-    const copy = el('button', { type: 'button' }, '复制全部恢复码');
+    const copy = el('button', { class: 'btn', type: 'button' }, '复制全部恢复码');
     copy.addEventListener('click', () => void navigator.clipboard.writeText(codes.join('\n'))
       .then(() => toast('恢复码已复制', 'success'))
       .catch(showError));
-    const done = el('button', { class: 'primary', type: 'button' },
+    const done = el('button', { class: 'btn btn-p', type: 'button' },
       reloginRequired ? '保存完成，重新登录' : '保存完成');
     done.addEventListener('click', () => {
       if (reloginRequired) options.onSessionInvalid(false);
       else void loadTotp();
     });
-    totpSection.body.append(warning, grid, copy, done);
+    totpGroup.body.append(warning, grid, copy, done);
   }
 
   async function loadDevices(): Promise<void> {
@@ -375,37 +503,47 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
   }
 
   function renderDevices(devices: DeviceInfo[]): void {
-    clear(deviceSection.body);
-    const list = el('div', { class: 'device-list' });
+    clear(deviceGroup.body);
+    deviceGroup.badge.hidden = false;
+    deviceGroup.badge.textContent = `${devices.length} 台设备`;
+    const list = el('div', { class: 'dev-list' });
     for (const device of devices) {
-      const row = el('article', { class: 'device-row' });
-      const info = el('div', { class: 'device-info' });
-      info.append(
-        el('strong', {}, `${device.device_name || '未知设备'}${device.current ? '（当前设备）' : ''}`),
-        el('span', {}, `${device.ip || '未知 IP'} · ${formatTime(device.last_used_at)}`),
-        el('small', { class: 'muted' }, device.user_agent || '未知客户端'),
-      );
-      const revoke = el('button', { class: 'danger-outline', type: 'button' }, '吊销');
-      revoke.addEventListener('click', () => openConfirm({
-        title: '吊销设备',
-        message: `确定吊销“${device.device_name || device.device_id}”的登录令牌吗？`,
-        confirmText: '吊销设备',
-        danger: true,
-        onConfirm: () => void (async () => {
-          try {
-            const result = await accountRevokeDevice(device.device_id, device.current);
-            if (result.relogin_required) sessionInvalid(result);
-            else await loadDevices();
-          } catch (error) {
-            showError(error);
-          }
-        })(),
-      }));
-      row.append(info, revoke);
+      const row = el('article', { class: `dev-row${device.current ? ' cur' : ''}` });
+      const iconBox = el('span', { class: 'dev-icon' });
+      iconBox.appendChild(icon('monitor', 20));
+      const info = el('div', { class: 'dev-info' });
+      const nameRow = el('div', { class: 'dev-name' });
+      nameRow.appendChild(document.createTextNode(device.device_name || '未知设备'));
+      if (device.current) nameRow.appendChild(el('span', { class: 'badge badge-green' }, '当前设备'));
+      info.appendChild(nameRow);
+      info.appendChild(el('div', { class: 'dev-meta' },
+        `${device.ip || '未知 IP'} · ${formatTime(device.last_used_at)}`));
+      info.appendChild(el('div', { class: 'dev-ua' }, device.user_agent || '未知客户端'));
+      row.append(iconBox, info);
+      if (!device.current) {
+        const revoke = el('button', { class: 'btn btn-d btn-sm', type: 'button' }, '吊销');
+        revoke.addEventListener('click', () => openConfirm({
+          title: '吊销设备',
+          message: `确定吊销"${device.device_name || device.device_id}"的登录令牌吗？`,
+          confirmText: '吊销设备',
+          danger: true,
+          onConfirm: () => void (async () => {
+            try {
+              const result = await accountRevokeDevice(device.device_id, device.current);
+              if (result.relogin_required) sessionInvalid(result);
+              else await loadDevices();
+            } catch (error) {
+              showError(error);
+            }
+          })(),
+        }));
+        row.appendChild(revoke);
+      }
       list.appendChild(row);
     }
-    if (devices.length === 0) list.appendChild(el('p', { class: 'muted' }, '暂无有效设备'));
-    const logoutAll = el('button', { class: 'danger-outline', type: 'button' }, '退出全部设备');
+    if (devices.length === 0) list.appendChild(el('p', { class: 'hint' }, '暂无有效设备'));
+    deviceGroup.body.appendChild(list);
+    const logoutAll = el('button', { class: 'btn btn-d', type: 'button' }, '退出全部设备');
     logoutAll.addEventListener('click', () => openConfirm({
       title: '退出全部设备',
       message: '将吊销当前账号所有设备的登录令牌，离线笔记会保留。',
@@ -419,15 +557,16 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
         }
       })(),
     }));
-    deviceSection.body.append(list, logoutAll);
+    deviceGroup.body.appendChild(logoutAll);
   }
 
-  const deletePassword = input('password', '当前密码');
-  const deleteConfirmation = input('text', '输入“注销账号”以确认');
-  const deleteButton = el('button', { class: 'danger-outline', type: 'button' }, '永久注销账号');
+  // 危险操作：注销账号
+  const deletePassword = input('password', '输入当前密码');
+  const deleteConfirmation = input('text', '输入"注销账号"以确认');
+  const deleteButton = el('button', { class: 'btn btn-df', type: 'button' }, '永久注销账号');
   deleteButton.addEventListener('click', () => {
     if (!deletePassword.value || deleteConfirmation.value !== '注销账号') {
-      errorBox.textContent = '请输入当前密码和“注销账号”确认文字';
+      errorBox.textContent = '请输入当前密码和"注销账号"确认文字';
       return;
     }
     openConfirm({
@@ -445,9 +584,12 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
       })(),
     });
   });
-  dangerSection.body.append(
-    el('p', { class: 'account-delete-warning' }, '注销会立即物理删除账号及全部数据，无法恢复。'),
-    stackedForm([deletePassword, deleteConfirmation, deleteButton]),
+  dangerGroup.body.append(
+    el('p', { class: 'danger-notice' },
+      '注销会立即物理删除账号及全部数据（笔记、附件、标签、Todo、导图、分享），无法恢复。此操作不是移入回收站。'),
+    fieldRow('当前密码', deletePassword),
+    fieldRow(withTip('确认文字', '请输入「注销账号」四个字以确认此不可逆操作'), deleteConfirmation),
+    fieldRow('', deleteButton),
   );
 
   async function run(button: HTMLButtonElement, action: () => Promise<void>): Promise<void> {
@@ -473,39 +615,58 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
   };
 }
 
-function settingSection(title: string, description: string): HTMLElement & { body: HTMLElement } {
-  const section = el('section', { class: 'settings-card' }) as HTMLElement & { body: HTMLElement };
-  const head = el('div', { class: 'settings-card-head' });
-  head.append(el('h2', {}, title), el('p', { class: 'muted' }, description));
-  section.body = el('div', { class: 'settings-card-body' });
-  section.append(head, section.body);
-  return section;
+// 设置分组（与原型 adm-group/adm-fields 一致）
+function settingGroup(title: string, iconName: string, danger = false): { element: HTMLElement; body: HTMLElement; badge: HTMLElement } {
+  const group = el('section', { class: `adm-group${danger ? ' danger' : ''}` });
+  const head = el('div', { class: 'adm-group-head' });
+  const iconBox = el('span', { class: 'adm-group-icon' });
+  iconBox.appendChild(icon(iconName, 15));
+  head.appendChild(iconBox);
+  head.appendChild(el('h3', {}, title));
+  // 标题右侧状态角标（如「未启用」「N 台设备」），默认隐藏，由各分组按状态填充
+  const badge = el('span', { class: 'badge badge-gray' });
+  badge.hidden = true;
+  head.appendChild(badge);
+  group.appendChild(head);
+  const body = el('div', { class: 'adm-fields' });
+  group.appendChild(body);
+  return { element: group, body, badge };
+}
+
+// 字段行：标签左 + 控件右；label 支持 HTML（含 ? 提示）
+function fieldRow(label: string | HTMLElement, ...controls: HTMLElement[]): HTMLElement {
+  const row = el('div', { class: 'adm-field' });
+  const labelEl = el('label', { class: 'adm-field-label' });
+  if (typeof label === 'string') labelEl.textContent = label;
+  else labelEl.appendChild(label);
+  row.appendChild(labelEl);
+  const ctrl = el('div', { class: 'adm-field-ctrl' });
+  for (const c of controls) ctrl.appendChild(c);
+  row.appendChild(ctrl);
+  return row;
+}
+
+// 带 ? 悬浮提示的标签文本
+function withTip(text: string, tip: string): HTMLElement {
+  const wrap = el('span', {});
+  wrap.appendChild(document.createTextNode(text));
+  const tipEl = el('span', { class: 'adm-tip', tabindex: '0', role: 'button', 'aria-label': '查看说明' });
+  tipEl.appendChild(icon('help', 13));
+  tipEl.appendChild(el('span', { class: 'adm-tip-pop' }, tip));
+  wrap.appendChild(tipEl);
+  return wrap;
+}
+
+function inline(...controls: HTMLElement[]): HTMLElement {
+  const row = el('div', { class: 'frow-inline' });
+  for (const c of controls) row.appendChild(c);
+  return row;
 }
 
 function input(type: string, placeholder: string, value = ''): HTMLInputElement {
-  const field = el('input', { class: 'input', type, placeholder });
+  const field = el('input', { class: 'inp', type, placeholder });
   field.value = value;
   return field;
-}
-
-function labeled(label: string, field: HTMLElement): HTMLElement {
-  const wrapper = el('label', { class: 'form-label' });
-  wrapper.append(document.createTextNode(label), field);
-  return wrapper;
-}
-
-function stackedForm(children: Array<HTMLElement | string>): HTMLElement {
-  const form = el('div', { class: 'settings-form' });
-  for (const child of children) {
-    form.append(child);
-  }
-  return form;
-}
-
-function inlineForm(label: string, field: HTMLElement, action: HTMLElement): HTMLElement {
-  const row = el('div', { class: 'settings-inline-form' });
-  row.append(labeled(label, field), action);
-  return row;
 }
 
 function formatBytes(value: number): string {
