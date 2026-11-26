@@ -92,20 +92,21 @@ export function createSelection(): Selection {
 }
 
 /**
- * 处理带修饰键的选中点击。
- * 返回 true 表示这是普通点击（应触发打开/导航），false 表示仅改变选区。
+ * 处理带修饰键的选中操作。
+ * 返回 true 表示这是普通操作（应触发打开/导航），false 表示仅改变选区。
+ * modifiers 显式传入，键盘事件与鼠标事件共用同一套判定。
  */
 export function handleSelectClick(
   selection: Selection,
-  event: MouseEvent,
   pid: string,
   orderedPids: string[],
+  modifiers: { ctrl?: boolean; meta?: boolean; shift?: boolean } = {},
 ): boolean {
-  if (event.ctrlKey || event.metaKey) {
+  if (modifiers.ctrl || modifiers.meta) {
     selection.toggle(pid);
     return false;
   }
-  if (event.shiftKey) {
+  if (modifiers.shift) {
     selection.selectRange(orderedPids, pid);
     return false;
   }

@@ -114,12 +114,14 @@ export class NoteListView {
 
   /** 只更新卡片的选中样式，避免整列重绘打断键盘菜单锚点 */
   private syncSelectionStyles(): void {
+    // 选区多于一项时才用多选高亮；单项时由导航焦点样式 is-selected 表达，避免两种高亮叠加
+    const multiple = this.selection.size() > 1;
     for (const card of Array.from(this.container.querySelectorAll<HTMLElement>('[data-note-pid]'))) {
       const pid = card.dataset.notePid ?? '';
-      const multi = this.multiSelect && this.selection.isSelected(pid);
-      card.classList.toggle('is-multi-selected', multi);
+      const picked = this.selection.isSelected(pid);
+      card.classList.toggle('is-multi-selected', picked && multiple);
       const box = card.querySelector<HTMLInputElement>('.multi-select-checkbox');
-      if (box) box.checked = this.selection.isSelected(pid);
+      if (box) box.checked = picked;
     }
   }
 
@@ -206,7 +208,7 @@ export class NoteListView {
   }
 
   private renderNote(note: Note): HTMLElement {
-    const multiSelected = this.multiSelect && this.selection.isSelected(note.pid);
+    const multiSelected = this.selection.isSelected(note.pid) && this.selection.size() > 1;
     const card = el('article', {
       class: `note-card${note.pid === this.selectedPid ? ' is-selected' : ''}${multiSelected ? ' is-multi-selected' : ''}${this.viewMode === 'list' ? ' is-compact' : ''}`,
       role: 'option',
@@ -266,13 +268,19 @@ export class NoteListView {
     );
     card.append(top, summary, foot);
     const select = (): void => this.actions.onSelect(note);
-    card.addEventListener('mousedown', (event) => {
+    // 用 click 而非 mousedown：WebKit 在 mousedown 阶段同步修饰键状态不可靠，
+    // Ctrl/Shift 点击会丢失 ctrlKey/shiftKey，导致多选选区不生效。
+    card.addEventListener('click', (event) => {
       if (event.button !== 0 || (event.target as HTMLElement).closest('.note-card-more')) return;
       if ((event.target as HTMLElement).closest('.multi-select-checkbox')) return;
       event.preventDefault();
       // 多选模式或带修饰键时只改选区，不打开笔记
       if (this.multiSelect || event.ctrlKey || event.metaKey || event.shiftKey) {
-        const plain = handleSelectClick(this.selection, event, note.pid, this.visiblePids);
+        const plain = handleSelectClick(this.selection, note.pid, this.visiblePids, {
+          ctrl: event.ctrlKey,
+          meta: event.metaKey,
+          shift: event.shiftKey,
+        });
         if (plain && !this.multiSelect) select();
         return;
       }
@@ -282,7 +290,11 @@ export class NoteListView {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         if (this.multiSelect || event.ctrlKey || event.metaKey || event.shiftKey) {
-          handleSelectClick(this.selection, event as unknown as MouseEvent, note.pid, this.visiblePids);
+          handleSelectClick(this.selection, note.pid, this.visiblePids, {
+            ctrl: event.ctrlKey,
+            meta: event.metaKey,
+            shift: event.shiftKey,
+          });
           return;
         }
         select();

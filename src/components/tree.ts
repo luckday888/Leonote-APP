@@ -94,12 +94,14 @@ export class NotebookTreeView {
 
   /** 只更新行的选中样式，避免整棵树重绘打断键盘菜单锚点 */
   private syncSelectionStyles(): void {
+    // 选区多于一项时才用多选高亮；单项时由导航焦点样式 is-selected 表达，避免两种高亮叠加
+    const multiple = this.selection.size() > 1;
     for (const row of Array.from(this.container.querySelectorAll<HTMLElement>('[data-notebook-pid]'))) {
       const pid = row.dataset.notebookPid ?? '';
-      const multi = this.multiSelect && this.selection.isSelected(pid);
-      row.classList.toggle('is-multi-selected', multi);
+      const picked = this.selection.isSelected(pid);
+      row.classList.toggle('is-multi-selected', picked && multiple);
       const box = row.querySelector<HTMLInputElement>('.multi-select-checkbox');
-      if (box) box.checked = this.selection.isSelected(pid);
+      if (box) box.checked = picked;
     }
   }
 
@@ -199,7 +201,7 @@ export class NotebookTreeView {
 
   private renderRow(notebook: Notebook, depth: number, hasChildren: boolean): HTMLElement {
     const selected = notebook.pid === this.selectedPid;
-    const multiSelected = this.multiSelect && this.selection.isSelected(notebook.pid);
+    const multiSelected = this.selection.isSelected(notebook.pid) && this.selection.size() > 1;
     const row = el('div', {
       class: `nav-tree-row notebook-row${selected ? ' is-selected' : ''}${multiSelected ? ' is-multi-selected' : ''}`,
       role: 'treeitem',
@@ -264,13 +266,14 @@ export class NotebookTreeView {
       row.appendChild(box);
     }
     selectButton.addEventListener('click', (event) => {
+      const modifiers = { ctrl: event.ctrlKey, meta: event.metaKey, shift: event.shiftKey };
       if (this.multiSelect) {
-        const plain = handleSelectClick(this.selection, event, notebook.pid, this.visiblePids);
+        const plain = handleSelectClick(this.selection, notebook.pid, this.visiblePids, modifiers);
         if (plain) this.actions.onSelect(notebook.pid);
         return;
       }
       // 非多选模式仍支持 Ctrl/Cmd 追加、Shift 连选
-      const plain = handleSelectClick(this.selection, event, notebook.pid, this.visiblePids);
+      const plain = handleSelectClick(this.selection, notebook.pid, this.visiblePids, modifiers);
       if (plain) this.actions.onSelect(notebook.pid);
     });
     row.appendChild(selectButton);

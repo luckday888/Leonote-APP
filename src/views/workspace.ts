@@ -389,10 +389,10 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   });
   noteList.setViewMode(storageGet('leonote.notes.view-mode') === 'list' ? 'list' : 'summary');
 
-  /** 同步中栏选区操作条：多选模式下常驻，显示已选数量 */
+  /** 同步中栏选区操作条：多选模式或已选中多项时显示 */
   const syncListSelectionBar = (count: number): void => {
     listSelectionText.textContent = `已选 ${count} 项`;
-    listSelectionBar.hidden = !noteList.isMultiSelect();
+    listSelectionBar.hidden = !noteList.isMultiSelect() && count <= 1;
   };
 
   /** 切换中栏多选模式 */
@@ -1671,10 +1671,10 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     onBatchMenu: (items) => buildNotebookBatchMenu(items),
   });
 
-  /** 同步左栏选区操作条：多选模式下常驻，显示已选数量 */
+  /** 同步左栏选区操作条：多选模式或已选中多项时显示 */
   const syncLeftSelectionBar = (count: number): void => {
     leftSelectionText.textContent = `已选 ${count} 项`;
-    leftSelectionBar.hidden = !tree.isMultiSelect();
+    leftSelectionBar.hidden = !tree.isMultiSelect() && count <= 1;
   };
 
   /** 切换左栏多选模式 */
