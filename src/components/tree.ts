@@ -78,6 +78,14 @@ export class NotebookTreeView {
     this.treeSelection.clear();
   }
 
+  /**
+   * 从选区移除某个 pid。
+   * 笔记本被删除后必须调用，否则选区操作条会一直显示已经不存在的选中项。
+   */
+  removeFromSelection(pid: string): void {
+    this.treeSelection.remove(pid);
+  }
+
   /** 当前选中的笔记本 */
   selectedNotebooks(): Notebook[] {
     const pids = new Set(this.treeSelection.pids());

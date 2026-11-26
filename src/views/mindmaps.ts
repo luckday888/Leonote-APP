@@ -109,7 +109,8 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
     folderMultiSelectButton.setAttribute('aria-label', on ? '退出多选' : '多选');
     folderMultiSelectButton.classList.toggle('active', on);
     folderSelectionBar.hidden = !on;
-    folderSelectionText.textContent = '已选 0 项';
+    // 保留进入多选模式前已选中的项，计数按真实选区刷新
+    folderSelectionText.textContent = `已选 ${folderSelection.selection.size()} 项`;
     renderFolderTree();
   }
   folderMultiSelectButton.addEventListener('click', () => setFolderMultiSelect(!folderSelection.isMultiSelect()));
@@ -989,6 +990,8 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
         void (async () => {
           try {
             await mindmapFolderDelete(folder.pid);
+            // 文件夹已不存在，从选区移除，避免选区操作条一直显示旧数量
+            folderSelection.remove(folder.pid);
             if (selectedFolderPid === folder.pid) selectedFolderPid = undefined;
             await refreshFolders();
             await refreshMindmaps();

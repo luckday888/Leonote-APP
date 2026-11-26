@@ -1336,6 +1336,8 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
             await noteTrash(note.pid);
             activeEditor = null;
             activeNotePid = null;
+            // 笔记已不存在，从选区移除，避免选区操作条一直显示旧数量
+            noteList.removeFromSelection(note.pid);
             renderEditorPlaceholder();
             await Promise.all([loadNotes(), refreshTree()]);
             toast('笔记已移入回收站', 'success');
@@ -1537,6 +1539,8 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
         void (async () => {
           try {
             await notebookDelete(notebook.pid);
+            // 笔记本已不存在，从选区移除，避免选区操作条一直显示旧数量
+            tree.removeFromSelection(notebook.pid);
             await refreshTree(selectedPid === notebook.pid ? null : selectedPid);
             toast(WORKSPACE_TEXT.notebookDeleted, 'success');
           } catch (err) {

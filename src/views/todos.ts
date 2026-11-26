@@ -138,7 +138,8 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     folderMultiSelectButton.setAttribute('aria-label', on ? '退出多选' : '多选');
     folderMultiSelectButton.classList.toggle('active', on);
     folderSelectionBar.hidden = !on;
-    folderSelectionText.textContent = '已选 0 项';
+    // 保留进入多选模式前已选中的项，计数按真实选区刷新
+    folderSelectionText.textContent = `已选 ${folderSelection.selection.size()} 项`;
     renderFolderTree();
   };
   folderMultiSelectButton.addEventListener('click', () => setFolderMultiSelect(!folderSelection.isMultiSelect()));
@@ -1184,6 +1185,8 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
           try {
             await todoFolderDelete(folder.pid);
             if (destroyed) return;
+            // 文件夹已不存在，从选区移除，避免选区操作条一直显示旧数量
+            folderSelection.remove(folder.pid);
             if (selectedFolder === folder.pid) {
               selectedFolder = null;
               options.onFolderChange?.(null);

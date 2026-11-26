@@ -106,6 +106,14 @@ export class NoteListView {
     this.selection.clear();
   }
 
+  /**
+   * 从选区移除某个 pid。
+   * 笔记被删除后必须调用，否则选区操作条会一直显示已经不存在的选中项。
+   */
+  removeFromSelection(pid: string): void {
+    this.selection.remove(pid);
+  }
+
   /** 当前选中的笔记 */
   selectedNotes(): Note[] {
     const pids = this.selection.set;

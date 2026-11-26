@@ -160,6 +160,14 @@ export class TreeSelection {
     this.selection.clear();
   }
 
+  /**
+   * 从选区移除某个 pid。
+   * 对象被删除后必须调用，否则选区操作条会一直显示已经不存在的选中项。
+   */
+  remove(pid: string): void {
+    this.selection.remove(pid);
+  }
+
   /** 当前选中的 pid 列表 */
   pids(): string[] {
     return this.selection.pids();
