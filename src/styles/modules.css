@@ -124,6 +124,20 @@
   color: var(--accent);
 }
 
+/* Todo 左栏多选高亮 */
+.todo-folder-row.is-multi-selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* 导图左栏多选高亮 */
+.mindmaps-folder-row.is-multi-selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
 .todo-folder-shortcut,
 .todo-folder-select {
   min-width: 0;
