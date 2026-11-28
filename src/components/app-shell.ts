@@ -8,6 +8,7 @@ import { attachDropdown, type MenuItem } from './dropdown';
 import { toast } from './toast';
 import { logout } from '../ipc/auth';
 import { attachPaneResizer, type PaneResizer } from './pane-resizer';
+import { storageGet, storageSet } from '../core/storage';
 
 export type ModuleId = 'notes' | 'todos' | 'mindmaps' | 'import' | 'shared' | 'admin' | 'trash' | 'preferences' | 'account';
 
@@ -22,6 +23,10 @@ export interface ModuleEntry {
 const NAV_MIN_W = 180;
 /** 主内容区保底宽度 */
 const MAIN_MIN_W = 320;
+/** 视口窄于此宽度时左栏强制折叠，避免笔记本树挤压主区 */
+const NAV_FORCE_COLLAPSE_W = 1080;
+/** 左栏折叠状态的本地存储键 */
+const NAV_COLLAPSED_KEY = 'leonote.pane.nav-collapsed';
 
 /** 一级模块顺序固定，偏好与账号在底部单独渲染 */
 export const PRIMARY_MODULES: ModuleEntry[] = [
@@ -40,6 +45,16 @@ export const TRASH_MODULE: ModuleEntry = {
   icon: 'trash',
 };
 
+/** 左栏折叠状态的读写接口 */
+interface NavToggle {
+  /** 切换折叠状态 */
+  toggle(): void;
+  /** 设置折叠状态；force 为真时忽略本地记忆 */
+  set(collapsed: boolean, force?: boolean): void;
+  /** 当前是否处于折叠状态 */
+  isCollapsed(): boolean;
+}
+
 export interface AppShellOptions {
   /** 当前激活的一级模块 */
   active: ModuleId;
@@ -49,7 +64,7 @@ export interface AppShellOptions {
   subtitle?: string;
   /** 是否为管理员账号；缺省时从当前会话读取 */
   isAdmin?: boolean;
-  /** 顶栏搜索框或搜索区容器，缺省不渲染 */
+  /** 顶栏搜索框或搜索区容器；缺省不渲染 */
   search?: HTMLElement;
   /** 顶栏操作区节点 */
   actions?: HTMLElement[];
@@ -81,7 +96,7 @@ export interface AppShell {
 }
 
 /** 构建一级模块栏 */
-function buildRail(options: AppShellOptions): HTMLElement {
+function buildRail(options: AppShellOptions, navToggle: NavToggle): HTMLElement {
   const rail = el('aside', { class: 'module-rail', 'aria-label': '主导航' });
   const isAdmin = options.isAdmin ?? Boolean(getSession().user?.is_admin);
 
@@ -117,9 +132,24 @@ function buildRail(options: AppShellOptions): HTMLElement {
   const userHost = el('div', { class: 'rail-user' });
   userHost.appendChild(buildUserMenu(options));
   bottom.appendChild(userHost);
+  if (options.nav) bottom.appendChild(buildNavToggleButton(navToggle));
   rail.appendChild(bottom);
 
   return rail;
+}
+
+/** 左栏折叠/展开按钮：固定在侧边栏最下方 */
+function buildNavToggleButton(toggle: NavToggle): HTMLButtonElement {
+  const button = el('button', {
+    class: 'rail-nav-toggle',
+    type: 'button',
+    'aria-label': '折叠左栏',
+    'aria-expanded': 'true',
+    title: '折叠左栏',
+  });
+  button.appendChild(icon('outline', 18));
+  button.addEventListener('click', () => toggle.toggle());
+  return button;
 }
 
 /** 单个一级模块链接 */
@@ -181,18 +211,8 @@ function buildUserMenu(options: AppShellOptions): HTMLElement {
 }
 
 /** 构建顶栏 */
-function buildTopbar(options: AppShellOptions, onToggleNav: () => void): HTMLElement {
+function buildTopbar(options: AppShellOptions): HTMLElement {
   const topbar = el('header', { class: 'app-topbar' });
-
-  const toggle = el('button', {
-    class: 'icon-button mobile-nav-toggle',
-    type: 'button',
-    'aria-label': '打开或关闭栏目导航',
-    'aria-expanded': 'false',
-  });
-  toggle.appendChild(icon('menu', 19));
-  toggle.addEventListener('click', onToggleNav);
-  topbar.appendChild(toggle);
 
   const title = el('div', { class: 'app-topbar-title' });
   title.appendChild(el('h1', {}, options.title));
@@ -225,15 +245,30 @@ export function createAppShell(options: AppShellOptions): AppShell {
   const shell = el('div', { class: 'app-shell' });
   const stage = el('div', { class: 'app-stage' });
 
-  const navToggle = (): void => {
-    const open = shell.classList.toggle('nav-open');
-    const button = shell.querySelector('.mobile-nav-toggle');
-    button?.setAttribute('aria-expanded', String(open));
+  // 左栏折叠：窄视口强制折叠，宽视口恢复用户上次的记忆值
+  const remembered = storageGet(NAV_COLLAPSED_KEY) === '1';
+  let collapsed = options.nav ? window.innerWidth < NAV_FORCE_COLLAPSE_W || remembered : false;
+  let toggleButton: HTMLButtonElement | null = null;
+
+  const navToggle: NavToggle = {
+    toggle: () => navToggle.set(!collapsed),
+    set: (next, force = false) => {
+      collapsed = next;
+      shell.classList.toggle('nav-collapsed', collapsed);
+      if (!force) storageSet(NAV_COLLAPSED_KEY, collapsed ? '1' : '0');
+      if (toggleButton) {
+        toggleButton.setAttribute('aria-expanded', String(!collapsed));
+        toggleButton.setAttribute('aria-label', collapsed ? '展开左栏' : '折叠左栏');
+        toggleButton.title = collapsed ? '展开左栏' : '折叠左栏';
+      }
+    },
+    isCollapsed: () => collapsed,
   };
 
-  shell.appendChild(buildRail(options));
+  shell.appendChild(buildRail(options, navToggle));
+  toggleButton = shell.querySelector('.rail-nav-toggle');
 
-  stage.appendChild(buildTopbar(options, navToggle));
+  stage.appendChild(buildTopbar(options));
 
   const body = el('div', { class: 'app-body' });
   let navResizer: PaneResizer | null = null;
@@ -261,11 +296,24 @@ export function createAppShell(options: AppShellOptions): AppShell {
   stage.appendChild(body);
   shell.appendChild(stage);
 
+  if (options.nav) {
+    navToggle.set(collapsed, true);
+    // 视口跨过阈值时切换折叠策略：窄则强制折叠，宽则回到用户记忆值
+    window.addEventListener('resize', () => {
+      const narrow = window.innerWidth < NAV_FORCE_COLLAPSE_W;
+      if (narrow) {
+        navToggle.set(true, true);
+      } else if (collapsed) {
+        navToggle.set(storageGet(NAV_COLLAPSED_KEY) === '1', true);
+      }
+    });
+  }
+
   return {
     element: shell,
     main,
     navHost: body,
     navResizer,
-    toggleNav: navToggle,
+    toggleNav: () => navToggle.toggle(),
   };
 }

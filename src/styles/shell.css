@@ -486,6 +486,31 @@
   color: #fff;
 }
 
+/* 左栏折叠按钮：固定在侧边栏最下方 */
+.rail-nav-toggle {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 34px;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--rail-muted);
+  transition: color var(--motion-fast), background var(--motion-fast);
+}
+
+.rail-nav-toggle:hover {
+  color: #fff;
+  background: var(--rail-hover);
+}
+
+.rail-nav-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .rail-link {
   position: relative;
   display: flex;
@@ -719,10 +744,6 @@
   }
 }
 
-.mobile-nav-toggle {
-  display: none;
-}
-
 .app-body {
   display: flex;
   flex: 1;
@@ -740,6 +761,21 @@
   padding: 18px 12px;
   border-right: 1px solid var(--border);
   background: var(--bg-subtle);
+}
+
+/* 左栏折叠：宽度归零并脱离文档流之外的可见区域，分隔条同步隐藏 */
+.app-shell.nav-collapsed .app-secondary-nav {
+  width: 0;
+  flex-basis: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-right: none;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.app-shell.nav-collapsed .nav-separator {
+  display: none;
 }
 
 /* 左栏分隔条：宽度拖到 --nav-w，由左栏 flex-basis 消费 */
@@ -1098,31 +1134,6 @@
 }
 
 @media (max-width: 1080px) {
-  .mobile-nav-toggle {
-    display: inline-flex;
-  }
-
-  /* 窄屏左栏变为浮层覆盖，宽度由固定值决定，不参与拖拽 */
-  .nav-separator {
-    display: none;
-  }
-
-  .app-secondary-nav {
-    position: fixed;
-    z-index: 70;
-    left: var(--rail-w);
-    top: var(--topbar-h);
-    bottom: 0;
-    width: 240px;
-    transform: translateX(-110%);
-    transition: transform var(--motion-base) var(--ease-out);
-    box-shadow: var(--shadow-md);
-  }
-
-  .app-shell.nav-open .app-secondary-nav {
-    transform: translateX(0);
-  }
-
   .app-topbar-title {
     min-width: 110px;
   }
