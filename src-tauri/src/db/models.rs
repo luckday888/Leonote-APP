@@ -192,6 +192,33 @@ pub struct LocalNoteSearchRecord {
     pub updated_at: String,
 }
 
+/// 本地离线导图搜索命中项
+#[derive(Debug, Clone)]
+pub struct LocalMindmapSearchRecord {
+    pub pid: String,
+    pub title: String,
+    pub snippet: String,
+    pub updated_at: String,
+}
+
+/// 本地离线 Todo 搜索命中项
+#[derive(Debug, Clone)]
+pub struct LocalTodoSearchRecord {
+    pub pid: String,
+    pub title: String,
+    pub snippet: String,
+    pub done: bool,
+    pub updated_at: String,
+}
+
+/// 本地离线标签搜索命中项
+#[derive(Debug, Clone)]
+pub struct LocalTagSearchRecord {
+    pub pid: String,
+    pub name: String,
+    pub usage_count: i64,
+}
+
 /// Todo 文件夹（服务端无事件，依靠周期全量对账）
 #[derive(Debug, Clone)]
 pub struct TodoFolderRecord {

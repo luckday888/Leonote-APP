@@ -39,6 +39,7 @@ import { openShareForTarget } from '../components/share-dialog';
 import { openConfirm, openModal } from '../components/modal';
 import { toast } from '../components/toast';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { createTopbarCommon } from '../components/topbar-common';
 import { attachPaneResizer } from '../components/pane-resizer';
 import { attachDropdown, type Dropdown, type MenuItem } from '../components/dropdown';
 import { openContextMenu } from '../components/context-menu';
@@ -92,13 +93,38 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   });
   const editorPane = el('section', { class: 'mindmaps-editor-pane' });
 
+  // 顶栏通用内容：搜索框、同步冲突、写作模式、同步状态、主题切换
+  // 导图页搜索跳转到笔记页展示全局搜索结果；写作模式暂为占位
+  const topbar = createTopbarCommon({
+    searchPlaceholder: '搜索笔记、导图、Todo、标签…',
+    onToggleWriting: () => toast('导图写作模式即将上线', 'info'),
+    onSyncDone: async () => {
+      await Promise.all([refreshFolders(), refreshMindmaps()]);
+    },
+    onError: showError,
+  });
+  // 搜索框输入后跳转到笔记页展示全局搜索结果
+  const jumpToSearch = (): void => {
+    const query = topbar.search.value.trim();
+    if (!query) return;
+    const type = topbar.searchType !== 'all' ? `&type=${topbar.searchType}` : '';
+    navigate(`/?q=${encodeURIComponent(query)}${type}`);
+  };
+  topbar.search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      jumpToSearch();
+    }
+  });
+
   const shell = createAppShell({
     active: 'mindmaps',
     title: '思维导图',
     subtitle: '文件夹 · 布局 · 主题 · 演示',
+    search: topbar.searchHost,
     nav: folderPane,
     mainClass: 'app-main-subtle full-bleed',
-    actions: [newFolder, newMap],
+    actions: [...topbar.actions, newFolder, newMap],
     onNavigate: (path) => navigate(path),
     userMenuItems: sharedUserMenuItems(),
   });
@@ -863,6 +889,7 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
     moreDropdowns.length = 0;
     listResizer.destroy();
     shell.navResizer?.destroy();
+    topbar.destroy();
     const editor = activeEditor;
     activeEditor = null;
     activeDetail = null;

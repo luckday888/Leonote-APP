@@ -607,7 +607,7 @@ pub fn notes_search_local(
             LocalNoteSearchRecord {
                 pid: candidate.pid,
                 title: candidate.title,
-                snippet: snippet_source.chars().take(160).collect(),
+                snippet: build_snippet(&snippet_source, query),
                 notebook_pid: candidate.notebook_pid,
                 updated_at: candidate.updated_at,
             }
@@ -635,6 +635,224 @@ fn searchable_text(content: &str) -> String {
         }
     }
     output.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// HTML 转义，保证本地搜索片段可安全渲染
+fn html_escape(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => output.push_str("&amp;"),
+            '<' => output.push_str("&lt;"),
+            '>' => output.push_str("&gt;"),
+            '"' => output.push_str("&quot;"),
+            '\'' => output.push_str("&#39;"),
+            _ => output.push(character),
+        }
+    }
+    output
+}
+
+/// 生成带 <mark> 高亮的搜索片段；与 Web 端 buildSnippet 逻辑一致
+/// 命中时取关键词前后各 40 字符，未直接命中时取开头 80 字符
+fn build_snippet(text: &str, query: &str) -> String {
+    const RADIUS: usize = 40;
+    let lower_text = text.to_lowercase();
+    let lower_query = query.to_lowercase();
+    let byte_idx = lower_text.find(&lower_query);
+
+    let Some(byte_idx) = byte_idx else {
+        // 未直接命中（分词/词干命中），回退取开头
+        let runes: Vec<char> = text.chars().collect();
+        let segment: String = runes.iter().take(RADIUS * 2).collect();
+        return format!("{}…", html_escape(&segment));
+    };
+
+    // 将字节索引转换为字符索引，避免截断多字节字符
+    let rune_start = text[..byte_idx].chars().count();
+    let q_runes = query.chars().count();
+    let runes: Vec<char> = text.chars().collect();
+    let start = rune_start.saturating_sub(RADIUS);
+    let end = (rune_start + q_runes + RADIUS).min(runes.len());
+
+    let prefix: String = runes[start..rune_start].iter().collect();
+    let matched: String = runes[rune_start..rune_start + q_runes].iter().collect();
+    let suffix: String = runes[rune_start + q_runes..end].iter().collect();
+
+    let head = if start > 0 { "…" } else { "" };
+    let tail = if end < runes.len() { "…" } else { "" };
+    format!(
+        "{}{}<mark>{}</mark>{}{}",
+        head,
+        html_escape(&prefix),
+        html_escape(&matched),
+        html_escape(&suffix),
+        tail
+    )
+}
+
+/// 从导图 data JSON 递归提取所有节点纯文本，拼接为可检索字符串
+fn mindmap_search_text(title: &str, data_json: &str) -> String {
+    let mut output = title.to_string();
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(data_json) {
+        if let Some(root) = value.get("root") {
+            collect_mindmap_node_texts(root, &mut output);
+        }
+    }
+    output
+}
+
+/// 递归收集导图节点树中所有节点的 data.text 纯文本
+fn collect_mindmap_node_texts(node: &serde_json::Value, output: &mut String) {
+    if let Some(text) = node
+        .get("data")
+        .and_then(|data| data.get("text"))
+        .and_then(|text| text.as_str())
+    {
+        let cleaned = searchable_text(text);
+        if !cleaned.is_empty() {
+            output.push(' ');
+            output.push_str(&cleaned);
+        }
+    }
+    if let Some(children) = node.get("children").and_then(|children| children.as_array()) {
+        for child in children {
+            collect_mindmap_node_texts(child, output);
+        }
+    }
+}
+
+/// 离线导图搜索：标题 + 节点文本子串匹配（大小写不敏感）
+pub fn mindmaps_search_local(
+    conn: &Connection,
+    query: &str,
+) -> Result<Vec<LocalMindmapSearchRecord>, ClientError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT pid, title, data, updated_at
+             FROM mindmaps WHERE deleted_at IS NULL ORDER BY updated_at DESC, pid ASC",
+        )
+        .map_err(db_err)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(db_err)?;
+    let terms = query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .filter(|term| !term.is_empty())
+        .collect::<Vec<_>>();
+
+    let mut results = Vec::new();
+    for row in rows {
+        let (pid, title, data, updated_at) = row.map_err(db_err)?;
+        let search_text = mindmap_search_text(&title, data.as_deref().unwrap_or(""));
+        let haystack = search_text.to_lowercase();
+        if !terms.iter().all(|term| haystack.contains(term)) {
+            continue;
+        }
+        results.push(LocalMindmapSearchRecord {
+            pid,
+            title,
+            snippet: build_snippet(&search_text, query),
+            updated_at,
+        });
+    }
+    Ok(results)
+}
+
+/// 离线 Todo 搜索：标题 + 备注子串匹配（大小写不敏感）
+pub fn todos_search_local(
+    conn: &Connection,
+    query: &str,
+) -> Result<Vec<LocalTodoSearchRecord>, ClientError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT pid, title, note, done, updated_at
+             FROM todos WHERE deleted_at IS NULL ORDER BY updated_at DESC, pid ASC",
+        )
+        .map_err(db_err)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })
+        .map_err(db_err)?;
+    let terms = query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .filter(|term| !term.is_empty())
+        .collect::<Vec<_>>();
+
+    let mut results = Vec::new();
+    for row in rows {
+        let (pid, title, note, done, updated_at) = row.map_err(db_err)?;
+        let search_text = format!("{} {}", title, note.unwrap_or_default());
+        let haystack = search_text.to_lowercase();
+        if !terms.iter().all(|term| haystack.contains(term)) {
+            continue;
+        }
+        results.push(LocalTodoSearchRecord {
+            pid,
+            title,
+            snippet: build_snippet(&search_text, query),
+            done: done != 0,
+            updated_at,
+        });
+    }
+    Ok(results)
+}
+
+/// 离线标签搜索：标签名子串匹配（大小写不敏感），返回使用计数
+pub fn tags_search_local(
+    conn: &Connection,
+    query: &str,
+) -> Result<Vec<LocalTagSearchRecord>, ClientError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT t.pid, t.name, COUNT(nt.note_pid) AS usage_count
+             FROM tags t
+             LEFT JOIN note_tags nt ON nt.tag_pid = t.pid
+             LEFT JOIN notes n ON n.pid = nt.note_pid AND n.is_deleted = 0
+             GROUP BY t.pid, t.name
+             ORDER BY t.name ASC",
+        )
+        .map_err(db_err)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
+        .map_err(db_err)?;
+    let lower_query = query.to_lowercase();
+
+    let mut results = Vec::new();
+    for row in rows {
+        let (pid, name, usage_count) = row.map_err(db_err)?;
+        if !name.to_lowercase().contains(&lower_query) {
+            continue;
+        }
+        results.push(LocalTagSearchRecord {
+            pid,
+            name,
+            usage_count,
+        });
+    }
+    Ok(results)
 }
 
 /// 原子写入笔记元数据、可选正文、可选标签及 FTS

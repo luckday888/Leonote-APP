@@ -131,15 +131,6 @@ impl ApiClient {
         Ok(self.parse_json_envelope(resp).await?.data)
     }
 
-    /// 执行 GET 并保留 data 同级的分页元数据
-    pub(crate) async fn get_page<T>(&self, path: &str) -> Result<JsonWrapper<T>, ClientError>
-    where
-        T: serde::de::DeserializeOwned,
-    {
-        let resp = self.request(Method::GET, path, None).await?;
-        self.parse_json_envelope(resp).await
-    }
-
     /// 执行带 JSON 请求体的 POST 请求并解包响应
     pub async fn post<T, B>(&self, path: &str, body: &B) -> Result<T, ClientError>
     where
@@ -553,10 +544,6 @@ impl ApiClient {
 #[derive(serde::Deserialize)]
 pub(crate) struct JsonWrapper<T> {
     pub data: T,
-    #[serde(default)]
-    pub has_more: Option<bool>,
-    #[serde(default)]
-    pub next_cursor: Option<String>,
 }
 
 /// 服务端统一错误包络，错误字段位于 error 对象内

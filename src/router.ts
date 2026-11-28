@@ -76,7 +76,12 @@ export function initRouter(session: SessionInfo): void {
   // 首页按登录态分流：已登录工作台，未登录登录页
   register('/', () => {
     if (currentSession.logged_in) {
-      return renderWorkspace(root, currentSession);
+      const { query } = parseHash();
+      const type = query.get('type');
+      const initialType = type === 'note' || type === 'mindmap' || type === 'todo' || type === 'tag'
+        ? type
+        : undefined;
+      return renderWorkspace(root, currentSession, query.get('q') || undefined, initialType);
     } else {
       renderLogin(root, currentSession);
     }

@@ -1,7 +1,7 @@
-// 离线同步与冲突处理 IPC 薄封装
+// 离线本地搜索 IPC 薄封装
 
 import { call } from './client';
-import type { SearchPage, SearchScope } from './search';
+import type { GlobalSearchResult, SearchType } from './search';
 
 export type SyncState = 'idle' | 'pulling' | 'pushing' | 'offline' | 'error';
 export type SyncObjectType = 'notebook' | 'note' | 'tag' | 'file' | 'share' | 'preference' | 'todo' | 'mindmap';
@@ -47,13 +47,10 @@ export interface ConflictResolveResult {
   state: Exclude<ConflictState, 'open'>;
 }
 
-/** 与 search_online 使用相同查询及分页结构，便于离线无缝切换 */
+/** 与 search_online 使用相同的分组结果结构，便于离线无缝切换 */
 export interface SearchLocalInput {
   query: string;
-  scope: SearchScope;
-  notebookPid?: string;
-  tagPid?: string;
-  cursor?: string;
+  searchType?: SearchType;
   limit?: number;
 }
 
@@ -76,14 +73,11 @@ export function conflictResolve(
   return call('conflict_resolve', { req: { id, resolution } });
 }
 
-export function searchLocal(input: SearchLocalInput): Promise<SearchPage> {
+export function searchLocal(input: SearchLocalInput): Promise<GlobalSearchResult> {
   return call('search_local', {
     req: {
       query: input.query,
-      scope: input.scope,
-      notebook_pid: input.notebookPid ?? null,
-      tag_pid: input.tagPid ?? null,
-      cursor: input.cursor ?? null,
+      search_type: input.searchType ?? 'all',
       limit: input.limit ?? null,
     },
   });

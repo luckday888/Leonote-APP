@@ -1,10 +1,11 @@
-// 在线搜索 IPC 薄封装
+// 在线全局搜索 IPC 薄封装：聚合笔记、导图、Todo、标签四种类型
 
 import { call } from './client';
 
-export type SearchScope = 'all' | 'notebook' | 'tag';
+/** 搜索类型过滤：all（默认）| note | mindmap | todo | tag */
+export type SearchType = 'all' | 'note' | 'mindmap' | 'todo' | 'tag';
 
-export interface SearchResult {
+export interface NoteSearchHit {
   pid: string;
   title: string;
   snippet: string;
@@ -12,26 +13,45 @@ export interface SearchResult {
   updated_at: string;
 }
 
-export interface SearchPage {
-  results: SearchResult[];
-  has_more: boolean;
-  next_cursor: string | null;
+export interface MindmapSearchHit {
+  pid: string;
+  title: string;
+  snippet: string;
+  updated_at: string;
+}
+
+export interface TodoSearchHit {
+  pid: string;
+  title: string;
+  snippet: string;
+  done: boolean;
+  updated_at: string;
+}
+
+export interface TagSearchHit {
+  pid: string;
+  name: string;
+  usage_count: number;
+}
+
+/** 全局搜索分组结果 */
+export interface GlobalSearchResult {
+  notes: NoteSearchHit[];
+  mindmaps: MindmapSearchHit[];
+  todos: TodoSearchHit[];
+  tags: TagSearchHit[];
 }
 
 export function searchOnline(input: {
   query: string;
-  scope: SearchScope;
-  notebookPid?: string;
-  tagPid?: string;
-  cursor?: string;
-}): Promise<SearchPage> {
-  return call<SearchPage>('search_online', {
+  searchType?: SearchType;
+  limit?: number;
+}): Promise<GlobalSearchResult> {
+  return call<GlobalSearchResult>('search_online', {
     req: {
       query: input.query,
-      scope: input.scope,
-      notebook_pid: input.notebookPid ?? null,
-      tag_pid: input.tagPid ?? null,
-      cursor: input.cursor ?? null,
+      search_type: input.searchType ?? 'all',
+      limit: input.limit ?? null,
     },
   });
 }

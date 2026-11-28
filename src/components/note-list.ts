@@ -212,7 +212,8 @@ export class NoteListView {
 }
 
 /** 仅保留服务端搜索片段中的文本和 mark 元素，其他标签与属性全部丢弃 */
-function appendSafeSnippet(container: HTMLElement, snippet: string): void {
+/** 安全渲染搜索片段：仅保留文本与 <mark> 高亮，丢弃其余 HTML 标签 */
+export function appendSafeSnippet(container: HTMLElement, snippet: string): void {
   const document = new DOMParser().parseFromString(snippet, 'text/html');
   const appendNodes = (source: Node, target: HTMLElement): void => {
     for (const child of source.childNodes) {

@@ -13,7 +13,7 @@ import {
   type Notebook,
 } from '../ipc/notebooks';
 import type { ClientError } from '../ipc/client';
-import { searchOnline, type SearchScope, type SearchResult } from '../ipc/search';
+import { searchOnline, type SearchType, type GlobalSearchResult } from '../ipc/search';
 import { tagsList, tagCreate, tagRename, tagDelete, type Tag } from '../ipc/tags';
 import { uploadImage, uploadAttachment, downloadFile, fileUrl } from '../ipc/files';
 import { historyList, historyGet, historyRollback } from '../ipc/history';
@@ -48,6 +48,7 @@ import {
 } from '../ipc/notes';
 import { setSession, navigate } from '../router';
 import { el, clear } from '../core/dom';
+import { toRelativeTime } from '../core/time';
 import { errorText, WORKSPACE_TEXT } from '../core/messages';
 import { attachDropdown, type Dropdown, type MenuItem } from '../components/dropdown';
 import { openContextMenu } from '../components/context-menu';
@@ -55,20 +56,19 @@ import { openModal, openConfirm } from '../components/modal';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
 import { icon, iconButton } from '../components/icons';
 import { NotebookTreeView } from '../components/tree';
-import { NoteListView } from '../components/note-list';
+import { NoteListView, appendSafeSnippet } from '../components/note-list';
 import { NoteEditor } from '../components/note-editor';
 import { openConflictDialog } from '../components/conflict-dialog';
 import { openDesktopSettings } from '../components/desktop-settings';
 import { desktopLaunchArgs, desktopOpenShare } from '../ipc/desktop';
 import { registerWorkspaceDesktopActions } from '../core/workspace-actions';
-import { ConflictCenter } from '../components/conflict-center';
-import { SyncStatusBadge } from '../components/sync-status';
-import { conflictsList, conflictResolve, syncNow, syncStatus, searchLocal } from '../ipc/sync';
+import { createTopbarCommon } from '../components/topbar-common';
+import { syncNow, searchLocal } from '../ipc/sync';
 import { onSyncEvent } from '../core/events';
 import { attachPaneResizer } from '../components/pane-resizer';
 import { attachNavSplitResizer } from '../components/nav-split-resizer';
 import { toast } from '../components/toast';
-import { getStoredTheme, setTheme, type Theme } from '../core/theme';
+import { setTheme } from '../core/theme';
 import {
   preferencesGet,
   preferencesRefresh,
@@ -82,48 +82,40 @@ const LIST_MIN_W = 240;
 /** 右栏编辑区保底宽度，保证正文可读 */
 const EDITOR_MIN_W = 320;
 
-/** 主题切换菜单（亮/暗/跟随系统） */
-function themeMenu(onChanged?: (theme: Theme) => void): HTMLElement {  const btn = iconButton('sun', '切换主题', { className: 'icon-button' });
-  btn.title = '切换主题';
-
-  let dd: Dropdown | null = null;
-  dd = attachDropdown(btn, () => {
-    const current = getStoredTheme();
-    const mark = (t: Theme): string => (t === current ? ' ✓' : '');
-    return [
-      { key: 'light', label: `浅色${mark('light')}`, onSelect: () => { setTheme('light'); onChanged?.('light'); } },
-      { key: 'dark', label: `深色${mark('dark')}`, onSelect: () => { setTheme('dark'); onChanged?.('dark'); } },
-      { key: 'system', label: `跟随系统${mark('system')}`, onSelect: () => { setTheme('system'); onChanged?.('system'); } },
-    ];
-  });
-
-  void dd;
-  return btn;
-}
-
-/** 渲染工作台并接入笔记本树 */
-export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => void {
+/** 渲染工作台并接入笔记本树；initialQuery/initialType 用于从其他模块跳转时带入搜索词与类型 */
+export function renderWorkspace(
+  root: HTMLElement,
+  session: SessionInfo,
+  initialQuery?: string,
+  initialType?: SearchType,
+): () => void {
   clear(root);
 
   const page = el('div', { class: 'workspace' });
 
-  const search = el('input', {
-    class: 'topbar-search-input',
-    type: 'search',
-    placeholder: '搜索标题与正文…',
-    'aria-label': '全局搜索',
-  });
   const newNoteButton = el('button', { class: 'button button-primary' });
   newNoteButton.appendChild(icon('plus', 16));
   newNoteButton.appendChild(el('span', {}, '新建笔记'));
-  const exportBatchButton = el('button', { class: 'button button-secondary' });
-  exportBatchButton.appendChild(icon('download', 16));
-  exportBatchButton.appendChild(el('span', { class: 'button-label-optional' }, '导出'));
-  const conflictButton = iconButton('alert', '同步冲突', { className: 'icon-button' });
-  const writingButton = iconButton('writing', '写作模式', { className: 'icon-button writing-toggle' });
-  writingButton.setAttribute('aria-pressed', 'false');
-  writingButton.title = '写作模式（Ctrl/⌘+E）';
-  const syncHost = el('div', { class: 'sync-host' });
+
+  // 顶栏通用内容：搜索框、同步冲突、写作模式、同步状态、主题切换
+  const topbar = createTopbarCommon({
+    onSearchTypeChange: (type) => {
+      searchType = type;
+      if (searchQuery) void runSearch();
+    },
+    onToggleWriting: (enabled) => applyWritingMode(enabled),
+    onSyncDone: async () => {
+      await Promise.all([refreshTree(), loadTags()]);
+    },
+    onThemeChange: (theme) => {
+      if (workspacePreferences) {
+        workspacePreferences.theme = theme;
+        void saveWorkspacePreferences().catch(showError);
+      }
+    },
+    onError: showError,
+  });
+  const search = topbar.search;
 
   // 二级导航：笔记本树 + 标签（两区之间可拖拽调整高度）
   const secondaryNav = el('aside', { class: 'app-secondary-nav', 'aria-label': '笔记导航' });
@@ -162,14 +154,9 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     title: '笔记',
     subtitle: '笔记本 · 标签 · 双向格式转换',
     isAdmin: Boolean(session.user?.is_admin),
-    search,
+    search: topbar.searchHost,
     nav: secondaryNav,
-    actions: [exportBatchButton, conflictButton, writingButton, syncHost, themeMenu((theme) => {
-      if (workspacePreferences) {
-        workspacePreferences.theme = theme;
-        void saveWorkspacePreferences().catch(showError);
-      }
-    })],
+    actions: topbar.actions,
     onNavigate: (path) => navigate(path),
     onLogout: () => void logoutFromWorkspace(),
     userMenuItems: [
@@ -189,14 +176,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   listTitleRow.appendChild(listTitle);
   const viewModeButton = iconButton('list', '切换为紧凑列表', { className: 'icon-button small', size: 15 });
   const sortButton = iconButton('sort', '笔记排序', { className: 'icon-button small', size: 15 });
-  const searchScopeSelect = el('select', { class: 'select search-scope', 'aria-label': '搜索范围' });
-  searchScopeSelect.append(
-    el('option', { value: 'all' }, '全部'),
-    el('option', { value: 'notebook' }, '当前笔记本'),
-    el('option', { value: 'tag' }, '当前标签'),
-  );
-  searchScopeSelect.hidden = true;
-  listTitleRow.append(searchScopeSelect, viewModeButton, sortButton);
+  listTitleRow.append(viewModeButton, sortButton);
   const listToolbar = el('div', { class: 'note-list-toolbar' });
   listToolbar.appendChild(newNoteButton);
   listHead.append(listTitleRow, listToolbar);
@@ -244,15 +224,13 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   let selectedPid: string | null = null;
   let selectedTagPid: string | null = null;
   let searchQuery = '';
-  let searchScope: SearchScope = 'all';
+  let searchType: SearchType = 'all';
   let exportPoll: number | undefined;
   let refreshSequence = 0;
   let listSequence = 0;
   let editorSequence = 0;
   let activeEditor: NoteEditor | null = null;
   let activeNotePid: string | null = null;
-  let activeConflictCenter: ConflictCenter | null = null;
-  let syncBadge: SyncStatusBadge | null = null;
   let syncRefreshTimer: number | undefined;
   let searchTimer: number | undefined;
   let nextCursor: string | undefined;
@@ -407,39 +385,26 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     writingMode = enabled;
     page.classList.toggle('is-writing-mode', enabled);
     page.classList.remove('is-writing-peek');
-    writingButton.setAttribute('aria-label', enabled ? '退出写作模式' : '写作模式');
-    writingButton.setAttribute('aria-pressed', String(enabled));
-    writingButton.classList.toggle('active', enabled);
   };
   const toggleWritingMode = (): void => {
-    applyWritingMode(!writingMode);
-    storageSet('leonote.writing.mode', writingMode ? '1' : '0');
+    topbar.toggleWritingMode();
   };
   const trackPointer = (event: MouseEvent): void => {
     pointerX = event.clientX;
   };
-  const handleWritingShortcut = (event: KeyboardEvent): void => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'e') {
-      event.preventDefault();
-      toggleWritingMode();
-    }
-  };
-  writingButton.addEventListener('click', toggleWritingMode);
   writingHotZone.addEventListener('click', showWritingPeek);
   writingHotZone.addEventListener('mouseenter', showWritingPeek);
   writingHotZone.addEventListener('mouseleave', hideWritingPeekLater);
   listPane.addEventListener('mouseenter', showWritingPeek);
   listPane.addEventListener('mouseleave', hideWritingPeekLater);
   document.addEventListener('mousemove', trackPointer);
-  page.addEventListener('keydown', handleWritingShortcut);
   applyWritingMode(storageGet('leonote.writing.mode') === '1');
 
   function clearSearchMode(): void {
     searchQuery = '';
     search.value = '';
-    searchScope = 'all';
-    searchScopeSelect.value = 'all';
-    searchScopeSelect.hidden = true;
+    searchType = 'all';
+    topbar.setSearchType('all');
     sortButton.disabled = false;
   }
 
@@ -639,16 +604,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       await loadNotes();
       return;
     }
-    if (searchScope === 'notebook' && !selectedPid) {
-      toast('请先选择要搜索的笔记本', 'error');
-      return;
-    }
-    if (searchScope === 'tag' && !selectedTagPid) {
-      toast('请先选择要搜索的标签', 'error');
-      return;
-    }
     searchQuery = query;
-    searchScopeSelect.hidden = false;
     sortButton.disabled = true;
     listTitle.textContent = `搜索：${query}`;
     await loadSearchResults();
@@ -657,21 +613,17 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   const loadSearchResults = async (): Promise<void> => {
     const sequence = ++listSequence;
     nextCursor = undefined;
-    noteList.setLoading();
+    renderSearchLoading();
     try {
       const result = await searchWithOfflineFallback({
         query: searchQuery,
-        scope: searchScope,
-        notebookPid: searchScope === 'notebook' ? (selectedPid ?? undefined) : undefined,
-        tagPid: searchScope === 'tag' ? (selectedTagPid ?? undefined) : undefined,
+        searchType,
       });
       if (sequence !== listSequence) return;
-      nextCursor = result.next_cursor || undefined;
-      noteList.reset(result.results.map(toSearchNote), result.has_more && Boolean(nextCursor));
-      noteList.setSelected(activeNotePid);
+      renderSearchGroups(result);
     } catch (err) {
       if (sequence === listSequence) {
-        noteList.reset([], false);
+        renderSearchGroups({ notes: [], mindmaps: [], todos: [], tags: [] });
         showError(err);
       }
     }
@@ -706,23 +658,10 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   };
 
   const loadNextPage = async (): Promise<void> => {
-    if (!nextCursor) return;
+    if (!nextCursor || searchQuery) return;
     const sequence = listSequence;
     const cursor = nextCursor;
     try {
-      if (searchQuery) {
-        const result = await searchWithOfflineFallback({
-          query: searchQuery,
-          scope: searchScope,
-          notebookPid: searchScope === 'notebook' ? (selectedPid ?? undefined) : undefined,
-          tagPid: searchScope === 'tag' ? (selectedTagPid ?? undefined) : undefined,
-          cursor,
-        });
-        if (sequence !== listSequence) return;
-        nextCursor = result.next_cursor || undefined;
-        noteList.append(result.results.map(toSearchNote), result.has_more && Boolean(nextCursor));
-        return;
-      }
       const result = await notesList({
         notebookPid: selectedPid ?? undefined,
         tagPid: selectedTagPid ?? undefined,
@@ -737,6 +676,167 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     } catch (err) {
       showError(err);
     }
+  };
+
+  /** 搜索结果加载中：清空列表栏并显示占位 */
+  const renderSearchLoading = (): void => {
+    clear(listBody);
+    listBody.appendChild(el('div', { class: 'note-list-loading' }, '搜索中…'));
+  };
+
+  /** 由搜索结果构造最小笔记对象，用于打开编辑器 */
+  const noteFromSearchHit = (hit: { pid: string; title: string; notebook_pid: string; updated_at: string }): Note => ({
+    pid: hit.pid,
+    notebook_pid: hit.notebook_pid,
+    title: hit.title,
+    summary: '',
+    content_type: 'html',
+    version: 0,
+    is_pinned: false,
+    tag_pids: [],
+    created_at: hit.updated_at,
+    updated_at: hit.updated_at,
+  });
+
+  /** 渲染全局搜索分组结果：笔记组→导图组→Todo组→标签组，组可折叠 */
+  const renderSearchGroups = (result: GlobalSearchResult): void => {
+    clear(listBody);
+    const groups: {
+      key: string;
+      label: string;
+      icon: string;
+      items: unknown[];
+      render: (item: any) => HTMLElement;
+    }[] = [
+      { key: 'notes', label: '笔记', icon: 'notes', items: result.notes, render: renderNoteHit },
+      { key: 'mindmaps', label: '导图', icon: 'mindmap', items: result.mindmaps, render: renderMindmapHit },
+      { key: 'todos', label: 'Todo', icon: 'todo', items: result.todos, render: renderTodoHit },
+      { key: 'tags', label: '标签', icon: 'tag', items: result.tags, render: renderTagHit },
+    ];
+    let hasAny = false;
+    for (const group of groups) {
+      if (group.items.length === 0) continue;
+      hasAny = true;
+      const section = el('div', { class: 'search-group' });
+      const head = el('div', { class: 'search-group-head', role: 'button', tabindex: '0' });
+      head.appendChild(icon(group.icon, 15));
+      head.appendChild(el('span', { class: 'search-group-title' }, group.label));
+      head.appendChild(el('span', { class: 'search-group-count' }, String(group.items.length)));
+      const caret = el('span', { class: 'search-group-caret', 'aria-hidden': 'true' }, '▾');
+      head.appendChild(caret);
+      const body = el('div', { class: 'search-group-body' });
+      const toggle = (): void => {
+        body.classList.toggle('is-collapsed');
+        caret.classList.toggle('is-collapsed');
+      };
+      head.addEventListener('click', toggle);
+      head.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          toggle();
+        }
+      });
+      for (const item of group.items) body.appendChild(group.render(item));
+      section.append(head, body);
+      listBody.appendChild(section);
+    }
+    if (!hasAny) {
+      const empty = el('div', { class: 'note-list-empty' });
+      empty.appendChild(el('p', {}, `未找到与“${searchQuery}”相关的内容`));
+      listBody.appendChild(empty);
+    }
+  };
+
+  /** 渲染笔记搜索命中卡片 */
+  const renderNoteHit = (hit: GlobalSearchResult['notes'][number]): HTMLElement => {
+    const card = el('article', { class: 'note-card search-hit', role: 'button', tabindex: '0' });
+    const top = el('div', { class: 'note-card-top' });
+    top.appendChild(el('span', { class: 'note-card-title' }, hit.title || '无标题'));
+    card.appendChild(top);
+    const summary = el('p', { class: 'note-card-summary' });
+    appendSafeSnippet(summary, hit.snippet || '');
+    card.appendChild(summary);
+    const foot = el('div', { class: 'note-card-foot' });
+    foot.appendChild(el('time', { datetime: hit.updated_at }, toRelativeTime(hit.updated_at)));
+    card.appendChild(foot);
+    const open = (): void => void openNote(noteFromSearchHit(hit));
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        open();
+      }
+    });
+    return card;
+  };
+
+  /** 渲染导图搜索命中卡片 */
+  const renderMindmapHit = (hit: GlobalSearchResult['mindmaps'][number]): HTMLElement => {
+    const card = el('article', { class: 'note-card search-hit', role: 'button', tabindex: '0' });
+    const top = el('div', { class: 'note-card-top' });
+    top.appendChild(icon('mindmap', 15));
+    top.appendChild(el('span', { class: 'note-card-title' }, hit.title || '无标题'));
+    card.appendChild(top);
+    const summary = el('p', { class: 'note-card-summary' });
+    appendSafeSnippet(summary, hit.snippet || '');
+    card.appendChild(summary);
+    const foot = el('div', { class: 'note-card-foot' });
+    foot.appendChild(el('time', { datetime: hit.updated_at }, toRelativeTime(hit.updated_at)));
+    card.appendChild(foot);
+    const open = (): void => navigate('/mindmaps');
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        open();
+      }
+    });
+    return card;
+  };
+
+  /** 渲染 Todo 搜索命中卡片 */
+  const renderTodoHit = (hit: GlobalSearchResult['todos'][number]): HTMLElement => {
+    const card = el('article', { class: 'note-card search-hit', role: 'button', tabindex: '0' });
+    const top = el('div', { class: 'note-card-top' });
+    top.appendChild(icon('todo', 15));
+    top.appendChild(el('span', { class: `note-card-title${hit.done ? ' is-done' : ''}` }, hit.title || '无标题'));
+    card.appendChild(top);
+    if (hit.snippet) {
+      const summary = el('p', { class: 'note-card-summary' });
+      appendSafeSnippet(summary, hit.snippet);
+      card.appendChild(summary);
+    }
+    const foot = el('div', { class: 'note-card-foot' });
+    foot.appendChild(el('time', { datetime: hit.updated_at }, toRelativeTime(hit.updated_at)));
+    card.appendChild(foot);
+    const open = (): void => navigate('/todos');
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        open();
+      }
+    });
+    return card;
+  };
+
+  /** 渲染标签搜索命中卡片 */
+  const renderTagHit = (hit: GlobalSearchResult['tags'][number]): HTMLElement => {
+    const card = el('article', { class: 'note-card search-hit', role: 'button', tabindex: '0' });
+    const top = el('div', { class: 'note-card-top' });
+    top.appendChild(icon('tag', 15));
+    top.appendChild(el('span', { class: 'note-card-title' }, `#${hit.name}`));
+    top.appendChild(el('span', { class: 'search-tag-count' }, `${hit.usage_count} 篇笔记`));
+    card.appendChild(top);
+    const open = (): void => void selectTag(hit.pid);
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        open();
+      }
+    });
+    return card;
   };
 
   const selectNote = (note: Note): void => {
@@ -1432,10 +1532,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       void runSearch();
     }
   });
-  searchScopeSelect.addEventListener('change', () => {
-    searchScope = searchScopeSelect.value as SearchScope;
-    void runSearch();
-  });
   page.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
@@ -1443,11 +1539,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
       search.select();
     }
   });
-  const exportDropdown = attachDropdown(exportBatchButton, () => [
-    { key: 'markdown', label: '当前笔记本导出 Markdown ZIP', onSelect: () => void startBatchExport('markdown') },
-    { key: 'html', label: '当前笔记本导出 HTML ZIP', onSelect: () => void startBatchExport('html') },
-    { key: 'pdf', label: '当前笔记本导出 PDF ZIP', onSelect: () => void startBatchExport('pdf') },
-  ]);
   const sortDropdown = attachDropdown(sortButton, () => {
     const item = (key: NotesSort, label: string) => ({
       key,
@@ -1479,46 +1570,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     storageKey: 'leonote.pane.list-width',
     ariaLabel: '调整笔记列表栏宽度',
   });
-  const openConflictCenter = (): void => {
-    if (activeConflictCenter) return;
-    const host = el('div');
-    let center: ConflictCenter | null = null;
-    openModal({
-      title: '同步冲突',
-      content: host,
-      onClose: () => {
-        center?.destroy();
-        activeConflictCenter = null;
-      },
-    });
-    center = new ConflictCenter({
-      onList: conflictsList,
-      onResolve: async (id, resolution) => {
-        await conflictResolve(id, resolution);
-        await refreshTree();
-      },
-      onError: showError,
-    });
-    activeConflictCenter = center;
-    host.appendChild(center.element);
-  };
-  conflictButton.addEventListener('click', openConflictCenter);
-
-  syncBadge = new SyncStatusBadge({
-    onSyncNow: async () => {
-      const result = await syncNow();
-      await Promise.all([refreshTree(), loadTags()]);
-      if (result.state === 'error' || result.state === 'offline') {
-        toast(result.last_error || '同步未完成，请稍后重试', 'error');
-      } else {
-        toast('同步完成', 'success');
-      }
-      return result;
-    },
-    onError: showError,
-  });
-  syncHost.appendChild(syncBadge.element);
-  void syncStatus().then((status) => syncBadge?.update(status)).catch(showError);
   const unsubscribeSync = onSyncEvent((event) => {
     if (event.object_type === 'preference') {
       void preferencesGet().then(applyWorkspacePreferences).catch(showError);
@@ -1538,6 +1589,14 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     .then(applyWorkspacePreferences)
     .catch(() => undefined);
   void loadTags();
+  if (initialQuery) {
+    if (initialType) {
+      searchType = initialType;
+      topbar.setSearchType(initialType);
+    }
+    search.value = initialQuery;
+    void runSearch();
+  }
   const initialTree = refreshTree();
   void Promise.all([initialPreferences, initialTree]).then(() => {
     if (!page.isConnected) return;
@@ -1591,7 +1650,7 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
   const handleOnline = (): void => {
     void syncNow().then(() => refreshTree()).catch(showError);
   };
-  const handleOffline = (): void => syncBadge?.markOffline();
+  const handleOffline = (): void => topbar.syncBadge.markOffline();
   window.addEventListener('online', handleOnline);
   window.addEventListener('offline', handleOffline);
 
@@ -1600,8 +1659,6 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
     document.removeEventListener('mousemove', trackPointer);
-    page.removeEventListener('keydown', handleWritingShortcut);
-    writingButton.removeEventListener('click', toggleWritingMode);
     writingHotZone.removeEventListener('click', showWritingPeek);
     writingHotZone.removeEventListener('mouseenter', showWritingPeek);
     writingHotZone.removeEventListener('mouseleave', hideWritingPeekLater);
@@ -1616,13 +1673,11 @@ export function renderWorkspace(root: HTMLElement, session: SessionInfo): () => 
     listResizer.destroy();
     splitResizer.destroy();
     shell.navResizer?.destroy();
-    exportDropdown.destroy();
     sortDropdown.destroy();
     unsubscribeSync();
     unregisterWorkspaceActions();
     page.removeEventListener('click', interceptShareLinks);
-    syncBadge?.destroy();
-    activeConflictCenter?.destroy();
+    topbar.destroy();
     window.clearTimeout(syncRefreshTimer);
     window.clearTimeout(searchTimer);
     window.clearInterval(exportPoll);
@@ -1853,25 +1908,9 @@ function openTargetNotebookDialog(
   });
 }
 
-function toSearchNote(result: SearchResult): Note {
-  return {
-    pid: result.pid,
-    notebook_pid: result.notebook_pid,
-    title: result.title,
-    summary: '',
-    content_type: 'html',
-    version: 0,
-    is_pinned: false,
-    tag_pids: [],
-    created_at: result.updated_at,
-    updated_at: result.updated_at,
-    search_snippet: result.snippet,
-  };
-}
-
 async function searchWithOfflineFallback(
-  input: Parameters<typeof searchOnline>[0],
-): ReturnType<typeof searchOnline> {
+  input: { query: string; searchType: SearchType },
+): Promise<GlobalSearchResult> {
   try {
     if (!navigator.onLine) throw { code: 'NETWORK_OFFLINE' } as ClientError;
     return await searchOnline(input);

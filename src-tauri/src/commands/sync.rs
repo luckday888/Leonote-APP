@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::db::{self, LocalNoteSearchRecord};
+use crate::db;
 use crate::error::{ClientError, SerializableError};
 use crate::state::AppState;
 use crate::sync::outbound;
@@ -44,19 +44,18 @@ pub struct ConflictResolveRequest {
 #[derive(Debug, Deserialize)]
 pub struct SearchLocalRequest {
     pub query: String,
-    pub scope: String,
-    #[serde(default)]
-    pub notebook_pid: Option<String>,
-    #[serde(default)]
-    pub tag_pid: Option<String>,
-    #[serde(default)]
-    pub cursor: Option<String>,
+    #[serde(default = "default_search_type")]
+    pub search_type: String,
     #[serde(default)]
     pub limit: Option<usize>,
 }
 
+fn default_search_type() -> String {
+    "all".to_string()
+}
+
 #[derive(Debug, Serialize)]
-pub struct LocalSearchResult {
+pub struct LocalNoteSearchResult {
     pub pid: String,
     pub title: String,
     pub snippet: String,
@@ -65,10 +64,35 @@ pub struct LocalSearchResult {
 }
 
 #[derive(Debug, Serialize)]
-pub struct LocalSearchPage {
-    pub results: Vec<LocalSearchResult>,
-    pub has_more: bool,
-    pub next_cursor: Option<String>,
+pub struct LocalMindmapSearchResult {
+    pub pid: String,
+    pub title: String,
+    pub snippet: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LocalTodoSearchResult {
+    pub pid: String,
+    pub title: String,
+    pub snippet: String,
+    pub done: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LocalTagSearchResult {
+    pub pid: String,
+    pub name: String,
+    pub usage_count: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LocalSearchResult {
+    pub notes: Vec<LocalNoteSearchResult>,
+    pub mindmaps: Vec<LocalMindmapSearchResult>,
+    pub todos: Vec<LocalTodoSearchResult>,
+    pub tags: Vec<LocalTagSearchResult>,
 }
 
 #[tauri::command]
@@ -311,7 +335,7 @@ pub async fn conflict_resolve(
 pub async fn search_local(
     state: State<'_, AppState>,
     req: SearchLocalRequest,
-) -> Result<LocalSearchPage, SerializableError> {
+) -> Result<LocalSearchResult, SerializableError> {
     let query = req.query.trim();
     if query.is_empty() || query.chars().count() > 200 {
         return Err(SerializableError::new(
@@ -319,43 +343,77 @@ pub async fn search_local(
             "搜索词长度必须为 1 到 200 字",
         ));
     }
-    if !matches!(req.scope.as_str(), "all" | "notebook" | "tag") {
-        return Err(SerializableError::new("VALIDATION_FAILED", "搜索范围无效"));
+    if !matches!(
+        req.search_type.as_str(),
+        "all" | "note" | "mindmap" | "todo" | "tag"
+    ) {
+        return Err(SerializableError::new("VALIDATION_FAILED", "搜索类型无效"));
     }
     let limit = req.limit.unwrap_or(50).clamp(10, 100);
-    let offset = match req.cursor.as_deref() {
-        None | Some("") => 0,
-        Some(value) => value
-            .parse::<usize>()
-            .map_err(|_| SerializableError::new("VALIDATION_FAILED", "搜索游标无效"))?,
-    };
-    let notebook_pid = (req.scope == "notebook")
-        .then_some(req.notebook_pid.as_deref())
-        .flatten();
-    let tag_pid = (req.scope == "tag")
-        .then_some(req.tag_pid.as_deref())
-        .flatten();
-    let matches = state
+    let search_type = req.search_type.as_str();
+
+    state
         .sync
         .store()
-        .with_connection(|conn| db::notes_search_local(conn, query, notebook_pid, tag_pid))
-        .map_err(|error| error.to_serializable())?;
-    let has_more = matches.len().saturating_sub(offset) > limit;
-    let results = matches
-        .into_iter()
-        .skip(offset)
-        .take(limit)
-        .map(|row: LocalNoteSearchRecord| LocalSearchResult {
-            pid: row.pid,
-            title: row.title,
-            snippet: row.snippet,
-            notebook_pid: row.notebook_pid,
-            updated_at: row.updated_at,
+        .with_connection(|conn| {
+            let mut result = LocalSearchResult {
+                notes: Vec::new(),
+                mindmaps: Vec::new(),
+                todos: Vec::new(),
+                tags: Vec::new(),
+            };
+
+            if search_type == "all" || search_type == "note" {
+                result.notes = db::notes_search_local(conn, query, None, None)?
+                    .into_iter()
+                    .take(limit)
+                    .map(|row| LocalNoteSearchResult {
+                        pid: row.pid,
+                        title: row.title,
+                        snippet: row.snippet,
+                        notebook_pid: row.notebook_pid,
+                        updated_at: row.updated_at,
+                    })
+                    .collect();
+            }
+            if search_type == "all" || search_type == "mindmap" {
+                result.mindmaps = db::mindmaps_search_local(conn, query)?
+                    .into_iter()
+                    .take(limit)
+                    .map(|row| LocalMindmapSearchResult {
+                        pid: row.pid,
+                        title: row.title,
+                        snippet: row.snippet,
+                        updated_at: row.updated_at,
+                    })
+                    .collect();
+            }
+            if search_type == "all" || search_type == "todo" {
+                result.todos = db::todos_search_local(conn, query)?
+                    .into_iter()
+                    .take(limit)
+                    .map(|row| LocalTodoSearchResult {
+                        pid: row.pid,
+                        title: row.title,
+                        snippet: row.snippet,
+                        done: row.done,
+                        updated_at: row.updated_at,
+                    })
+                    .collect();
+            }
+            if search_type == "all" || search_type == "tag" {
+                result.tags = db::tags_search_local(conn, query)?
+                    .into_iter()
+                    .take(limit)
+                    .map(|row| LocalTagSearchResult {
+                        pid: row.pid,
+                        name: row.name,
+                        usage_count: row.usage_count,
+                    })
+                    .collect();
+            }
+
+            Ok(result)
         })
-        .collect::<Vec<_>>();
-    Ok(LocalSearchPage {
-        results,
-        has_more,
-        next_cursor: has_more.then(|| (offset + limit).to_string()),
-    })
+        .map_err(|error: ClientError| error.to_serializable())
 }

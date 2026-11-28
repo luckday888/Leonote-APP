@@ -11,6 +11,7 @@ import { clear, el } from '../core/dom';
 import { storageGet, storageSet } from '../core/storage';
 import { errorText } from '../core/messages';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { createTopbarCommon } from '../components/topbar-common';
 import { iconButton } from '../components/icons';
 import { navigate } from '../router';
 import type { ClientError } from '../ipc/client';
@@ -89,12 +90,36 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   listPane.append(toolbar, loading, empty, listBody, importInput);
   content.append(listPane);
 
+  // 顶栏通用内容：搜索框、同步冲突、写作模式、同步状态、主题切换
+  // Todo 页搜索跳转到笔记页展示全局搜索结果；写作模式暂为占位
+  const topbar = createTopbarCommon({
+    searchPlaceholder: '搜索笔记、导图、Todo、标签…',
+    onToggleWriting: () => toast('Todo 写作模式即将上线', 'info'),
+    onSyncDone: () => reload(),
+    onError: showError,
+  });
+  // 搜索框输入后跳转到笔记页展示全局搜索结果
+  const jumpToSearch = (): void => {
+    const query = topbar.search.value.trim();
+    if (!query) return;
+    const type = topbar.searchType !== 'all' ? `&type=${topbar.searchType}` : '';
+    navigate(`/?q=${encodeURIComponent(query)}${type}`);
+  };
+  topbar.search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      jumpToSearch();
+    }
+  });
+
   const shell = createAppShell({
     active: 'todos',
     title: 'Todo',
     subtitle: '文件夹 · 状态筛选 · JSON 导入导出',
+    search: topbar.searchHost,
     nav: sidebar,
     mainClass: 'app-main-subtle full-bleed',
+    actions: topbar.actions,
     onNavigate: (path) => navigate(path),
     userMenuItems: sharedUserMenuItems(),
   });
@@ -1023,6 +1048,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     for (const close of [...modalClosers]) close();
     modalClosers.clear();
     shell.navResizer?.destroy();
+    topbar.destroy();
     listView.destroy();
     clear(root);
   };

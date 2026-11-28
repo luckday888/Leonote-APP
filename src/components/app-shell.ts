@@ -49,8 +49,8 @@ export interface AppShellOptions {
   subtitle?: string;
   /** 是否为管理员账号；缺省时从当前会话读取 */
   isAdmin?: boolean;
-  /** 顶栏搜索框，缺省不渲染 */
-  search?: HTMLInputElement;
+  /** 顶栏搜索框或搜索区容器，缺省不渲染 */
+  search?: HTMLElement;
   /** 顶栏操作区节点 */
   actions?: HTMLElement[];
   /** 二级导航节点 */
@@ -200,12 +200,17 @@ function buildTopbar(options: AppShellOptions, onToggleNav: () => void): HTMLEle
   topbar.appendChild(title);
 
   if (options.search) {
-    const search = el('div', { class: 'global-search' });
-    search.appendChild(icon('search', 17));
-    options.search.classList.add('global-search-input');
-    search.appendChild(options.search);
-    search.appendChild(el('span', { class: 'kbd', 'aria-hidden': 'true' }, 'Ctrl K'));
-    topbar.appendChild(search);
+    // 搜索区容器（含搜索框与类型过滤）直接挂载；裸输入框则包一层搜索容器
+    if (options.search.classList.contains('global-search')) {
+      topbar.appendChild(options.search);
+    } else {
+      const search = el('div', { class: 'global-search' });
+      search.appendChild(icon('search', 17));
+      options.search.classList.add('global-search-input');
+      search.appendChild(options.search);
+      search.appendChild(el('span', { class: 'kbd', 'aria-hidden': 'true' }, 'Ctrl K'));
+      topbar.appendChild(search);
+    }
   }
 
   const actions = el('div', { class: 'topbar-actions' });

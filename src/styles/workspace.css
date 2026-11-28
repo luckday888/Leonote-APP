@@ -229,6 +229,82 @@
   color: var(--text-primary);
 }
 
+/* ---- 全局搜索分组结果 ---- */
+.search-group {
+  margin-bottom: 4px;
+}
+
+.search-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-radius: 6px;
+}
+
+.search-group-head:hover {
+  background: var(--bg-subtle);
+}
+
+.search-group-head svg {
+  color: var(--text-muted);
+}
+
+.search-group-title {
+  flex: 1;
+}
+
+.search-group-count {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-faint);
+  background: var(--bg-subtle);
+  border-radius: 10px;
+  padding: 1px 7px;
+}
+
+.search-group-caret {
+  font-size: 11px;
+  transition: transform var(--motion-fast);
+}
+
+.search-group-caret.is-collapsed {
+  transform: rotate(-90deg);
+}
+
+.search-group-body {
+  padding: 0 4px;
+}
+
+.search-group-body.is-collapsed {
+  display: none;
+}
+
+.search-hit {
+  cursor: pointer;
+}
+
+.search-hit .note-card-top svg {
+  color: var(--text-muted);
+  flex: 0 0 auto;
+}
+
+.search-tag-count {
+  font-size: 12px;
+  color: var(--text-faint);
+  margin-left: auto;
+}
+
+.note-card-title.is-done {
+  text-decoration: line-through;
+  color: var(--text-faint);
+}
+
 /* ---- 编辑器 ---- */
 .editor-panel {
   display: flex;
