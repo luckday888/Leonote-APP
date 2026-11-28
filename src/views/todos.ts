@@ -2,7 +2,7 @@
 
 import { attachDropdown, type Dropdown, type MenuItem } from '../components/dropdown';
 import { openContextMenu } from '../components/context-menu';
-import { openConfirm, openModal, type ModalOptions } from '../components/modal';
+import { openConfirm, openModal, openTextPrompt, type ModalOptions } from '../components/modal';
 import { createDateTimePicker } from '../components/date-time-picker';
 import { TodoListView } from '../components/todo-list';
 import { openShareForTarget } from '../components/share-dialog';
@@ -10,6 +10,7 @@ import { toast } from '../components/toast';
 import { clear, el } from '../core/dom';
 import { storageGet, storageSet } from '../core/storage';
 import { errorText } from '../core/messages';
+import { TreeSelection } from '../core/selection';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
 import { createTopbarCommon } from '../components/topbar-common';
 import { iconButton } from '../components/icons';
@@ -52,10 +53,18 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   const sidebar = el('aside', { class: 'app-secondary-nav todo-sidebar' });
   const sidebarHead = el('div', { class: 'nav-section-head' });
   const newFolderButton = iconButton('plus', '新建文件夹', { className: 'icon-button small', size: 15 });
+  // 左栏多选开关：进入多选模式后文件夹行显示复选框
+  const folderMultiSelectButton = iconButton('checks', '多选', { className: 'icon-button small', size: 15 });
+  folderMultiSelectButton.setAttribute('aria-pressed', 'false');
   sidebarHead.appendChild(el('span', { class: 'nav-section-title' }, '文件夹'));
-  sidebarHead.appendChild(newFolderButton);
+  sidebarHead.append(folderMultiSelectButton, newFolderButton);
+  // 左栏选区操作条：仅手动开启多选模式时显示
+  const folderSelectionBar = el('div', { class: 'selection-bar', hidden: 'true' });
+  const folderSelectionText = el('span', { class: 'selection-count', role: 'status', 'aria-atomic': 'true' }, '已选 0 项');
+  const folderClearSelectionButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '取消选择');
+  folderSelectionBar.append(folderSelectionText, folderClearSelectionButton);
   const folderTreeNode = el('div', { class: 'todo-folder-tree', role: 'tree' });
-  sidebar.append(sidebarHead, folderTreeNode);
+  sidebar.append(sidebarHead, folderSelectionBar, folderTreeNode);
 
   const content = el('section', { class: 'todo-content' });
   const toolbar = el('div', { class: 'todo-toolbar' });
@@ -137,6 +146,29 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   let dropdowns: Dropdown[] = [];
   const modalClosers = new Set<() => void>();
   const expanded = readExpanded();
+  /** 左栏文件夹树选区控制器：与笔记 / 导图左栏共用同一套多选行为 */
+  const folderSelection = new TreeSelection(folderTreeNode, {
+    pidAttribute: 'data-todo-folder-pid',
+    onChange: (count) => {
+      folderSelectionText.textContent = `已选 ${count} 项`;
+      folderSelectionBar.hidden = !folderSelection.isMultiSelect();
+    },
+  });
+
+  /** 切换左栏多选模式 */
+  const setFolderMultiSelect = (on: boolean): void => {
+    folderSelection.setMultiSelect(on);
+    document.body.classList.toggle('left-multi-select', on);
+    folderMultiSelectButton.setAttribute('aria-pressed', String(on));
+    folderMultiSelectButton.setAttribute('aria-label', on ? '退出多选' : '多选');
+    folderMultiSelectButton.classList.toggle('active', on);
+    folderSelectionBar.hidden = !on;
+    // 保留进入多选模式前已选中的项，计数按真实选区刷新
+    folderSelectionText.textContent = `已选 ${folderSelection.selection.size()} 项`;
+    renderFolderTree();
+  };
+  folderMultiSelectButton.addEventListener('click', () => setFolderMultiSelect(!folderSelection.isMultiSelect()));
+  folderClearSelectionButton.addEventListener('click', () => folderSelection.clear());
 
   statusSelect.value = status;
   sortSelect.value = sort;
@@ -333,6 +365,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     for (const dropdown of dropdowns) dropdown.destroy();
     dropdowns = [];
     clear(folderTreeNode);
+    folderSelection.reset();
     folderTreeNode.appendChild(folderShortcut('全部事项', null));
     folderTreeNode.appendChild(folderShortcut('未分类', ''));
 
@@ -358,13 +391,17 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       const node = el('div', { class: 'todo-folder-node' });
       const childFolders = children.get(folder.pid) ?? [];
       const isExpanded = expanded.has(folder.pid);
+      const multiSelected = folderSelection.selection.isSelected(folder.pid)
+        && folderSelection.selection.size() > 1;
       const row = el('div', {
-        class: `todo-folder-row${selectedFolder === folder.pid ? ' is-selected' : ''}`,
+        class: `todo-folder-row${selectedFolder === folder.pid ? ' is-selected' : ''}${multiSelected ? ' is-multi-selected' : ''}`,
         role: 'treeitem',
         'aria-selected': String(selectedFolder === folder.pid),
         'aria-level': String(depth + 1),
       });
       row.style.setProperty('--todo-tree-depth', String(depth));
+      // 行序用于 Shift 区间选择：按渲染顺序登记
+      folderSelection.registerRow(row, folder.pid);
 
       if (childFolders.length > 0) {
         row.setAttribute('aria-expanded', String(isExpanded));
@@ -394,7 +431,20 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
           title: `待完成 ${counts.open} 项，共 ${counts.total} 项（含子文件夹）`,
         }, `${counts.open}/${counts.total}`),
       );
-      select.addEventListener('click', () => setSelectedFolder(folder.pid));
+      // 多选模式：行首显示复选框，勾选只改选区不切换文件夹。
+      // 复选框放在 row 的独立子元素，嵌在 <button> 内会被浏览器容错重排。
+      if (folderSelection.isMultiSelect()) {
+        row.appendChild(folderSelection.createCheckbox(folder.pid, `文件夹 ${folder.title}`));
+      }
+      select.addEventListener('click', (event) => {
+        const plain = folderSelection.handleClick(folder.pid, {
+          ctrl: event.ctrlKey,
+          meta: event.metaKey,
+          shift: event.shiftKey,
+        });
+        if (!plain) return;
+        setSelectedFolder(folder.pid);
+      });
       row.appendChild(select);
 
       const more = el('button', {
@@ -404,9 +454,14 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       }, '⋯');
       const menuItems = folderMenuItems(folder);
       dropdowns.push(attachDropdown(more, () => menuItems));
-      // 右键菜单与「⋯」按钮共用同一套菜单项
+      // 右键菜单与「⋯」按钮共用同一套菜单项；多选命中多项时改用批量菜单
       row.addEventListener('contextmenu', (event) => {
         event.preventDefault();
+        const picked = selectedFolders();
+        if (picked.length > 1) {
+          openContextMenu(event, folderBatchMenu(picked));
+          return;
+        }
         openContextMenu(event, menuItems);
       });
       row.appendChild(more);
@@ -479,6 +534,159 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       { key: 'divider', label: '', divider: true },
       { key: 'delete', label: '移入回收站', icon: 'trash', danger: true, onSelect: () => confirmDeleteFolder(folder) },
     ];
+  }
+
+  /** 当前选中的文件夹 */
+  function selectedFolders(): TodoFolder[] {
+    const pids = new Set(folderSelection.pids());
+    return folders.filter((item) => pids.has(item.pid));
+  }
+
+  /** 多选文件夹的批量操作菜单：与 Web 端批量右键菜单一致 */
+  function folderBatchMenu(items: TodoFolder[]): MenuItem[] {    const moveSubmenu = folderBatchTargetSubmenu(items, (targetPid) => void batchMoveFolders(items, targetPid));
+    const copySubmenu = folderBatchTargetSubmenu(items, (targetPid) => void batchCopyFolders(items, targetPid));
+    return [
+      { key: 'rename', label: '重命名', icon: 'edit', onSelect: () => void batchRenameFolders(items) },
+      { key: 'move', label: '移动到…', icon: 'arrowRight', children: moveSubmenu },
+      { key: 'copy', label: '复制到…', icon: 'copy', children: copySubmenu },
+      { key: 'divider', label: '', divider: true },
+      { key: 'export', label: '导出事项（JSON）', icon: 'download', onSelect: () => void batchExportFolders(items) },
+      { key: 'divider', label: '', divider: true },
+      { key: 'delete', label: '移到回收站', icon: 'trash', danger: true, onSelect: () => void batchDeleteFolders(items) },
+    ];
+  }
+
+  /**
+   * 批量移动/复制的目标子菜单：排除全部选中文件夹及其所有子孙，
+   * 避免把文件夹移动到自己的子树里。
+   */
+  function folderBatchTargetSubmenu(
+    items: TodoFolder[],
+    onPick: (targetPid: string | null) => void,
+  ): MenuItem[] {
+    const excluded = new Set<string>(items.map((item) => item.pid));
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const item of folders) {
+        if (item.parent_pid && excluded.has(item.parent_pid) && !excluded.has(item.pid)) {
+          excluded.add(item.pid);
+          changed = true;
+        }
+      }
+    }
+    const menu: MenuItem[] = [
+      { key: 'uncategorized', label: '未分类', icon: 'inbox', onSelect: () => onPick(null) },
+    ];
+    const walk = (parentPid: string | null, depth: number): void => {
+      for (const item of folders) {
+        if ((item.parent_pid ?? null) !== parentPid) continue;
+        if (excluded.has(item.pid)) continue;
+        menu.push({
+          key: item.pid,
+          label: `${'　'.repeat(depth)}${item.title}`,
+          icon: 'folder',
+          onSelect: () => onPick(item.pid),
+        });
+        walk(item.pid, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return menu;
+  }
+
+  /** 批量重命名文件夹：逐条打开重命名对话框 */
+  async function batchRenameFolders(items: TodoFolder[]): Promise<void> {
+    let renamed = 0;
+    for (const folder of items) {
+      const title = await openTextPrompt({
+        title: '重命名文件夹',
+        label: '文件夹名称',
+        value: folder.title,
+        confirmText: '保存',
+      });
+      if (title === null) continue;
+      const next = title.trim();
+      if (!next || next === folder.title) continue;
+      try {
+        await todoFolderUpdate(folder.pid, next);
+        renamed += 1;
+      } catch (error) {
+        showError(error);
+      }
+    }
+    folderSelection.clear();
+    await reload();
+    if (renamed > 0) toast(`已重命名 ${renamed} 个文件夹`, 'success');
+  }
+
+  /** 批量移动文件夹到目标位置 */
+  async function batchMoveFolders(items: TodoFolder[], targetPid: string | null): Promise<void> {
+    try {
+      for (const folder of items) await todoFolderMove(folder.pid, targetPid);
+      folderSelection.clear();
+      await reload();
+      toast(`已移动 ${items.length} 个文件夹`, 'success');
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  /** 批量复制文件夹到目标位置 */
+  async function batchCopyFolders(items: TodoFolder[], targetPid: string | null): Promise<void> {
+    try {
+      for (const folder of items) {
+        await copyFolderTree(folder, folders, todos, targetPid);
+      }
+      folderSelection.clear();
+      await reload();
+      toast(`已复制 ${items.length} 个文件夹`, 'success');
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  /** 批量导出文件夹内的事项为 JSON */
+  async function batchExportFolders(items: TodoFolder[]): Promise<void> {
+    try {
+      const pids = new Set<string>();
+      for (const folder of items) {
+        for (const pid of collectSubtreePids(folder.pid)) pids.add(pid);
+      }
+      const scopedFolders = folders.filter((item) => pids.has(item.pid));
+      const scopedTodos = todos.filter((todo) => todo.folder_pid !== null && pids.has(todo.folder_pid));
+      const bytes = await todoJsonExport({
+        version: 1,
+        exported_at: new Date().toISOString(),
+        folders: scopedFolders,
+        todos: scopedTodos,
+      });
+      if (bytes !== null) toast(`Todo JSON 已导出（${bytes} 字节）`, 'success');
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  /** 批量删除文件夹 */
+  function batchDeleteFolders(items: TodoFolder[]): void {
+    openViewConfirm({
+      title: '移到回收站',
+      message: `确定将选中的 ${items.length} 个文件夹移入回收站吗？文件夹必须为空。`,
+      confirmText: '移到回收站',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          try {
+            for (const folder of items) await todoFolderDelete(folder.pid);
+            folderSelection.clear();
+            await reload();
+            toast(`已将 ${items.length} 个文件夹移入回收站`, 'success');
+          } catch (error) {
+            showError(error);
+          }
+        })();
+      },
+    });
   }
 
   /**
@@ -1002,6 +1210,8 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
           try {
             await todoFolderDelete(folder.pid);
             if (destroyed) return;
+            // 文件夹已不存在，从选区移除，避免选区操作条一直显示旧数量
+            folderSelection.remove(folder.pid);
             if (selectedFolder === folder.pid) {
               selectedFolder = null;
               options.onFolderChange?.(null);

@@ -3,6 +3,7 @@
 import { el, clear } from '../core/dom';
 import { storageGet, storageSet } from '../core/storage';
 import { WORKSPACE_TEXT } from '../core/messages';
+import { TreeSelection } from '../core/selection';
 import type { Notebook } from '../ipc/notebooks';
 import { attachDropdown, type Dropdown, type MenuItem } from './dropdown';
 import { openContextMenu } from './context-menu';
@@ -26,6 +27,10 @@ export interface NotebookTreeActions {
   onCopySubmenu?(notebook: Notebook): MenuItem[];
   /** 「批量导出」的级联子菜单；缺省时该项不展示 */
   onExportSubmenu?(notebook: Notebook): MenuItem[];
+  /** 多选模式下右键命中多个笔记本时的批量操作菜单 */
+  onBatchMenu?(notebooks: Notebook[]): MenuItem[];
+  /** 多选选区变化回调 */
+  onSelectionChange?(count: number): void;
 }
 
 /** 笔记本树组件，数据加载与写操作由工作台视图注入 */
@@ -34,12 +39,18 @@ export class NotebookTreeView {
   private selectedPid: string | null = null;
   private expanded: Set<string>;
   private dropdowns: Dropdown[] = [];
+  /** 左栏选区控制器：与 Todo / 导图左栏共用同一套多选行为 */
+  private readonly treeSelection: TreeSelection;
 
   constructor(
     private readonly container: HTMLElement,
     private readonly actions: NotebookTreeActions,
   ) {
     this.expanded = readExpanded();
+    this.treeSelection = new TreeSelection(container, {
+      pidAttribute: 'data-notebook-pid',
+      onChange: (count) => this.actions.onSelectionChange?.(count),
+    });
   }
 
   setNotebooks(notebooks: Notebook[]): void {
@@ -52,6 +63,35 @@ export class NotebookTreeView {
     this.render();
   }
 
+  /** 进入或退出多选模式 */
+  setMultiSelect(on: boolean): void {
+    this.treeSelection.setMultiSelect(on);
+    this.render();
+  }
+
+  isMultiSelect(): boolean {
+    return this.treeSelection.isMultiSelect();
+  }
+
+  /** 清空多选选区 */
+  clearSelection(): void {
+    this.treeSelection.clear();
+  }
+
+  /**
+   * 从选区移除某个 pid。
+   * 笔记本被删除后必须调用，否则选区操作条会一直显示已经不存在的选中项。
+   */
+  removeFromSelection(pid: string): void {
+    this.treeSelection.remove(pid);
+  }
+
+  /** 当前选中的笔记本 */
+  selectedNotebooks(): Notebook[] {
+    const pids = new Set(this.treeSelection.pids());
+    return this.notebooks.filter((item) => pids.has(item.pid));
+  }
+
   destroy(): void {
     this.destroyDropdowns();
     clear(this.container);
@@ -60,6 +100,7 @@ export class NotebookTreeView {
   private render(): void {
     this.destroyDropdowns();
     clear(this.container);
+    this.treeSelection.reset();
 
     const tree = el('div', { class: 'notebook-tree', role: 'tree' });
     const allRow = el('button', {
@@ -152,13 +193,17 @@ export class NotebookTreeView {
 
   private renderRow(notebook: Notebook, depth: number, hasChildren: boolean): HTMLElement {
     const selected = notebook.pid === this.selectedPid;
+    const multiSelected = this.treeSelection.selection.isSelected(notebook.pid)
+      && this.treeSelection.selection.size() > 1;
     const row = el('div', {
-      class: `nav-tree-row notebook-row${selected ? ' is-selected' : ''}`,
+      class: `nav-tree-row notebook-row${selected ? ' is-selected' : ''}${multiSelected ? ' is-multi-selected' : ''}`,
       role: 'treeitem',
       'aria-selected': String(selected),
       'aria-level': String(depth + 1),
     });
     row.style.setProperty('--tree-depth', String(depth));
+    // 行序用于 Shift 区间选择：按渲染顺序登记
+    this.treeSelection.registerRow(row, notebook.pid);
 
     const selectButton = el('button', { class: 'nav-item notebook-select' });
     if (hasChildren) {
@@ -194,8 +239,36 @@ export class NotebookTreeView {
     } else if (notebook.note_count > 0) {
       selectButton.appendChild(el('span', { class: 'nav-item-count' }, String(notebook.note_count)));
     }
-    selectButton.addEventListener('click', () => this.actions.onSelect(notebook.pid));
+    // 多选模式：行首显示复选框，勾选只改选区不触发切换笔记本。
+    // 复选框必须是 row 的独立子元素：嵌在 <button> 内属非法 HTML，
+    // WebKit 容错解析会重排结构，导致点击与事件冒泡不可预期。
+    if (this.treeSelection.isMultiSelect()) {
+      row.appendChild(this.treeSelection.createCheckbox(notebook.pid, `笔记本 ${notebook.title}`));
+    }
+    selectButton.addEventListener('click', (event) => {
+      const modifiers = { ctrl: event.ctrlKey, meta: event.metaKey, shift: event.shiftKey };
+      const plain = this.treeSelection.handleClick(notebook.pid, modifiers);
+      if (plain) this.actions.onSelect(notebook.pid);
+    });
     row.appendChild(selectButton);
+
+    // 右键菜单：自有笔记本与共享笔记本都绑定，避免落到未接管区域时弹出浏览器原生菜单；
+    // 多选命中多项时改用批量菜单
+    row.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      const picked = this.selectedNotebooks();
+      if (picked.length > 1) {
+        const batchMenu = this.actions.onBatchMenu?.(picked);
+        if (batchMenu) {
+          openContextMenu(event, batchMenu);
+          return;
+        }
+      }
+      const menuItems = notebook.shared_role === 'none'
+        ? this.buildMenuItems(notebook)
+        : this.buildSharedMenuItems(notebook);
+      openContextMenu(event, menuItems);
+    });
 
     if (notebook.shared_role === 'none') {
       const menuItems = this.buildMenuItems(notebook);
@@ -206,13 +279,20 @@ export class NotebookTreeView {
       more.appendChild(icon('more', 14));
       this.dropdowns.push(attachDropdown(more, () => menuItems));
       row.appendChild(more);
-      // 右键菜单与「⋯」按钮共用同一套菜单项
-      row.addEventListener('contextmenu', (event) => {
-        event.preventDefault();
-        openContextMenu(event, menuItems);
-      });
     }
     return row;
+  }
+
+  /** 共享笔记本行菜单：只读，不提供移动/复制/导出等写操作 */
+  private buildSharedMenuItems(notebook: Notebook): MenuItem[] {
+    return [
+      {
+        key: 'share',
+        label: '分享…',
+        icon: 'share',
+        onSelect: () => this.actions.onShare(notebook),
+      },
+    ];
   }
 
   /** 笔记本行菜单：与 Web 端一致（新建、重命名、移动、复制、分享、导出、回收站） */

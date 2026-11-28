@@ -96,6 +96,55 @@ export function openModal(opts: ModalOptions): () => void {
   return close;
 }
 
+/**
+ * 文本输入弹窗：返回输入的文本；取消或未填写返回 null。
+ * 用于批量重命名等需要逐条输入的场景。
+ */
+export function openTextPrompt(options: {
+  title: string;
+  label: string;
+  value?: string;
+  confirmText?: string;
+}): Promise<string | null> {
+  return new Promise((resolve) => {
+    const form = el('form', { class: 'modal-form' });
+    const label = el('label', { class: 'field' });
+    const labelText = el('span', { class: 'field-label' }, options.label);
+    const input = el('input', { class: 'input', type: 'text', maxlength: '500' });
+    input.value = options.value ?? '';
+    label.append(labelText, input);
+    const actions = el('div', { class: 'modal-actions' });
+    const cancel = el('button', { type: 'button' }, '取消');
+    const submit = el('button', { class: 'primary', type: 'submit' }, options.confirmText ?? '确定');
+    actions.append(cancel, submit);
+    form.append(label, actions);
+
+    let settled = false;
+    const finish = (value: string | null): void => {
+      if (settled) return;
+      settled = true;
+      close();
+      resolve(value);
+    };
+    const close = openModal({
+      title: options.title,
+      content: form,
+      onClose: () => {
+        if (settled) return;
+        settled = true;
+        resolve(null);
+      },
+    });
+    cancel.addEventListener('click', () => finish(null));
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      finish(input.value);
+    });
+    input.focus();
+    input.select();
+  });
+}
+
 /** 确认弹窗：危险操作二次确认（红色描边按钮），返回 true/false 经 callback */
 export function openConfirm(opts: {
   title: string;
