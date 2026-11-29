@@ -27,3 +27,4 @@ tmp/
 .env
 .env.*
 .claude/
+.codebuddy/
