@@ -23,15 +23,29 @@ export interface TrashViewOptions {
   onError?(error: ClientError): void;
 }
 
-/** 回收站对象类型筛选（全部类型 + 各业务类型） */
+/** 回收站对象类型筛选（全部类型 + 各业务类型）；文件夹归入所属业务类型 */
 const TRASH_KIND_OPTIONS: Array<[string, string]> = [
   ['', '全部类型'],
   ['note', '笔记'],
-  ['notebook', '笔记本'],
-  ['todo', 'Todo 事项'],
-  ['folder', 'Todo 文件夹'],
   ['mindmap', '思维导图'],
-  ['mindmap_folder', '思维导图文件夹'],
+  ['todo', 'Todo 事项'],
+];
+
+/** 筛选值到服务端 type 参数的映射：文件夹与所属业务类型合并查询 */
+const TRASH_KIND_QUERY: Record<string, TrashKind[]> = {
+  note: ['note', 'notebook'],
+  mindmap: ['mindmap', 'mindmap_folder'],
+  todo: ['todo', 'folder'],
+};
+
+/** 服务端回收站支持的全部对象类型；「全部类型」需逐类型请求后合并 */
+const ALL_TRASH_KINDS: TrashKind[] = [
+  'note',
+  'notebook',
+  'todo',
+  'folder',
+  'mindmap',
+  'mindmap_folder',
 ];
 
 /** 渲染回收站页面；返回清理函数 */
@@ -132,16 +146,28 @@ export function renderTrash(root: HTMLElement, options: TrashViewOptions = {}): 
     clear(list);
     list.appendChild(el('div', { class: 'note-list-loading' }, '加载中…'));
     try {
-      const result = await trashList(kind);
+      // 每个筛选项按服务端真实类型分别请求再合并，避免依赖服务端「不传 type 返回全部」的行为
+      const kinds = kind ? TRASH_KIND_QUERY[kind] : ALL_TRASH_KINDS;
+      const results = await Promise.all(kinds.map((k) => trashList(k)));
       if (destroyed) return;
-      const items = result.items;
+      // 同一对象可能被多个类型查询重复返回，按 type:pid 去重后按删除时间倒序
+      const seen = new Set<string>();
+      const items = results
+        .flatMap((r) => r.items)
+        .filter((item) => {
+          const key = `${item.type}:${item.pid}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        })
+        .sort((a, b) => Date.parse(b.deleted_at) - Date.parse(a.deleted_at));
       clear(list);
       emptyButton.disabled = items.length === 0;
       const filtered = keyword
         ? items.filter((item) => (item.title || '').toLowerCase().includes(keyword.toLowerCase()))
         : items;
       // 保留天数直接取服务端返回的站点当前设置
-      const retentionDays = result.retention_days;
+      const retentionDays = results[0].retention_days;
       retentionText.textContent = retentionDays > 0
         ? `当前站点保留策略为 ${retentionDays} 天。原笔记本已删除的笔记，还原时会要求选择新的目标笔记本。`
         : '原笔记本已删除的笔记，还原时会要求选择新的目标笔记本。';
