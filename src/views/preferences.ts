@@ -85,7 +85,7 @@ const RICHTEXT_TOOL_META: Record<string, ToolbarToolMeta> = {
   subscript: { label: '下标', glyph: 'x₂' },
   forecolor: { label: '文字颜色', glyph: 'A', color: true },
   backcolor: { label: '背景色', glyph: 'A', highlight: true },
-  removeformat: { label: '清除格式', glyph: 'Tx' },
+  removeformat: { label: '清除格式', icon: 'eraser' },
   lealign: { label: '对齐方式', icon: 'alignLeft' },
   bullist: { label: '无序列表', icon: 'list' },
   numlist: { label: '有序列表', icon: 'orderedList' },
