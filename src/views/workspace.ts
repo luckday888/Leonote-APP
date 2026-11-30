@@ -51,7 +51,7 @@ import { setSession, navigate } from '../router';
 import { el, clear } from '../core/dom';
 import { toRelativeTime } from '../core/time';
 import { errorText, WORKSPACE_TEXT } from '../core/messages';
-import { attachDropdown, type Dropdown, type MenuItem } from '../components/dropdown';
+import { type Dropdown, type MenuItem } from '../components/dropdown';
 import { openContextMenu } from '../components/context-menu';
 import { openModal, openConfirm, openTextPrompt } from '../components/modal';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
@@ -94,18 +94,7 @@ export function renderWorkspace(
 
   const page = el('div', { class: 'workspace' });
 
-  const newNoteButton = el('button', { class: 'button button-primary' });
-  newNoteButton.appendChild(icon('plus', 16));
-  newNoteButton.appendChild(el('span', {}, '新建笔记'));
   const smallNewNoteButton = iconButton('plus', '新建笔记', { className: 'icon-button small', size: 16 });
-  const exportButton = el('button', { class: 'button button-secondary' });
-  exportButton.appendChild(icon('download', 16));
-  exportButton.appendChild(el('span', { class: 'button-label-optional' }, '导出'));
-  const exportDropdown = attachDropdown(exportButton, () => [
-    { key: 'md', label: '导出为 Markdown', onSelect: () => void startBatchExport('markdown') },
-    { key: 'html', label: '导出为 HTML', onSelect: () => void startBatchExport('html') },
-    { key: 'pdf', label: '导出为 PDF', onSelect: () => void startBatchExport('pdf') },
-  ] satisfies MenuItem[]);
 
   // 顶栏通用内容：搜索框、同步冲突、写作模式、同步状态、主题切换
   const topbar = createTopbarCommon({
@@ -125,8 +114,6 @@ export function renderWorkspace(
     },
     onError: showError,
   });
-  const [conflictButton, writingButton, syncHost, themeButton] = topbar.actions;
-  topbar.actions = [syncHost, conflictButton, writingButton, exportButton, newNoteButton, themeButton];
   const search = topbar.search;
 
   // 二级导航：全局入口 + 笔记本树 + 标签（两区之间可拖拽调整高度）
@@ -195,7 +182,7 @@ export function renderWorkspace(
   const shell = createAppShell({
     active: 'notes',
     title: '笔记',
-    subtitle: '所有内容均已缓存到本机',
+    subtitle: '本地优先，自动同步',
     isAdmin: Boolean(session.user?.is_admin),
     search: topbar.searchHost,
     nav: secondaryNav,
@@ -2124,9 +2111,6 @@ export function renderWorkspace(
     });
   };
   newNotebookButton.addEventListener('click', () => createNotebook(null));
-  newNoteButton.addEventListener('click', () => {
-    void createNote();
-  });
   smallNewNoteButton.addEventListener('click', () => {
     void createNote();
   });
@@ -2268,7 +2252,6 @@ export function renderWorkspace(
     listResizer.destroy();
     splitResizer.destroy();
     shell.navResizer?.destroy();
-    exportDropdown.destroy();
     unsubscribeSync();
     unregisterWorkspaceActions();
     page.removeEventListener('click', interceptShareLinks);

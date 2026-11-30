@@ -124,7 +124,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   const shell = createAppShell({
     active: 'todos',
     title: 'Todo',
-    subtitle: '文件夹 · 状态筛选 · JSON 导入导出',
+    subtitle: '今日待办与进度一目了然',
     search: topbar.searchHost,
     nav: sidebar,
     mainClass: 'app-main-subtle full-bleed',

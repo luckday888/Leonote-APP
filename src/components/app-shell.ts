@@ -10,7 +10,7 @@ import { toast } from './toast';
 import { logout } from '../ipc/auth';
 import { attachPaneResizer, type PaneResizer } from './pane-resizer';
 import { storageGet, storageSet } from '../core/storage';
-import { getStoredTheme, setTheme, type Theme } from '../core/theme';
+import { setTheme } from '../core/theme';
 
 /** 保留 trash / shared 作为视图的 active 值：它们在笔记二级导航中高亮，一级模块栏归入笔记 */
 export type ModuleId = 'notes' | 'todos' | 'mindmaps' | 'import' | 'shared' | 'admin' | 'trash' | 'preferences' | 'account';
@@ -261,23 +261,22 @@ function buildTopbar(options: AppShellOptions): HTMLElement {
   return topbar;
 }
 
-/** 顶栏默认主题按钮：复用现有主题存储与切换逻辑 */
+/** 顶栏默认主题按钮：单击直接切换深浅 */
 function buildThemeButton(): HTMLElement {
+  const isDark = (): boolean => document.documentElement.getAttribute('data-theme') === 'dark';
   const button = el('button', {
     class: 'icon-button',
     type: 'button',
-    'aria-label': '切换主题',
-    title: '切换主题',
+    'aria-label': isDark() ? '切换到浅色主题' : '切换到深色主题',
+    title: isDark() ? '切换到浅色主题' : '切换到深色主题',
   });
-  button.appendChild(icon('sun', 18));
-  void attachDropdown(button, () => {
-    const current = getStoredTheme();
-    const mark = (value: Theme): string => (current === value ? ' ✓' : '');
-    return [
-      { key: 'light', label: `浅色${mark('light')}`, onSelect: () => setTheme('light') },
-      { key: 'dark', label: `深色${mark('dark')}`, onSelect: () => setTheme('dark') },
-      { key: 'system', label: `跟随系统${mark('system')}`, onSelect: () => setTheme('system') },
-    ];
+  button.appendChild(icon(isDark() ? 'moon' : 'sun', 18));
+  button.addEventListener('click', () => {
+    const next = isDark() ? 'light' : 'dark';
+    setTheme(next);
+    button.replaceChildren(icon(next === 'dark' ? 'moon' : 'sun', 18));
+    button.setAttribute('aria-label', next === 'dark' ? '切换到浅色主题' : '切换到深色主题');
+    button.title = next === 'dark' ? '切换到浅色主题' : '切换到深色主题';
   });
   return button;
 }

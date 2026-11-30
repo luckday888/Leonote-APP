@@ -8,7 +8,6 @@ import { errorText } from '../core/messages';
 import { TreeSelection } from '../core/selection';
 import type { ClientError } from '../ipc/client';
 import {
-  defaultMindmapData,
   mindmapAttachmentDownload,
   mindmapAttachmentUpload,
   mindmapCreate,
@@ -76,9 +75,6 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   const page = el('section', { class: 'mindmaps-page' });
   const style = el('style');
   style.textContent = VIEW_STYLE;
-  const newFolder = el('button', { class: 'button button-secondary' }, '新建文件夹');
-  const newMap = el('button', { class: 'button button-primary' }, '新建导图');
-
   const folderPane = el('aside', { class: 'app-secondary-nav mindmaps-folder-pane' });
   const folderTitle = el('div', { class: 'nav-section-head' });
   folderTitle.appendChild(el('span', { class: 'nav-section-title' }, '文件夹'));
@@ -153,11 +149,11 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   const shell = createAppShell({
     active: 'mindmaps',
     title: '思维导图',
-    subtitle: '文件夹 · 布局 · 主题 · 演示',
+    subtitle: '从中心主题展开思路',
     search: topbar.searchHost,
     nav: folderPane,
     mainClass: 'app-main-subtle full-bleed',
-    actions: [...topbar.actions, newFolder, newMap],
+    actions: topbar.actions,
     onNavigate: (path) => navigate(path),
     userMenuItems: sharedUserMenuItems(),
   });
@@ -1050,32 +1046,6 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
       },
     });
   }
-
-  newFolder.addEventListener('click', () => {
-    const parentPid = selectedFolderPid || undefined;
-    openFolderNameDialog(parentPid ? '新建子文件夹' : '新建文件夹', '', (name) => {
-      void createFolder(name, parentPid);
-    });
-  });
-  newMap.addEventListener('click', () => {
-    openFolderNameDialog('新建思维导图', '无标题', (name) => {
-      void (async () => {
-        try {
-          const folderPid = selectedFolderPid || undefined;
-          const created = await mindmapCreate({
-            title: name,
-            folderPid,
-            data: JSON.stringify(defaultMindmapData()),
-          });
-          await refreshMindmaps();
-          await openMindmap(created.pid);
-          toast('思维导图已创建', 'success');
-        } catch (error) {
-          showError(error);
-        }
-      })();
-    });
-  });
 
   const beforeUnload = (event: BeforeUnloadEvent): void => {
     if (activeEditor?.hasUnsavedChanges()) {

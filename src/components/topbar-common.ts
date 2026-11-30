@@ -4,13 +4,13 @@
 
 import { el } from '../core/dom';
 import { icon, iconButton } from './icons';
-import { attachDropdown, type Dropdown } from './dropdown';
+import { attachDropdown } from './dropdown';
 import { ConflictCenter } from './conflict-center';
 import { SyncStatusBadge } from './sync-status';
 import { openModal } from './modal';
 import { toast } from './toast';
 import { conflictsList, conflictResolve, syncNow, syncStatus } from '../ipc/sync';
-import { getStoredTheme, setTheme, type Theme } from '../core/theme';
+import { setTheme, type Theme } from '../core/theme';
 import { storageGet, storageSet } from '../core/storage';
 import type { SearchType } from '../ipc/search';
 
@@ -66,23 +66,25 @@ export interface TopbarCommon {
   destroy(): void;
 }
 
-/** 构建主题切换按钮（亮/暗/跟随系统） */
+/** 构建主题切换按钮：单击直接在浅色/深色之间切换，不弹菜单 */
 function buildThemeButton(onChanged?: (theme: Theme) => void): HTMLElement {
-  const btn = iconButton('sun', '切换主题', { className: 'icon-button' });
-  btn.title = '切换主题';
+  const isDark = (): boolean => document.documentElement.getAttribute('data-theme') === 'dark';
+  const btn = iconButton(isDark() ? 'moon' : 'sun', '切换主题', { className: 'icon-button' });
 
-  let dd: Dropdown | null = null;
-  dd = attachDropdown(btn, () => {
-    const current = getStoredTheme();
-    const mark = (t: Theme): string => (t === current ? ' ✓' : '');
-    return [
-      { key: 'light', label: `浅色${mark('light')}`, onSelect: () => { setTheme('light'); onChanged?.('light'); } },
-      { key: 'dark', label: `深色${mark('dark')}`, onSelect: () => { setTheme('dark'); onChanged?.('dark'); } },
-      { key: 'system', label: `跟随系统${mark('system')}`, onSelect: () => { setTheme('system'); onChanged?.('system'); } },
-    ];
+  const syncButton = (dark: boolean): void => {
+    btn.replaceChildren(icon(dark ? 'moon' : 'sun', 18));
+    btn.setAttribute('aria-label', dark ? '切换到浅色主题' : '切换到深色主题');
+    btn.title = dark ? '切换到浅色主题' : '切换到深色主题';
+  };
+  syncButton(isDark());
+
+  btn.addEventListener('click', () => {
+    const next: Theme = isDark() ? 'light' : 'dark';
+    setTheme(next);
+    syncButton(next === 'dark');
+    onChanged?.(next);
   });
 
-  void dd;
   return btn;
 }
 
@@ -203,9 +205,9 @@ export function createTopbarCommon(options: TopbarCommonOptions = {}): TopbarCom
   applyWritingMode(storageGet(WRITING_MODE_KEY) === '1');
 
   const actions = [
+    syncHost,
     conflictButton,
     writingButton,
-    syncHost,
     buildThemeButton(options.onThemeChange),
   ];
 
