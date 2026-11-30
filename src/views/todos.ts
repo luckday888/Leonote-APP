@@ -1,19 +1,19 @@
 // Todo 清单独立视图：文件夹树、状态筛选、排序及本地优先写操作
 
-import { attachDropdown, type Dropdown, type MenuItem } from '../components/dropdown';
+import type { Dropdown, MenuItem } from '../components/dropdown';
 import { openContextMenu } from '../components/context-menu';
 import { openConfirm, openModal, openTextPrompt, type ModalOptions } from '../components/modal';
 import { createDateTimePicker } from '../components/date-time-picker';
-import { TodoListView } from '../components/todo-list';
+import { TodoListView, type TodoGroup } from '../components/todo-list';
 import { openShareForTarget } from '../components/share-dialog';
 import { toast } from '../components/toast';
 import { clear, el } from '../core/dom';
-import { storageGet, storageSet } from '../core/storage';
+import { storageGet } from '../core/storage';
 import { errorText } from '../core/messages';
-import { TreeSelection } from '../core/selection';
+import { createSelection, TreeSelection } from '../core/selection';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
 import { createTopbarCommon } from '../components/topbar-common';
-import { iconButton } from '../components/icons';
+import { icon, iconButton } from '../components/icons';
 import { navigate } from '../router';
 import type { ClientError } from '../ipc/client';
 import {
@@ -50,53 +50,115 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   clear(root);
 
   const page = el('section', { class: 'todo-page', 'aria-label': 'Todo 清单' });
-  const sidebar = el('aside', { class: 'app-secondary-nav todo-sidebar' });
+  const sidebar = el('aside', { class: 'app-secondary-nav todo-sidebar', 'aria-label': 'Todo 文件夹导航' });
+
+  const quickSection = el('section', { class: 'nav-section' });
+  const allShortcut = navShortcut('全部事项', 'inbox', () => applyQuickFilter(null, 'all', 'none'));
+  const todayShortcut = navShortcut('今天', 'calendar', () => applyQuickFilter(null, 'open', 'today'));
+  const doneShortcut = navShortcut('已完成', 'check', () => applyQuickFilter(null, 'done', 'none'));
+  quickSection.append(allShortcut, todayShortcut, doneShortcut);
+
+  const folderSection = el('section', { class: 'nav-section' });
   const sidebarHead = el('div', { class: 'nav-section-head' });
-  const newFolderButton = iconButton('plus', '新建文件夹', { className: 'icon-button small', size: 15 });
-  // 左栏多选开关：进入多选模式后文件夹行显示复选框
-  const folderMultiSelectButton = iconButton('checks', '多选', { className: 'icon-button small', size: 15 });
+  const folderMultiSelectButton = iconButton('checks', '多选文件夹', { className: 'icon-button small', size: 15 });
   folderMultiSelectButton.setAttribute('aria-pressed', 'false');
-  sidebarHead.appendChild(el('span', { class: 'nav-section-title' }, '文件夹'));
-  sidebarHead.append(folderMultiSelectButton, newFolderButton);
-  // 左栏选区操作条：仅手动开启多选模式时显示
+  const newFolderButton = iconButton('plus', '新建文件夹', { className: 'icon-button small', size: 15 });
+  sidebarHead.append(el('span', { class: 'nav-section-title' }, '文件夹'), folderMultiSelectButton, newFolderButton);
+  // 左栏选区操作条：与笔记 / 导图一致，放在标题行与树之间
   const folderSelectionBar = el('div', { class: 'selection-bar', hidden: 'true' });
   const folderSelectionText = el('span', { class: 'selection-count', role: 'status', 'aria-atomic': 'true' }, '已选 0 项');
-  const folderClearSelectionButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '取消选择');
-  folderSelectionBar.append(folderSelectionText, folderClearSelectionButton);
+  const folderSelectAllButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '全选');
+  const folderInvertButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '反选');
+  folderSelectionBar.append(folderSelectionText, folderSelectAllButton, folderInvertButton);
   const folderTreeNode = el('div', { class: 'todo-folder-tree', role: 'tree' });
-  sidebar.append(sidebarHead, folderSelectionBar, folderTreeNode);
+  folderSection.append(sidebarHead, folderSelectionBar, folderTreeNode);
+  sidebar.append(quickSection, folderSection);
+
+  // 左栏空白区右键：收起原型未展示、但现有功能必须保留的全局入口
+  sidebar.addEventListener('contextmenu', (event) => {
+    const target = event.target as Element | null;
+    if (target?.closest('button, .nav-tree-row')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openContextMenu(event, [
+      { key: 'new-todo', label: '新建事项…', icon: 'plus', onSelect: () => openTodoEditor(null) },
+      { key: 'import', label: '导入 JSON（全部）', icon: 'upload', onSelect: () => importInput.click() },
+      { key: 'export', label: '导出 JSON（全部）', icon: 'download', onSelect: () => exportTodos() },
+      { key: 'divider', label: '', divider: true },
+      { key: 'multi', label: '多选文件夹', icon: 'checks', onSelect: () => setFolderMultiSelect(true) },
+    ]);
+  });
 
   const content = el('section', { class: 'todo-content' });
-  const toolbar = el('div', { class: 'todo-toolbar' });
-  const listTitle = el('h2', { class: 'todo-list-title' }, '全部事项');
-  const newTodoButton = el('button', { class: 'button button-primary', type: 'button' }, '新建事项');
-  const importButton = el('button', { class: 'button button-secondary', type: 'button' }, '导入 JSON');
-  const exportButton = el('button', { class: 'button button-secondary', type: 'button' }, '导出 JSON');
-  const duplicateFolderButton = el('button', { class: 'button button-secondary', type: 'button', disabled: 'true' }, '复制文件夹');
-  const importInput = el('input', { type: 'file', accept: '.json,application/json', hidden: 'true' });
-  const statusSelect = el('select', { class: 'select todo-select', 'aria-label': '按完成状态筛选' });
+  const heading = el('div', { class: 'todo-heading' });
+  const headingText = el('div');
+  const listTitle = el('h2', {}, '全部事项');
+  const headingSubtitle = el('p', {}, '0 项待完成 · 0 项今天到期');
+  headingText.append(listTitle, headingSubtitle);
+  const statusSelect = el('select', { class: 'select', 'aria-label': '按完成状态筛选', style: 'width:126px' });
   appendOptions(statusSelect, [
     ['open', '待完成'],
     ['done', '已完成'],
     ['all', '全部事项'],
   ]);
-  const sortSelect = el('select', { class: 'select todo-select', 'aria-label': '事项排序方式' });
+  const sortSelect = el('select', { class: 'select', 'aria-label': '事项排序方式', style: 'width:142px' });
   appendOptions(sortSelect, [
     ['due_asc', '截止时间升序'],
     ['due_desc', '截止时间降序'],
     ['updated_desc', '最近更新'],
   ]);
-  const filters = el('div', { class: 'todo-filters' });
-  filters.append(statusSelect, sortSelect);
-  toolbar.append(listTitle, filters, duplicateFolderButton, importButton, exportButton, newTodoButton);
+  const headingNewTodoButton = el('button', { class: 'button button-primary button-small', type: 'button' }, '新建事项');
+  headingNewTodoButton.prepend(icon('plus', 16));
+  const filters = el('div', { class: 'row' });
+  filters.append(statusSelect, sortSelect, headingNewTodoButton);
+  heading.append(headingText, filters);
+
+  const quickForm = el('form', { class: 'todo-quick-add', 'data-form': 'quick-todo' });
+  const quickInput = el('input', {
+    type: 'text',
+    'aria-label': '快速新建事项',
+    placeholder: '记录要做的事，按 Enter 快速创建',
+  });
+  const quickSubmit = el('button', { class: 'button button-primary button-small', type: 'submit' }, '添加');
+  quickForm.append(icon('plus', 19), quickInput, quickSubmit);
+
+  const itemToolbar = el('div', { class: 'todo-item-toolbar' });
+  const itemToolbarLeft = el('div', { class: 'row' });
+  const itemSelectionBar = el('div', { class: 'todo-item-selection-bar', hidden: 'true' });
+  const itemSelectionText = el('span', { class: 'selection-count', role: 'status', 'aria-atomic': 'true' }, '已选 0 项');
+  const itemSelectAllButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '全选');
+  const itemInvertButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '反选');
+  itemSelectionBar.append(itemSelectionText, itemSelectAllButton, itemInvertButton);
+  itemToolbarLeft.appendChild(itemSelectionBar);
+  const itemToolbarRight = el('div', { class: 'row' });
+  const itemMultiSelectButton = iconButton('checks', '多选事项', { className: 'icon-button small', size: 15 });
+  itemMultiSelectButton.setAttribute('aria-pressed', 'false');
+  const viewToggle = el('div', { class: 'todo-view-toggle' });
+  const listViewButton = iconButton('list', '列表视图', { className: 'icon-button small active', size: 15 });
+  listViewButton.setAttribute('aria-pressed', 'true');
+  const gridViewButton = iconButton('grid', '网格视图', { className: 'icon-button small', size: 15 });
+  gridViewButton.setAttribute('aria-pressed', 'false');
+  viewToggle.append(listViewButton, gridViewButton);
+  itemToolbarRight.append(itemMultiSelectButton, viewToggle);
+  itemToolbar.append(itemToolbarLeft, itemToolbarRight);
+
+  const importInput = el('input', { type: 'file', accept: '.json,application/json', hidden: 'true' });
   const loading = el('div', { class: 'todo-loading', role: 'status' }, '加载中…');
   loading.hidden = true;
   const empty = el('div', { class: 'todo-empty' });
   empty.hidden = true;
-  const listBody = el('div', { class: 'todo-list', 'aria-live': 'polite' });
-  // Todo 只有两栏：左栏文件夹树 + 中栏事项列表，无右侧详情区
+  const listBody = el('div', { class: 'todo-list-host', 'aria-live': 'polite' });
+  const loadMoreWrap = el('div', { class: 'todo-load-more' });
+  const loadMoreButton = el('button', { class: 'button button-secondary', type: 'button' }, '加载更多');
+  loadMoreWrap.appendChild(loadMoreButton);
+
+  // 滚动容器只包事项区域，滚动条不会出现在标题、快速新建和工具行右侧
+  const listScroll = el('div', { class: 'todo-list-scroll' });
+  listScroll.append(loading, empty, listBody, loadMoreWrap, importInput);
+
+  // Todo 只有两栏：左栏文件夹导航 + 右栏事项列表，无右侧详情区
   const listPane = el('section', { class: 'todo-list-pane' });
-  listPane.append(toolbar, loading, empty, listBody, importInput);
+  listPane.append(heading, quickForm, itemToolbar, listScroll);
   content.append(listPane);
 
   // 顶栏通用内容：搜索框、同步冲突、写作模式、同步状态、主题切换
@@ -139,7 +201,15 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   let folders: TodoFolder[] = [];
   let todos: Todo[] = [];
   let selectedFolder = options.initialFolderPid ?? null;
-  let status: TodoStatus = options.initialStatus ?? 'open';
+  let status: TodoStatus = options.initialStatus ?? 'all';
+  let quickFilter: 'none' | 'today' = 'none';
+  let visibleCount = 10;
+  let visibleTotal = 0;
+  let visibleTodos: Todo[] = [];
+  let itemMultiSelect = false;
+  let gridView = false;
+  const itemSelection = createSelection();
+  itemSelection.onChange(() => updateItemSelectionBar());
   let sort: TodoSort = 'due_asc';
   let refreshSequence = 0;
   let destroyed = false;
@@ -155,23 +225,132 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     },
   });
 
-  /** 切换左栏多选模式 */
+  /** 切换左栏多选模式：入口移到文件夹菜单，视觉上不再占用原型标题栏 */
   const setFolderMultiSelect = (on: boolean): void => {
     folderSelection.setMultiSelect(on);
     document.body.classList.toggle('left-multi-select', on);
     folderMultiSelectButton.setAttribute('aria-pressed', String(on));
-    folderMultiSelectButton.setAttribute('aria-label', on ? '退出多选' : '多选');
+    folderMultiSelectButton.setAttribute('aria-label', on ? '退出多选' : '多选文件夹');
     folderMultiSelectButton.classList.toggle('active', on);
     folderSelectionBar.hidden = !on;
-    // 保留进入多选模式前已选中的项，计数按真实选区刷新
     folderSelectionText.textContent = `已选 ${folderSelection.selection.size()} 项`;
     renderFolderTree();
   };
   folderMultiSelectButton.addEventListener('click', () => setFolderMultiSelect(!folderSelection.isMultiSelect()));
-  folderClearSelectionButton.addEventListener('click', () => folderSelection.clear());
+
+  function visibleFolderPids(): string[] {
+    return Array.from(folderTreeNode.querySelectorAll<HTMLElement>('[data-todo-folder-pid]'))
+      .map((row) => row.getAttribute('data-todo-folder-pid') ?? '')
+      .filter((pid) => pid.length > 0);
+  }
+
+  folderSelectAllButton.addEventListener('click', () => {
+    const pids = visibleFolderPids();
+    if (pids.length === 0) return;
+    folderSelection.selection.selectOnly(pids[0]);
+    if (pids.length > 1) folderSelection.selection.selectRange(pids, pids[pids.length - 1]);
+  });
+  folderInvertButton.addEventListener('click', () => {
+    for (const pid of visibleFolderPids()) folderSelection.selection.toggle(pid);
+  });
 
   statusSelect.value = status;
   sortSelect.value = sort;
+
+  function navShortcut(label: string, iconName: string, onSelect: () => void): HTMLButtonElement {
+    const button = el('button', { class: 'nav-item', type: 'button' });
+    button.append(icon(iconName, 17), el('span', { class: 'nav-item-label' }, label), el('span', { class: 'nav-item-count' }, '0'));
+    button.addEventListener('click', onSelect);
+    return button;
+  }
+
+  function applyQuickFilter(folderPid: string | null, nextStatus: TodoStatus, filter: 'none' | 'today'): void {
+    selectedFolder = folderPid;
+    status = nextStatus;
+    quickFilter = filter;
+    statusSelect.value = nextStatus;
+    visibleCount = 10;
+    options.onFolderChange?.(folderPid);
+    renderAll();
+  }
+
+  function updateItemSelectionBar(): void {
+    const count = itemSelection.size();
+    itemSelectionText.textContent = `已选 ${count} 项`;
+    itemSelectionBar.hidden = !itemMultiSelect;
+  }
+
+  function applyGridView(on: boolean): void {
+    gridView = on;
+    listBody.classList.toggle('is-grid', on);
+    listViewButton.classList.toggle('active', !on);
+    gridViewButton.classList.toggle('active', on);
+    listViewButton.setAttribute('aria-pressed', String(!on));
+    gridViewButton.setAttribute('aria-pressed', String(on));
+  }
+
+  function setItemMultiSelect(on: boolean): void {
+    itemMultiSelect = on;
+    if (!on) itemSelection.clear();
+    itemMultiSelectButton.setAttribute('aria-pressed', String(on));
+    itemMultiSelectButton.setAttribute('aria-label', on ? '退出多选' : '多选事项');
+    itemMultiSelectButton.classList.toggle('active', on);
+    updateItemSelectionBar();
+    syncItemSelectionUi();
+  }
+
+  function toggleItemSelection(
+    pid: string,
+    modifiers: { ctrl?: boolean; meta?: boolean; shift?: boolean },
+  ): void {
+    const ordered = visibleTodos.map((todo) => todo.pid);
+    if (modifiers.shift) itemSelection.selectRange(ordered, pid);
+    else if (modifiers.ctrl || modifiers.meta) itemSelection.toggle(pid);
+    else itemSelection.selectOnly(pid);
+    updateItemSelectionBar();
+    syncItemSelectionUi();
+  }
+
+  function syncItemSelectionUi(): void {
+    for (const row of Array.from(listBody.querySelectorAll<HTMLElement>('.todo-item'))) {
+      const pid = row.dataset.todoPid ?? '';
+      let box = row.querySelector<HTMLInputElement>('.item-select-checkbox');
+      if (itemMultiSelect && !box) {
+        const title = visibleTodos.find((todo) => todo.pid === pid)?.title ?? '事项';
+        box = el('input', {
+          class: 'item-select-checkbox',
+          type: 'checkbox',
+          'aria-label': `选择事项“${title}”`,
+        });
+        box.addEventListener('change', () => toggleItemSelection(pid, { ctrl: true }));
+        row.insertBefore(box, row.firstChild);
+        row.addEventListener('click', onItemRowClick, true);
+      }
+      if (!itemMultiSelect && box) box.remove();
+      if (box) box.checked = itemSelection.isSelected(pid);
+      row.classList.toggle(
+        'is-multi-selected',
+        itemMultiSelect && itemSelection.isSelected(pid) && itemSelection.size() > 1,
+      );
+    }
+  }
+
+  function onItemRowClick(event: MouseEvent): void {
+    if (!itemMultiSelect) return;
+    const target = event.target as Element | null;
+    if (target?.closest('input, button:not(.todo-title), a')) return;
+    const row = target?.closest<HTMLElement>('.todo-item');
+    const pid = row?.dataset.todoPid;
+    if (!pid) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleItemSelection(pid, { ctrl: event.ctrlKey, meta: event.metaKey, shift: event.shiftKey });
+  }
+
+  function selectedTodoItems(): Todo[] {
+    const pids = new Set(itemSelection.pids());
+    return visibleTodos.filter((todo) => pids.has(todo.pid));
+  }
 
   const listView = new TodoListView(listBody, {
     onToggle: toggleTodo,
@@ -180,7 +359,13 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       openShareForTarget('todo', todo.pid, todo.title, showError);
     },
     onDelete: confirmDeleteTodo,
-    menuItems: (todo) => [
+    menuItems: (todo) => (itemMultiSelect && itemSelection.size() > 1
+      ? itemBatchMenu()
+      : todoMenuItems(todo)),
+  });
+
+  function todoMenuItems(todo: Todo): MenuItem[] {
+    return [
       { key: 'rename', label: '重命名', icon: 'edit', onSelect: () => openTodoEditor(todo) },
       {
         key: 'move',
@@ -240,8 +425,153 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       { key: 'export', label: '导出（JSON）', icon: 'download', onSelect: () => exportTodo(todo) },
       { key: 'divider', label: '', divider: true },
       { key: 'delete', label: '移入回收站', icon: 'trash', danger: true, onSelect: () => confirmDeleteTodo(todo) },
-    ],
-  });
+    ];
+  }
+
+  function itemBatchMenu(): MenuItem[] {
+    const items = selectedTodoItems();
+    return [
+      { key: 'count', label: `已选 ${items.length} 项事项`, disabled: true },
+      { key: 'rename', label: '重命名', icon: 'edit', onSelect: () => void batchRenameTodos(items) },
+      {
+        key: 'move',
+        label: '移动到…',
+        icon: 'arrowRight',
+        children: todoTargetSubmenu((targetPid) => void batchMoveTodos(items, targetPid)),
+      },
+      {
+        key: 'copy',
+        label: '复制到…',
+        icon: 'copy',
+        children: todoTargetSubmenu((targetPid) => void batchCopyTodos(items, targetPid)),
+      },
+      {
+        key: 'share',
+        label: '分享…',
+        icon: 'share',
+        onSelect: () => {
+          openShareForTarget('todo', items[0].pid, items[0].title, showError);
+          toast(`已打开第 1 项事项的分享设置（共 ${items.length} 项）`, 'info');
+        },
+      },
+      { key: 'export', label: '导出（JSON）', icon: 'download', onSelect: () => void batchExportTodos(items) },
+      { key: 'divider', label: '', divider: true },
+      {
+        key: 'delete',
+        label: '移到回收站',
+        icon: 'trash',
+        danger: true,
+        onSelect: () => batchDeleteTodos(items),
+      },
+    ];
+  }
+
+  async function batchRenameTodos(items: Todo[]): Promise<void> {
+    let renamed = 0;
+    for (const todo of items) {
+      const title = await openTextPrompt({
+        title: '重命名事项',
+        label: '事项标题',
+        value: todo.title,
+        confirmText: '保存',
+      });
+      if (title === null) continue;
+      const next = title.trim();
+      if (!next || next === todo.title) continue;
+      try {
+        await todoUpdate(todo.pid, {
+          folderPid: todo.folder_pid,
+          title: next,
+          note: todo.note,
+          priority: todo.priority,
+          dueAt: todo.due_at,
+          sortOrder: todo.sort_order,
+        });
+        renamed += 1;
+      } catch (error) {
+        showError(error);
+      }
+    }
+    itemSelection.clear();
+    await reload();
+    if (renamed > 0) toast(`已重命名 ${renamed} 项事项`, 'success');
+  }
+
+  async function batchMoveTodos(items: Todo[], targetPid: string | null): Promise<void> {
+    try {
+      for (const todo of items) {
+        await todoUpdate(todo.pid, {
+          folderPid: targetPid,
+          title: todo.title,
+          note: todo.note,
+          priority: todo.priority,
+          dueAt: todo.due_at,
+          sortOrder: todo.sort_order,
+        });
+      }
+      itemSelection.clear();
+      await reload();
+      toast(`已移动 ${items.length} 项事项`, 'success');
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function batchCopyTodos(items: Todo[], targetPid: string | null): Promise<void> {
+    try {
+      for (const todo of items) {
+        await todoCreate({
+          folderPid: targetPid,
+          title: todo.title,
+          note: todo.note,
+          done: todo.done,
+          priority: todo.priority,
+          dueAt: todo.due_at,
+          sortOrder: todo.sort_order,
+        });
+      }
+      itemSelection.clear();
+      await reload();
+      toast(`已复制 ${items.length} 项事项`, 'success');
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function batchExportTodos(items: Todo[]): Promise<void> {
+    try {
+      const bytes = await todoJsonExport({
+        version: 1,
+        exported_at: new Date().toISOString(),
+        folders,
+        todos: items,
+      });
+      if (bytes !== null) toast(`Todo JSON 已导出（${bytes} 字节）`, 'success');
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  function batchDeleteTodos(items: Todo[]): void {
+    openViewConfirm({
+      title: '删除 Todo 事项',
+      message: `确定将选中的 ${items.length} 项事项移入回收站吗？`,
+      confirmText: '删除',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          try {
+            for (const todo of items) await todoDelete(todo.pid);
+            itemSelection.clear();
+            await reload();
+            toast(`已将 ${items.length} 项事项移入回收站`, 'success');
+          } catch (error) {
+            showError(error);
+          }
+        })();
+      },
+    });
+  }
 
   /** 事项「移动到/复制到」级联子菜单：含「未分类」目标，按文件夹层级展开 */
   function todoTargetSubmenu(onPick: (targetPid: string | null) => void): MenuItem[] {
@@ -343,6 +673,10 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       if (destroyed || sequence !== refreshSequence) return;
       folders = folderResult.folders;
       todos = todoResult.todos;
+      // 首次使用默认展开全部，和原型一致；用户手动折叠后按本地记忆恢复
+      if (storageGet(EXPANDED_STORAGE_KEY) === null) {
+        for (const folder of folders) expanded.add(folder.pid);
+      }
       if (selectedFolder && !folders.some((folder) => folder.pid === selectedFolder)) {
         selectedFolder = null;
         options.onFolderChange?.(null);
@@ -356,9 +690,45 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   }
 
   function renderAll(): void {
-    duplicateFolderButton.disabled = !selectedFolder;
+    renderQuickNav();
     renderFolderTree();
     renderList();
+  }
+
+  /** 左栏快捷区：全部事项 / 今天 / 已完成，计数随事项变化 */
+  function renderQuickNav(): void {
+    const todayStart = startOfToday();
+    const todayEnd = todayStart + 24 * 60 * 60 * 1000;
+    const total = todos.length;
+    const open = todos.filter((todo) => !todo.done).length;
+    const today = todos.filter((todo) => {
+      if (!todo.due_at || todo.done) return false;
+      const value = dateValue(todo.due_at);
+      return value >= todayStart && value < todayEnd;
+    }).length;
+    const counts: Record<string, number> = {
+      '全部事项': open,
+      '今天': today,
+      '已完成': todos.length - open,
+    };
+    const totalText: Record<string, string> = {
+      '全部事项': `${open}/${total}`,
+      '今天': String(today),
+      '已完成': String(todos.length - open),
+    };
+    for (const row of [allShortcut, todayShortcut, doneShortcut]) {
+      const label = row.querySelector('.nav-item-label')?.textContent ?? '';
+      const count = row.querySelector('.nav-item-count');
+      if (count) count.textContent = totalText[label] ?? String(counts[label] ?? 0);
+      const active = label === '全部事项'
+        ? selectedFolder === null && quickFilter === 'none' && status === 'all'
+        : label === '今天'
+          ? quickFilter === 'today'
+          : status === 'done' && quickFilter === 'none' && selectedFolder === null;
+      row.classList.toggle('active', active);
+      if (active) row.setAttribute('aria-current', 'page');
+      else row.removeAttribute('aria-current');
+    }
   }
 
   function renderFolderTree(): void {
@@ -366,7 +736,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     dropdowns = [];
     clear(folderTreeNode);
     folderSelection.reset();
-    folderTreeNode.appendChild(folderShortcut('全部事项', null));
+    // 未分类排在“文件夹”区首位，自定义文件夹依次排在它下面
     folderTreeNode.appendChild(folderShortcut('未分类', ''));
 
     const byPid = new Map(folders.map((folder) => [folder.pid, folder]));
@@ -394,48 +764,28 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       const multiSelected = folderSelection.selection.isSelected(folder.pid)
         && folderSelection.selection.size() > 1;
       const row = el('div', {
-        class: `todo-folder-row${selectedFolder === folder.pid ? ' is-selected' : ''}${multiSelected ? ' is-multi-selected' : ''}`,
+        class: `nav-tree-row${selectedFolder === folder.pid ? ' active' : ''}${multiSelected ? ' is-multi-selected' : ''}`,
         role: 'treeitem',
         'aria-selected': String(selectedFolder === folder.pid),
         'aria-level': String(depth + 1),
       });
-      row.style.setProperty('--todo-tree-depth', String(depth));
+      if (childFolders.length > 0) row.setAttribute('aria-expanded', String(isExpanded));
       // 行序用于 Shift 区间选择：按渲染顺序登记
       folderSelection.registerRow(row, folder.pid);
 
-      if (childFolders.length > 0) {
-        row.setAttribute('aria-expanded', String(isExpanded));
-        const toggle = el('button', {
-          class: 'todo-folder-toggle',
-          type: 'button',
-          'aria-label': isExpanded ? `收起 ${folder.title}` : `展开 ${folder.title}`,
-        }, isExpanded ? '▾' : '▸');
-        toggle.addEventListener('click', (event) => {
-          event.stopPropagation();
-          if (isExpanded) expanded.delete(folder.pid);
-          else expanded.add(folder.pid);
-          writeExpanded(expanded);
-          renderFolderTree();
-        });
-        row.appendChild(toggle);
-      } else {
-        row.appendChild(el('span', { class: 'todo-folder-spacer' }));
-      }
-
-      const select = el('button', { class: 'todo-folder-select', type: 'button' });
-      const counts = folderCounts(folder.pid);
-      select.append(
-        el('span', { class: 'todo-folder-name' }, folder.title),
-        el('span', {
-          class: 'todo-folder-count',
-          title: `待完成 ${counts.open} 项，共 ${counts.total} 项（含子文件夹）`,
-        }, `${counts.open}/${counts.total}`),
-      );
-      // 多选模式：行首显示复选框，勾选只改选区不切换文件夹。
-      // 复选框放在 row 的独立子元素，嵌在 <button> 内会被浏览器容错重排。
       if (folderSelection.isMultiSelect()) {
         row.appendChild(folderSelection.createCheckbox(folder.pid, `文件夹 ${folder.title}`));
       }
+      const select = el('button', { class: 'nav-item', type: 'button' });
+      const counts = folderCounts(folder.pid);
+      select.append(
+        icon('folder', 16),
+        el('span', { class: 'nav-item-label' }, folder.title),
+        el('span', {
+          class: 'nav-item-count',
+          title: `待完成 ${counts.open} 项，共 ${counts.total} 项（含子文件夹）`,
+        }, `${counts.open}/${counts.total}`),
+      );
       select.addEventListener('click', (event) => {
         const plain = folderSelection.handleClick(folder.pid, {
           ctrl: event.ctrlKey,
@@ -443,32 +793,26 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
           shift: event.shiftKey,
         });
         if (!plain) return;
+        quickFilter = 'none';
         setSelectedFolder(folder.pid);
       });
       row.appendChild(select);
 
-      const more = el('button', {
-        class: 'todo-folder-more',
-        type: 'button',
-        'aria-label': `文件夹操作：${folder.title}`,
-      }, '⋯');
-      const menuItems = folderMenuItems(folder);
-      dropdowns.push(attachDropdown(more, () => menuItems));
-      // 右键菜单与「⋯」按钮共用同一套菜单项；多选命中多项时改用批量菜单
+      // 右键菜单：与 Web 端一致；多选命中多项时改用批量菜单
       row.addEventListener('contextmenu', (event) => {
         event.preventDefault();
+        event.stopPropagation();
         const picked = selectedFolders();
         if (picked.length > 1) {
           openContextMenu(event, folderBatchMenu(picked));
           return;
         }
-        openContextMenu(event, menuItems);
+        openContextMenu(event, folderMenuItems(folder));
       });
-      row.appendChild(more);
       node.appendChild(row);
 
       if (isExpanded && childFolders.length > 0) {
-        const group = el('div', { class: 'todo-folder-children', role: 'group' });
+        const group = el('div', { class: 'nav-tree-children', role: 'group' });
         for (const child of childFolders) {
           const childNode = renderNode(child, depth + 1, nextAncestors);
           if (childNode) group.appendChild(childNode);
@@ -543,14 +887,24 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   }
 
   /** 多选文件夹的批量操作菜单：与 Web 端批量右键菜单一致 */
-  function folderBatchMenu(items: TodoFolder[]): MenuItem[] {    const moveSubmenu = folderBatchTargetSubmenu(items, (targetPid) => void batchMoveFolders(items, targetPid));
+  function folderBatchMenu(items: TodoFolder[]): MenuItem[] {
+    const moveSubmenu = folderBatchTargetSubmenu(items, (targetPid) => void batchMoveFolders(items, targetPid));
     const copySubmenu = folderBatchTargetSubmenu(items, (targetPid) => void batchCopyFolders(items, targetPid));
     return [
+      { key: 'count', label: `已选 ${items.length} 个文件夹`, disabled: true },
       { key: 'rename', label: '重命名', icon: 'edit', onSelect: () => void batchRenameFolders(items) },
       { key: 'move', label: '移动到…', icon: 'arrowRight', children: moveSubmenu },
       { key: 'copy', label: '复制到…', icon: 'copy', children: copySubmenu },
-      { key: 'divider', label: '', divider: true },
-      { key: 'export', label: '导出事项（JSON）', icon: 'download', onSelect: () => void batchExportFolders(items) },
+      {
+        key: 'share',
+        label: '分享…',
+        icon: 'share',
+        onSelect: () => {
+          openShareForTarget('todo_folder', items[0].pid, items[0].title, showError);
+          toast(`已打开第 1 个文件夹的分享设置（共 ${items.length} 个）`, 'info');
+        },
+      },
+      { key: 'export', label: '批量导出', icon: 'download', onSelect: () => void batchExportFolders(items) },
       { key: 'divider', label: '', divider: true },
       { key: 'delete', label: '移到回收站', icon: 'trash', danger: true, onSelect: () => void batchDeleteFolders(items) },
     ];
@@ -729,27 +1083,24 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   }
 
   function folderShortcut(label: string, pid: string | null): HTMLElement {
-    const row = el('button', {
-      class: `todo-folder-row todo-folder-shortcut${selectedFolder === pid ? ' is-selected' : ''}`,
+    const row = el('div', { class: 'nav-tree-row' });
+    const button = el('button', {
+      class: `nav-item${selectedFolder === pid ? ' active' : ''}`,
       type: 'button',
       role: 'treeitem',
       'aria-selected': String(selectedFolder === pid),
     });
-    const counts = pid === null
-      ? {
-          open: todos.filter((todo) => !todo.done).length,
-          total: todos.length,
-        }
-      : (() => {
-          const own = todos.filter((todo) => todo.folder_pid === null);
-          return { open: own.filter((todo) => !todo.done).length, total: own.length };
-        })();
-    row.append(
-      el('span', { class: 'todo-folder-spacer' }),
-      el('span', { class: 'todo-folder-name' }, label),
-      el('span', { class: 'todo-folder-count' }, `${counts.open}/${counts.total}`),
+    const own = todos.filter((todo) => todo.folder_pid === null);
+    button.append(
+      icon('folder', 16),
+      el('span', { class: 'nav-item-label' }, label),
+      el('span', { class: 'nav-item-count' }, `${own.filter((todo) => !todo.done).length}/${own.length}`),
     );
-    row.addEventListener('click', () => setSelectedFolder(pid));
+    button.addEventListener('click', () => {
+      quickFilter = 'none';
+      setSelectedFolder(pid);
+    });
+    row.appendChild(button);
     return row;
   }
 
@@ -776,12 +1127,23 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
 
   function renderList(): void {
     const selected = selectedFolder ? folders.find((folder) => folder.pid === selectedFolder) : null;
-    listTitle.textContent = selectedFolder === null
-      ? '全部事项'
-      : selectedFolder === ''
-        ? '未分类'
-        : (selected?.title ?? '全部事项');
+    listTitle.textContent = quickFilter === 'today'
+      ? '今天'
+      : status === 'done' && selectedFolder === null
+        ? '已完成'
+        : selectedFolder === null
+          ? '全部事项'
+          : selectedFolder === ''
+            ? '未分类'
+            : (selected?.title ?? '全部事项');
+    const todayStart = startOfToday();
+    const todayEnd = todayStart + 24 * 60 * 60 * 1000;
     const allowed = selectedFolder ? collectSubtreePids(selectedFolder) : null;
+    const isToday = (todo: Todo): boolean => {
+      if (!todo.due_at) return false;
+      const value = dateValue(todo.due_at);
+      return value >= todayStart && value < todayEnd;
+    };
     const visible = todos
       .filter((todo) => status === 'all' || (status === 'done' ? todo.done : !todo.done))
       .filter((todo) => {
@@ -789,15 +1151,52 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
         if (selectedFolder === '') return todo.folder_pid === null;
         return todo.folder_pid !== null && allowed?.has(todo.folder_pid) === true;
       })
+      .filter((todo) => quickFilter !== 'today' || (!todo.done && isToday(todo)))
       .sort(compareTodos);
+
+    const open = visible.filter((todo) => !todo.done).length;
+    const dueToday = visible.filter((todo) => !todo.done && isToday(todo)).length;
+    headingSubtitle.textContent = `${open} 项待完成 · ${dueToday} 项今天到期`;
+    visibleTotal = visible.length;
     empty.hidden = visible.length > 0;
-    empty.textContent = status === 'done'
-      ? '还没有已完成的事项'
-      : status === 'open'
-        ? '待办清单已清空，点击“新建事项”开始记录'
-        : '当前范围暂无事项';
+    empty.textContent = quickFilter === 'today'
+      ? '今天没有到期事项'
+      : status === 'done'
+        ? '还没有已完成的事项'
+        : '当前范围暂无事项，按 Enter 快速创建';
     listBody.hidden = visible.length === 0;
-    listView.setItems(visible, folders);
+    loadMoreWrap.hidden = visible.length === 0;
+
+    const groups: TodoGroup[] = [
+      { key: 'overdue', title: '已逾期', todos: [] },
+      { key: 'today', title: '今天', todos: [] },
+      { key: 'later', title: '稍后', todos: [] },
+    ];
+    for (const todo of visible) {
+      if (!todo.due_at) {
+        groups[2].todos.push(todo);
+        continue;
+      }
+      const value = dateValue(todo.due_at);
+      if (value < todayStart) groups[0].todos.push(todo);
+      else if (value < todayEnd) groups[1].todos.push(todo);
+      else groups[2].todos.push(todo);
+    }
+    let remaining = visibleCount;
+    const paged: TodoGroup[] = [];
+    for (const group of groups) {
+      if (group.todos.length === 0) continue;
+      const slice = group.todos.slice(0, remaining);
+      remaining -= slice.length;
+      paged.push({ ...group, total: group.todos.length, todos: slice });
+    }
+    visibleTodos = visible;
+    for (const pid of itemSelection.pids()) {
+      if (!visible.some((todo) => todo.pid === pid)) itemSelection.remove(pid);
+    }
+    listView.setGroups(paged, folders);
+    listBody.classList.toggle('is-grid', gridView);
+    syncItemSelectionUi();
   }
 
   function compareTodos(left: Todo, right: Todo): number {
@@ -1069,21 +1468,8 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     return counts;
   }
 
-  function duplicateFolder(folder: TodoFolder): void {
-    void (async () => {
-      try {
-        const counts = await copyFolderTree(folder, folders, todos, folder.parent_pid, `${folder.title} 副本`);
-        if (!destroyed) await reload();
-        toast(`已复制 ${counts.folders} 个文件夹、${counts.todos} 项事项`, 'success');
-      } catch (error) {
-        showError(error);
-      }
-    })();
-  }
-
   function exportTodos(): void {
     void (async () => {
-      exportButton.disabled = true;
       try {
         const bytes = await todoJsonExport({
           version: 1,
@@ -1094,8 +1480,6 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
         if (bytes !== null) toast(`Todo JSON 已导出（${bytes} 字节）`, 'success');
       } catch (error) {
         showError(error);
-      } finally {
-        exportButton.disabled = false;
       }
     })();
   }
@@ -1120,10 +1504,9 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     })();
   }
 
-  /** 导入 Todo JSON 到根级（工具栏「导入 JSON」入口） */
+  /** 导入 Todo JSON 到根级（左栏右键菜单入口） */
   function importTodos(file: File): void {
     void (async () => {
-      importButton.disabled = true;
       try {
         if (file.size > 64 * 1024 * 1024) throw new Error('Todo JSON 不能超过 64MB');
         const data = parseTodoJson(await file.text());
@@ -1152,7 +1535,6 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
       } catch (error) {
         showError(error);
       } finally {
-        importButton.disabled = false;
         importInput.value = '';
       }
     })();
@@ -1228,24 +1610,72 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
 
   statusSelect.addEventListener('change', () => {
     status = statusSelect.value as TodoStatus;
+    quickFilter = 'none';
+    visibleCount = 10;
     renderList();
   });
   sortSelect.addEventListener('change', () => {
     sort = sortSelect.value as TodoSort;
     renderList();
   });
-  newTodoButton.addEventListener('click', () => openTodoEditor(null));
-  newFolderButton.addEventListener('click', () => openFolderNameDialog(null, null));
-  importButton.addEventListener('click', () => importInput.click());
-  exportButton.addEventListener('click', exportTodos);
-  duplicateFolderButton.addEventListener('click', () => {
-    const folder = folders.find((item) => item.pid === selectedFolder);
-    if (folder) duplicateFolder(folder);
+  headingNewTodoButton.addEventListener('click', () => openTodoEditor(null));
+  itemMultiSelectButton.addEventListener('click', () => setItemMultiSelect(!itemMultiSelect));
+  itemSelectAllButton.addEventListener('click', () => {
+    const pids = visibleTodos.map((todo) => todo.pid);
+    if (pids.length > 0) {
+      itemSelection.selectOnly(pids[0]);
+      if (pids.length > 1) itemSelection.selectRange(pids, pids[pids.length - 1]);
+    }
+    syncItemSelectionUi();
   });
+  itemInvertButton.addEventListener('click', () => {
+    for (const todo of visibleTodos) itemSelection.toggle(todo.pid);
+    syncItemSelectionUi();
+  });
+  listViewButton.addEventListener('click', () => applyGridView(false));
+  gridViewButton.addEventListener('click', () => applyGridView(true));
+  quickForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void createQuickTodo();
+  });
+  loadMoreButton.addEventListener('click', () => {
+    if (visibleCount >= visibleTotal) {
+      toast('没有更多事项了', 'info');
+      return;
+    }
+    visibleCount += 10;
+    renderList();
+  });
+  newFolderButton.addEventListener('click', () => openFolderNameDialog(null, null));
   importInput.addEventListener('change', () => {
     const file = importInput.files?.[0];
     if (file) importTodos(file);
   });
+
+  /** 原型快速新建框：按 Enter 或点击“添加”创建当前范围内的事项 */
+  async function createQuickTodo(): Promise<void> {
+    const title = quickInput.value.trim();
+    if (!title) return;
+    quickSubmit.disabled = true;
+    try {
+      await todoCreate({
+        folderPid: selectedFolder === '' ? null : selectedFolder,
+        title,
+        note: null,
+        done: false,
+        priority: 0,
+        dueAt: null,
+        sortOrder: 0,
+      });
+      quickInput.value = '';
+      if (!destroyed) await reload();
+      toast('事项已创建', 'success');
+    } catch (error) {
+      showError(error);
+    } finally {
+      if (quickSubmit.isConnected) quickSubmit.disabled = false;
+    }
+  }
 
   renderAll();
   void reload();
@@ -1260,6 +1690,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     shell.navResizer?.destroy();
     topbar.destroy();
     listView.destroy();
+    document.body.classList.remove('left-multi-select');
     clear(root);
   };
 }
@@ -1430,6 +1861,11 @@ function dateValue(value: string): number {
   return Number.isNaN(timestamp) ? 0 : timestamp;
 }
 
+function startOfToday(): number {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+}
+
 function toDateTimeInput(value: string | null): string {
   if (!value) return '';
   const date = new Date(value);
@@ -1457,10 +1893,3 @@ function readExpanded(): Set<string> {
   return new Set();
 }
 
-function writeExpanded(expanded: Set<string>): void {
-  try {
-    storageSet(EXPANDED_STORAGE_KEY, JSON.stringify([...expanded]));
-  } catch {
-    // 本地存储不可用不影响文件夹展开与业务数据
-  }
-}

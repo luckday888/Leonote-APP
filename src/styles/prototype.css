@@ -360,12 +360,15 @@ mark { padding: 0 2px; border-radius: 2px; background: var(--mark); color: var(-
 .data-list-actions { display: flex; align-items: center; gap: 7px; }
 .retention-note { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 18px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-subtle); color: var(--text-secondary); font-size: 12px; }
 
-/* Todo */
+/* Todo：与原型 assets/styles.css 的 Todo 段逐条对齐 */
 .todo-content { max-width: 980px; margin: 0 auto; padding: 28px 36px 64px; }
 .todo-heading { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
 .todo-heading > div { flex: 1; }
 .todo-heading h2 { margin: 0 0 5px; font-size: 25px; }
 .todo-heading p { color: var(--text-muted); }
+.todo-heading > .row { justify-content: flex-end; }
+.todo-heading .select { height: 36px; min-height: 36px; box-sizing: border-box; padding: 0 8px; font-size: 13px; }
+.todo-heading .button { height: 36px; min-height: 36px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 12px; font-size: 13px; line-height: 1; }
 .todo-quick-add { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; padding: 7px 8px 7px 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-surface); box-shadow: var(--shadow-sm); }
 .todo-quick-add > svg { color: var(--accent); }
 .todo-quick-add input { flex: 1; min-width: 0; height: 36px; border: 0; background: transparent; color: var(--text-primary); }
@@ -390,7 +393,16 @@ mark { padding: 0 2px; border-radius: 2px; background: var(--mark); color: var(-
 .todo-priority { min-width: 58px; font-size: 12px; }
 .todo-item.done .todo-title { color: var(--text-muted); text-decoration: line-through; }
 .todo-item.done .todo-meta { opacity: .75; }
-
+.todo-item-actions { gap: 2px; }
+.todo-item.is-multi-selected:hover { background: var(--accent-soft); }
+.todo-list-host.is-grid .todo-list { display: grid; grid-template-columns: repeat(auto-fill,minmax(260px,1fr)); gap: 12px; border-top: 0; }
+.todo-list-host.is-grid .todo-item { flex-direction: column; align-items: stretch; min-height: 150px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); }
+.todo-list-host.is-grid .todo-item:hover { background: var(--bg-surface); }
+.todo-list-host.is-grid .todo-item.is-multi-selected { background: var(--accent-soft); }
+.todo-list-host.is-grid .todo-main { width: 100%; }
+.todo-list-host.is-grid .todo-meta { margin-top: 8px; }
+.todo-list-host.is-grid .todo-priority { align-self: flex-start; }
+.todo-list-host.is-grid .todo-item-actions { align-self: flex-end; margin-top: auto; }
 /* 思维导图 */
 .mindmap-gallery { padding: 28px 32px 60px; }
 .mindmap-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(240px,1fr)); gap: 18px; }

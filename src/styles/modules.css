@@ -1,6 +1,13 @@
 /* Todo、导入和匿名分享模块 */
 
-/* Todo */
+/* 导图左栏多选高亮：保持原有跨页行为，不随 Todo 样式改动 */
+.mindmaps-folder-row.is-multi-selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* Todo：只保留两栏容器，导航/列表/事项细节完全由 prototype.css 对齐原型 */
 .todo-page {
   height: 100%;
   display: flex;
@@ -15,40 +22,8 @@
 .todo-sidebar {
   min-height: 0;
   overflow-y: auto;
-  border-right: 1px solid var(--border);
-  background: var(--bg-subtle);
 }
 
-.todo-sidebar-head,
-.todo-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border-bottom: 1px solid var(--border);
-}
-
-.todo-toolbar {
-  flex-wrap: wrap;
-  /* 横向内边距由 .todo-list-pane 统一提供，避免中栏内双重缩进 */
-  padding: var(--space-4) 0;
-  flex: none;
-}
-
-.todo-sidebar-title,
-.todo-list-title {
-  flex: 1;
-  margin: 0;
-  font-size: 16px;
-}
-
-.todo-add-folder {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-}
-
-/* Todo 只有两栏：左栏文件夹树 + 中栏事项列表，事项列表占满主区 */
 .todo-content {
   display: flex;
   height: 100%;
@@ -61,25 +36,84 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
-  padding: 0 var(--space-4) var(--space-6);
+  overflow: hidden;
   background: var(--bg-app);
 }
 
-/* 事项列表内容限宽居中，避免宽屏下条目被拉得过长 */
-.todo-list-pane > * {
-  width: 100%;
-  max-width: 980px;
-  margin-inline: auto;
+.todo-list-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  padding-right: 14px;
 }
 
-.todo-filters {
+.todo-list-scroll::-webkit-scrollbar {
+  width: 10px;
+}
+
+.todo-load-more {
   display: flex;
-  gap: var(--space-2);
+  justify-content: center;
+  margin-top: 22px;
 }
 
-.todo-select {
-  max-width: 160px;
+.todo-item-actions {
+  gap: 2px;
+}
+
+.todo-item-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -8px 0 10px;
+}
+
+.todo-item-selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.todo-item-selection-bar[hidden] {
+  display: none;
+}
+
+.todo-page .selection-bar .button-small,
+.todo-item-selection-bar .button-small {
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.todo-view-toggle {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-subtle);
+}
+
+.todo-view-toggle .icon-button.active {
+  background: var(--bg-surface);
+  color: var(--accent);
+  box-shadow: var(--shadow-xs);
+}
+
+.item-select-checkbox {
+  flex: 0 0 auto;
+  margin-right: 8px;
+  accent-color: var(--accent);
+}
+
+.todo-item.is-multi-selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .todo-loading,
@@ -87,201 +121,6 @@
   padding: var(--space-5);
   color: var(--text-muted);
   text-align: center;
-}
-
-.todo-list {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-4) 0;
-}
-
-.todo-folder-tree {
-  display: grid;
-  gap: 2px;
-  padding: var(--space-2) 0;
-}
-
-.todo-folder-row {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  padding-left: calc(var(--todo-tree-depth, 0) * 14px);
-  border-radius: 7px;
-}
-
-.todo-folder-row:hover {
-  background: var(--bg-hover);
-}
-
-.todo-folder-row.is-selected {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-sm);
-  font-weight: 600;
-}
-
-.todo-folder-row.is-selected svg {
-  color: var(--accent);
-}
-
-/* Todo 左栏多选高亮 */
-.todo-folder-row.is-multi-selected {
-  background: var(--accent-soft);
-  color: var(--accent);
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-
-/* 导图左栏多选高亮 */
-.mindmaps-folder-row.is-multi-selected {
-  background: var(--accent-soft);
-  color: var(--accent);
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-
-.todo-folder-shortcut,
-.todo-folder-select {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 34px;
-  padding: 6px 9px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-}
-
-.todo-folder-shortcut {
-  width: 100%;
-}
-
-.todo-folder-toggle,
-.todo-folder-spacer {
-  width: 18px;
-  flex: 0 0 18px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-}
-
-.todo-folder-name {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-}
-
-.todo-folder-count {
-  color: var(--text-faint);
-  font-size: 11px;
-}
-
-.todo-folder-more {
-  width: 26px;
-  padding: var(--space-1);
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-}
-
-.todo-item {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  min-height: 68px;
-  padding: 14px 6px;
-  border-bottom: 1px solid var(--border);
-  transition: background var(--motion-fast);
-}
-
-.todo-item:hover {
-  background: var(--bg-app);
-}
-
-.todo-check {
-  margin-top: 5px;
-  flex: 0 0 auto;
-}
-
-.todo-main {
-  min-width: 0;
-  flex: 1;
-}
-
-.todo-title {
-  display: block;
-  max-width: 100%;
-  padding: 0;
-  overflow: hidden;
-  border: none;
-  background: transparent;
-  color: var(--text-primary);
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 550;
-}
-
-.todo-item.is-done .todo-title,
-.todo-item.is-done .todo-note {
-  color: var(--text-faint);
-  text-decoration: line-through;
-}
-
-.todo-note {
-  margin: var(--space-2) 0 0;
-  color: var(--text-muted);
-  white-space: pre-wrap;
-}
-
-.todo-meta {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin-top: var(--space-2);
-  color: var(--text-faint);
-  font-size: 11px;
-}
-
-.todo-folder-badge,
-.todo-priority {
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-}
-
-.todo-priority-3,
-.todo-due.is-overdue {
-  color: var(--danger);
-}
-
-.todo-priority-2 {
-  color: var(--warning);
-}
-
-.todo-actions {
-  display: flex;
-  gap: var(--space-1);
-}
-
-.todo-action {
-  padding: var(--space-1) var(--space-2);
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.todo-delete {
-  color: var(--danger);
 }
 
 .todo-form,
@@ -316,26 +155,36 @@
 }
 
 .date-time-picker-control {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  position: relative;
+  display: block;
 }
 
-.date-time-picker-input {
-  flex: 1;
+.date-time-picker-control .date-time-picker-input {
+  width: 100%;
   min-width: 0;
+  padding-right: 34px !important;
   cursor: pointer;
 }
 
 .date-time-picker-trigger {
-  flex: 0 0 auto;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-height: 28px;
+}
+
+.date-time-picker-overlay,
+.date-time-picker-overlay * {
+  box-sizing: border-box;
 }
 
 .date-time-picker-overlay {
   position: fixed;
   /* 需高于模态框遮罩（z-index 9000），否则浮层会被遮住。 */
   z-index: 9100;
-  width: min(300px, calc(100vw - 24px));
+  width: 300px;
+  max-width: calc(100vw - 24px);
   display: grid;
   gap: var(--space-3);
   padding: var(--space-3);
@@ -363,7 +212,7 @@
 .date-time-picker-weekdays,
 .date-time-picker-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 2px;
 }
 
@@ -377,7 +226,9 @@
 .date-time-picker-cell {
   display: grid;
   place-items: center;
+  min-width: 0;
   min-height: 30px;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -409,6 +260,7 @@
 .date-time-picker-time {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 6px;
 }
 
@@ -417,11 +269,14 @@
   font-size: 12px;
 }
 
-.date-time-picker-hour,
-.date-time-picker-minute {
+.date-time-picker-overlay .date-time-picker-hour,
+.date-time-picker-overlay .date-time-picker-minute {
+  flex: 0 0 62px;
   width: 62px;
+  max-width: 62px;
   min-height: 32px;
   padding: 4px 8px;
+  box-sizing: border-box;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
