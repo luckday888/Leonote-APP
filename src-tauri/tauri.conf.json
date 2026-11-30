@@ -13,8 +13,8 @@
     "windows": [
       {
         "title": "Leonote",
-        "width": 1200,
-        "height": 800,
+        "width": 2400,
+        "height": 1350,
         "minWidth": 960,
         "minHeight": 600,
         "center": true

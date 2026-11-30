@@ -1,5 +1,5 @@
 // 极简 hash 路由：根据 hash 切换视图
-// 视图：登录（未登录）、工作台（登录），后续里程碑增加 trash/tags/search/settings/admin/share
+// 工作台按一级模块组织：笔记（/）、Todo、导图、导入、管理；分享与回收站从笔记二级导航进入
 
 import type { SessionInfo } from './ipc/session';
 import { renderLogin } from './views/login';
@@ -8,7 +8,7 @@ import { renderAccount } from './views/account';
 import { renderPreferences } from './views/preferences';
 import { renderTodos } from './views/todos';
 import { renderMindmaps } from './views/mindmaps';
-import { renderAdmin } from './views/admin';
+import { renderAdmin, type AdminTab } from './views/admin';
 import { renderShareView } from './views/share-view';
 import { renderImport } from './views/import';
 import { renderShared } from './views/shared';
@@ -188,24 +188,33 @@ export function initRouter(session: SessionInfo): void {
     });
   });
 
-  register('/admin', () => {
-    if (!currentSession.logged_in) {
-      renderLogin(root, currentSession);
-      return;
-    }
-    if (!currentSession.user?.is_admin) {
-      clear(root);
-      const message = el('p', { class: 'error settings-error' }, '当前账号没有管理后台权限');
-      root.appendChild(message);
-      return;
-    }
-    return renderAdmin(root, {
-      onReloginRequired: () => {
-        window.location.hash = '/';
-        setSession({ logged_in: false, server_url: currentSession.server_url, user: null });
-      },
+  // 管理后台：对齐原型 adminNav 的分区路径，统一复用登录态与管理员门禁
+  function registerAdminRoute(path: string, initialTab?: AdminTab): void {
+    register(path, () => {
+      if (!currentSession.logged_in) {
+        renderLogin(root, currentSession);
+        return;
+      }
+      if (!currentSession.user?.is_admin) {
+        clear(root);
+        const message = el('p', { class: 'error settings-error' }, '当前账号没有管理后台权限');
+        root.appendChild(message);
+        return;
+      }
+      return renderAdmin(root, {
+        initialTab,
+        onReloginRequired: () => {
+          window.location.hash = '/';
+          setSession({ logged_in: false, server_url: currentSession.server_url, user: null });
+        },
+      });
     });
-  });
+  }
+  registerAdminRoute('/admin');
+  registerAdminRoute('/admin/users', 'users');
+  registerAdminRoute('/admin/settings', 'settings');
+  registerAdminRoute('/admin/audit', 'audit');
+  registerAdminRoute('/admin/logs', 'logs');
 
   register('/share', () => {
     const { path, query } = parseHash();

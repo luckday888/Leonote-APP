@@ -53,6 +53,8 @@ const paths: Record<string, string> = {
   upload: '<path d="M12 16V4m0 0 4 4m-4-4L8 8M5 20h14"/>',
   file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>',
   fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h8M8 9h2"/>',
+  type: '<path d="M4 6V4h16v2M12 4v16M8 20h8"/>',
+  markdown: '<path d="M3 7h3l3 4 3-4h3v10h-3v-6l-3 4-3-4v6H3z"/><path d="M17 8h4M17 12h4M17 16h4"/>',
   arrowLeft: '<path d="m15 18-6-6 6-6M9 12h12"/>',
   arrowRight: '<path d="m9 18 6-6-6-6M3 12h12"/>',
   external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',

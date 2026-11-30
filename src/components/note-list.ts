@@ -6,6 +6,7 @@ import { createSelection, handleSelectClick, type Selection } from '../core/sele
 import type { Note } from '../ipc/notes';
 import { attachDropdown, type Dropdown, type MenuItem } from './dropdown';
 import { openContextMenu } from './context-menu';
+import { icon } from './icons';
 
 export interface NoteListActions {
   onSelect(note: Note): void;
@@ -16,6 +17,8 @@ export interface NoteListActions {
   onExport?(note: Note): void;
   onShare?(note: Note): void;
   onDelete?(note: Note): void;
+  /** 置顶/取消置顶当前笔记 */
+  onPin?(note: Note): void;
   canManage?(note: Note): boolean;
   /** 笔记行菜单项；缺省时使用内置的基础菜单 */
   menuItems?(note: Note): MenuItem[];
@@ -23,6 +26,8 @@ export interface NoteListActions {
   onBatchMenu?(notes: Note[]): MenuItem[];
   /** 多选选区变化回调 */
   onSelectionChange?(count: number): void;
+  /** 返回笔记标签名，用于列表卡片元信息展示 */
+  tagNames?(note: Note): string[];
 }
 
 export type NoteListViewMode = 'summary' | 'list';
@@ -30,6 +35,11 @@ export type NoteListViewMode = 'summary' | 'list';
 /** 笔记列表组件，数据请求由工作台视图完成 */
 export class NoteListView {
   private notes: Note[] = [];
+
+  /** 当前已加载笔记数，供宿主视图展示列表计数 */
+  get count(): number {
+    return this.notes.length;
+  }
   private selectedPid: string | null = null;
   private hasMore = false;
   private loading = false;
@@ -52,6 +62,26 @@ export class NoteListView {
     this.selection.onChange(() => {
       this.actions.onSelectionChange?.(this.selection.size());
       this.syncSelectionStyles();
+    });
+    // 右键处理挂在滚动容器上：卡片整行（含标题、摘要、元信息）都能命中，
+    // 同时统一阻止 WebView 原生菜单，避免出现与业务无关的空白菜单。
+    this.container.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      const target = event.target as HTMLElement;
+      const row = target.closest<HTMLElement>('[data-note-pid]');
+      if (!row) return;
+      const note = this.notes.find((item) => item.pid === row.dataset.notePid);
+      if (!note) return;
+      const picked = this.multiSelect ? this.selectedNotes() : [];
+      if (picked.length > 1) {
+        const batchMenu = this.actions.onBatchMenu?.(picked);
+        if (batchMenu && batchMenu.length > 0) {
+          openContextMenu(event, batchMenu);
+          return;
+        }
+      }
+      const menuItems = this.buildMenuItems(note, this.actions.canManage?.(note) ?? true);
+      if (menuItems.length > 0) openContextMenu(event, menuItems);
     });
   }
 
@@ -86,6 +116,8 @@ export class NoteListView {
 
   setViewMode(mode: NoteListViewMode): void {
     this.viewMode = mode;
+    // 样式表使用 .is-compact 控制紧凑视图；保留旧类名避免影响其他调用方
+    this.container.classList.toggle('is-compact', mode === 'list');
     this.container.classList.toggle('note-list-compact', mode === 'list');
     this.render();
   }
@@ -180,11 +212,14 @@ export class NoteListView {
     let regularRendered = false;
     for (const note of this.notes) {
       if (note.is_pinned && !pinnedRendered) {
-        this.container.appendChild(el('div', { class: 'note-list-section' }, '置顶'));
+        const label = el('div', { class: 'note-group-label' });
+        label.appendChild(icon('pin', 12));
+        label.appendChild(el('span', {}, '已置顶'));
+        this.container.appendChild(label);
         pinnedRendered = true;
       }
       if (!note.is_pinned && !regularRendered) {
-        this.container.appendChild(el('div', { class: 'note-list-section' }, pinnedRendered ? '其他' : '笔记'));
+        this.container.appendChild(el('div', { class: 'note-group-label' }, pinnedRendered ? '其他笔记' : '笔记'));
         regularRendered = true;
       }
       this.container.appendChild(this.renderNote(note));
@@ -216,20 +251,19 @@ export class NoteListView {
   }
 
   private renderNote(note: Note): HTMLElement {
+    const active = note.pid === this.selectedPid;
     const multiSelected = this.selection.isSelected(note.pid) && this.selection.size() > 1;
-    const card = el('article', {
-      class: `note-card${note.pid === this.selectedPid ? ' is-selected' : ''}${multiSelected ? ' is-multi-selected' : ''}${this.viewMode === 'list' ? ' is-compact' : ''}`,
-      role: 'option',
-      tabindex: '0',
-      'aria-selected': String(note.pid === this.selectedPid),
+    const wrap = el('div', { class: `note-card-wrap${active ? ' active' : ''}` });
+    const card = el('button', {
+      class: `note-card${active ? ' active' : ''}${multiSelected ? ' is-multi-selected' : ''}${this.viewMode === 'list' ? ' is-compact' : ''}`,
+      type: 'button',
+      'aria-pressed': String(active),
       'aria-haspopup': 'menu',
-      title: '右键或 Shift+F10 查看操作',
     });
     card.dataset.notePid = note.pid;
     // 行序用于 Shift 区间选择：按渲染顺序追加
     this.visiblePids.push(note.pid);
-    const top = el('div', { class: 'note-card-top' });
-    if (note.is_pinned) top.appendChild(el('span', { class: 'note-pin', title: '置顶' }, '◆'));
+    const head = el('div', { class: 'note-card-head' });
     // 多选模式：卡片左上角显示复选框，勾选只改选区不打开笔记
     if (this.multiSelect) {
       const box = el('input', {
@@ -244,37 +278,51 @@ export class NoteListView {
       box.addEventListener('change', () => {
         this.selection.toggle(note.pid);
       });
-      top.appendChild(box);
+      head.appendChild(box);
     }
-    top.appendChild(el('span', { class: 'note-card-title' }, note.title.trim() || '无标题'));
-    const more = el('button', { class: 'note-card-more', type: 'button', 'aria-label': `笔记操作：${note.title || '无标题'}` }, '⋯');
-    top.appendChild(more);
+    head.appendChild(el('span', { class: 'note-card-title' }, note.title.trim() || '无标题'));
+    if (this.actions.onPin) {
+      const pin = el('button', {
+        class: `note-card-pin${note.is_pinned ? ' is-pinned' : ''}`,
+        type: 'button',
+        title: note.is_pinned ? '取消置顶' : '置顶',
+        'aria-label': note.is_pinned ? '取消置顶' : '置顶',
+        'aria-pressed': String(note.is_pinned),
+      });
+      pin.appendChild(icon('pin', 13));
+      pin.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.actions.onPin?.(note);
+      });
+      pin.addEventListener('keydown', (event) => event.stopPropagation());
+      head.appendChild(pin);
+    }
+    const more = el('button', {
+      class: 'icon-button small note-card-more',
+      type: 'button',
+      'aria-label': `${note.title.trim() || '无标题'}更多操作`,
+      'aria-expanded': 'false',
+    });
+    more.appendChild(icon('more', 14));
     const manageable = this.actions.canManage?.(note) ?? true;
     const menuItems = this.buildMenuItems(note, manageable);
     this.dropdowns.push(attachDropdown(more, () => menuItems));
-    // 右键菜单与「⋯」按钮共用同一套菜单项；多选命中多项时改用批量菜单
-    card.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const picked = this.multiSelect ? this.selectedNotes() : [];
-      if (picked.length > 1) {
-        const batchMenu = this.actions.onBatchMenu?.(picked);
-        if (batchMenu) {
-          openContextMenu(event, batchMenu);
-          return;
-        }
-      }
-      openContextMenu(event, menuItems);
-    });
-    const summary = el('p', { class: 'note-card-summary' });
+    const summary = el('span', { class: 'note-card-summary' });
     if (note.search_snippet !== undefined) appendSafeSnippet(summary, note.search_snippet);
     else summary.textContent = note.summary || '暂无内容';
-    const foot = el('div', { class: 'note-card-foot' });
-    foot.append(
-      el('time', { datetime: note.updated_at }, toRelativeTime(note.updated_at)),
-      el('span', { class: 'note-type' }, note.content_type === 'markdown' ? 'MD' : '富文本'),
+    const meta = el('span', { class: 'note-card-meta' });
+    const dot = el('span', { class: `note-type-dot${note.content_type === 'markdown' ? ' markdown' : ''}`, 'aria-hidden': 'true' });
+    const time = el('time', { datetime: note.updated_at }, toRelativeTime(note.updated_at));
+    const tagName = this.actions.tagNames?.(note)[0];
+    meta.append(
+      dot,
+      el('span', {}, note.content_type === 'markdown' ? 'Markdown' : '富文本'),
+      el('span', {}, tagName ? `# ${tagName}` : '# 未标记'),
+      time,
     );
-    card.append(top, summary, foot);
+    card.append(head, summary, meta);
+    wrap.append(card, more);
     const select = (): void => this.actions.onSelect(note);
     // 用 click 而非 mousedown：WebKit 在 mousedown 阶段同步修饰键状态不可靠，
     // Ctrl/Shift 点击会丢失 ctrlKey/shiftKey，导致多选选区不生效。
@@ -312,7 +360,7 @@ export class NoteListView {
         more.click();
       }
     });
-    return card;
+    return wrap;
   }
 }
 

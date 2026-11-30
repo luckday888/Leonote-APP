@@ -1,5 +1,6 @@
-// 应用外壳：72px 一级模块栏 + 60px 顶栏 + 可选二级导航
-// 一级模块固定为 笔记 / Todo / 思维导图 / 分享 / 管理后台，偏好与账号置于底部
+// 应用外壳：一级模块栏 + 顶栏 + 可选二级导航
+// 对齐原型 appRail / appShell：一级模块固定为 笔记 / Todo / 导图 / 导入 / 管理（管理员可见），底部为 偏好 / 账号
+// 分享与回收站不再占用一级模块入口，改由笔记二级导航进入
 
 import { el } from '../core/dom';
 import { icon } from './icons';
@@ -9,7 +10,9 @@ import { toast } from './toast';
 import { logout } from '../ipc/auth';
 import { attachPaneResizer, type PaneResizer } from './pane-resizer';
 import { storageGet, storageSet } from '../core/storage';
+import { getStoredTheme, setTheme, type Theme } from '../core/theme';
 
+/** 保留 trash / shared 作为视图的 active 值：它们在笔记二级导航中高亮，一级模块栏归入笔记 */
 export type ModuleId = 'notes' | 'todos' | 'mindmaps' | 'import' | 'shared' | 'admin' | 'trash' | 'preferences' | 'account';
 
 export interface ModuleEntry {
@@ -28,21 +31,28 @@ const NAV_FORCE_COLLAPSE_W = 1080;
 /** 左栏折叠状态的本地存储键 */
 const NAV_COLLAPSED_KEY = 'leonote.pane.nav-collapsed';
 
-/** 一级模块顺序固定，偏好与账号在底部单独渲染 */
+/** 一级模块顺序对齐原型 appRail：笔记 / Todo / 导图 / 导入 / 管理 */
 export const PRIMARY_MODULES: ModuleEntry[] = [
   { id: 'notes', label: '笔记', path: '/', icon: 'notes' },
-  { id: 'mindmaps', label: '导图', path: '/mindmaps', icon: 'mindmap' },
   { id: 'todos', label: 'Todo', path: '/todos', icon: 'todo' },
-  { id: 'shared', label: '分享', path: '/shared', icon: 'users' },
-  { id: 'admin', label: '管理', path: '/admin', icon: 'shield' },
+  { id: 'mindmaps', label: '导图', path: '/mindmaps', icon: 'mindmap' },
+  { id: 'import', label: '导入', path: '/import', icon: 'import' },
+  { id: 'admin', label: '管理', path: '/admin/users', icon: 'shield' },
+  { id: 'trash', label: '回收站', path: '/trash', icon: 'trash' },
 ];
 
-/** 回收站为全局公用模块，固定挂在「管理」下方 */
-export const TRASH_MODULE: ModuleEntry = {
-  id: 'trash',
-  label: '回收站',
-  path: '/trash',
-  icon: 'trash',
+/** 底部个人设置入口 */
+const PREFERENCE_MODULE: ModuleEntry = {
+  id: 'preferences',
+  label: '偏好',
+  path: '/preferences',
+  icon: 'settings',
+};
+const ACCOUNT_MODULE: ModuleEntry = {
+  id: 'account',
+  label: '账号',
+  path: '/account',
+  icon: 'user',
 };
 
 /** 左栏折叠状态的读写接口 */
@@ -95,10 +105,16 @@ export interface AppShell {
   toggleNav(): void;
 }
 
+/** 将笔记二级导航中的页面归入「笔记」一级模块高亮 */
+function railActiveId(active: ModuleId): ModuleId {
+  return active === 'shared' ? 'notes' : active;
+}
+
 /** 构建一级模块栏 */
 function buildRail(options: AppShellOptions, navToggle: NavToggle): HTMLElement {
   const rail = el('aside', { class: 'module-rail', 'aria-label': '主导航' });
   const isAdmin = options.isAdmin ?? Boolean(getSession().user?.is_admin);
+  const active = railActiveId(options.active);
 
   const brand = el('a', {
     class: 'rail-brand',
@@ -111,27 +127,16 @@ function buildRail(options: AppShellOptions, navToggle: NavToggle): HTMLElement 
   const nav = el('nav', { class: 'rail-nav' });
   for (const module of PRIMARY_MODULES) {
     if (module.id === 'admin' && !isAdmin) continue;
-    nav.appendChild(buildRailLink(module, options));
+    nav.appendChild(buildRailLink(module, active, options));
   }
-  // 回收站是全局公用模块，固定挂在「管理」下方
-  nav.appendChild(buildRailLink(TRASH_MODULE, options));
   for (const extra of options.railExtraItems ?? []) {
     nav.appendChild(extra);
   }
   rail.appendChild(nav);
 
   const bottom = el('nav', { class: 'rail-nav rail-nav-bottom', 'aria-label': '个人设置' });
-  bottom.appendChild(buildRailLink(
-    { id: 'preferences', label: '偏好', path: '/preferences', icon: 'settings' },
-    options,
-  ));
-  bottom.appendChild(buildRailLink(
-    { id: 'account', label: '账号', path: '/account', icon: 'user' },
-    options,
-  ));
-  const userHost = el('div', { class: 'rail-user' });
-  userHost.appendChild(buildUserMenu(options));
-  bottom.appendChild(userHost);
+  bottom.appendChild(buildRailLink(PREFERENCE_MODULE, active, options));
+  bottom.appendChild(buildAccountLink(active, options));
   if (options.nav) bottom.appendChild(buildNavToggleButton(navToggle));
   rail.appendChild(bottom);
 
@@ -153,14 +158,14 @@ function buildNavToggleButton(toggle: NavToggle): HTMLButtonElement {
 }
 
 /** 单个一级模块链接 */
-function buildRailLink(module: ModuleEntry, options: AppShellOptions): HTMLElement {
-  const active = options.active === module.id;
+function buildRailLink(module: ModuleEntry, active: ModuleId, options: AppShellOptions): HTMLElement {
+  const isActive = active === module.id;
   const link = el('a', {
-    class: `rail-link${active ? ' active' : ''}`,
+    class: `rail-link${isActive ? ' active' : ''}`,
     href: `#${module.path}`,
     title: module.label,
   });
-  if (active) link.setAttribute('aria-current', 'page');
+  if (isActive) link.setAttribute('aria-current', 'page');
   link.appendChild(icon(module.icon, 20));
   link.appendChild(el('span', {}, module.label));
   link.addEventListener('click', (event) => {
@@ -168,6 +173,28 @@ function buildRailLink(module: ModuleEntry, options: AppShellOptions): HTMLEleme
     event.preventDefault();
     options.onNavigate(module.path);
   });
+  return link;
+}
+
+/** 账号入口：原型使用头像 + 文案，点击展开用户菜单（含账号与安全 / 退出登录） */
+function buildAccountLink(active: ModuleId, options: AppShellOptions): HTMLElement {
+  const isActive = active === 'account';
+  const session = getSession();
+  const username = session.user?.username || '未登录';
+  const link = el('a', {
+    class: `rail-link${isActive ? ' active' : ''}`,
+    href: `#${ACCOUNT_MODULE.path}`,
+    title: '账号与安全',
+    'aria-label': '账号与安全',
+  });
+  if (isActive) link.setAttribute('aria-current', 'page');
+  link.appendChild(el('span', {
+    class: 'rail-avatar',
+    'aria-hidden': 'true',
+  }, username.trim().charAt(0).toUpperCase() || 'L'));
+  link.appendChild(el('span', {}, ACCOUNT_MODULE.label));
+  link.addEventListener('click', (event) => event.preventDefault());
+  void attachDropdown(link, () => buildUserMenuItems(options, session.user?.is_admin));
   return link;
 }
 
@@ -189,28 +216,19 @@ async function logoutNow(options: AppShellOptions): Promise<void> {
   toast('已退出登录', 'success');
 }
 
-/** 构建模块栏底部的用户头像入口（点击展开用户菜单） */
-function buildUserMenu(options: AppShellOptions): HTMLElement {
-  const session = getSession();
-  const username = session.user?.username || '未登录';
-  const button = el('button', { class: 'rail-avatar', 'aria-label': '用户菜单', type: 'button' });
-  button.textContent = username.trim().charAt(0).toUpperCase() || 'L';
-  button.title = username;
-
-  void attachDropdown(button, () => {
-    const items: MenuItem[] = [...(options.userMenuItems ?? [])];
-    items.push({ key: 'preferences', label: '个人偏好', onSelect: () => options.onNavigate?.('/preferences') });
-    items.push({ key: 'account', label: '账号与安全', onSelect: () => options.onNavigate?.('/account') });
-    if (session.user?.is_admin) {
-      items.push({ key: 'admin', label: '管理后台', onSelect: () => options.onNavigate?.('/admin') });
-    }
-    items.push({ key: 'logout', label: '退出登录', danger: true, onSelect: () => void logoutNow(options) });
-    return items;
-  });
-  return button;
+/** 用户菜单项：额外项 + 偏好 / 账号 / 管理（管理员）/ 退出登录 */
+function buildUserMenuItems(options: AppShellOptions, isAdmin: boolean | undefined): MenuItem[] {
+  const items: MenuItem[] = [...(options.userMenuItems ?? [])];
+  items.push({ key: 'preferences', label: '个人偏好', icon: 'settings', onSelect: () => options.onNavigate?.('/preferences') });
+  items.push({ key: 'account', label: '账号与安全', icon: 'shield', onSelect: () => options.onNavigate?.('/account') });
+  if (isAdmin) {
+    items.push({ key: 'admin', label: '管理后台', icon: 'users', onSelect: () => options.onNavigate?.('/admin/users') });
+  }
+  items.push({ key: 'logout', label: '退出登录', icon: 'logout', danger: true, onSelect: () => void logoutNow(options) });
+  return items;
 }
 
-/** 构建顶栏 */
+/** 构建顶栏；视图提供的 actions（同步状态 / 冲突 / 写作模式 / 主题）保持原有 IPC 与事件绑定 */
 function buildTopbar(options: AppShellOptions): HTMLElement {
   const topbar = el('header', { class: 'app-topbar' });
 
@@ -234,15 +252,39 @@ function buildTopbar(options: AppShellOptions): HTMLElement {
   }
 
   const actions = el('div', { class: 'topbar-actions' });
-  for (const action of options.actions ?? []) actions.appendChild(action);
+  const provided = options.actions ?? [];
+  for (const action of provided) actions.appendChild(action);
+  // 未提供通用顶栏操作的教育/管理类页面，按原型保留一个真实的主题切换入口
+  if (provided.length === 0) actions.appendChild(buildThemeButton());
   topbar.appendChild(actions);
 
   return topbar;
 }
 
+/** 顶栏默认主题按钮：复用现有主题存储与切换逻辑 */
+function buildThemeButton(): HTMLElement {
+  const button = el('button', {
+    class: 'icon-button',
+    type: 'button',
+    'aria-label': '切换主题',
+    title: '切换主题',
+  });
+  button.appendChild(icon('sun', 18));
+  void attachDropdown(button, () => {
+    const current = getStoredTheme();
+    const mark = (value: Theme): string => (current === value ? ' ✓' : '');
+    return [
+      { key: 'light', label: `浅色${mark('light')}`, onSelect: () => setTheme('light') },
+      { key: 'dark', label: `深色${mark('dark')}`, onSelect: () => setTheme('dark') },
+      { key: 'system', label: `跟随系统${mark('system')}`, onSelect: () => setTheme('system') },
+    ];
+  });
+  return button;
+}
+
 /** 构建应用外壳 */
 export function createAppShell(options: AppShellOptions): AppShell {
-  const shell = el('div', { class: 'app-shell' });
+  const shell = el('div', { class: 'app-shell', 'data-app-shell': '' });
   const stage = el('div', { class: 'app-stage' });
 
   // 左栏折叠：窄视口强制折叠，宽视口恢复用户上次的记忆值

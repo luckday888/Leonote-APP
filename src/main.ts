@@ -16,6 +16,9 @@ import './styles/editor-enhancements.css';
 import './styles/settings.css';
 import './styles/modules.css';
 import './styles/save-dialog.css';
+import './styles/prototype-tokens.css';
+import './styles/prototype.css';
+import './styles/web-editor-layout.css';
 
 // 主题防闪烁：在首帧渲染前根据偏好/系统设置 data-theme
 applyTheme();

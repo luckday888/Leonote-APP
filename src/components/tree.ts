@@ -31,6 +31,10 @@ export interface NotebookTreeActions {
   onBatchMenu?(notebooks: Notebook[]): MenuItem[];
   /** 多选选区变化回调 */
   onSelectionChange?(count: number): void;
+  /** 追加到「我的笔记本」标题行右侧的操作按钮 */
+  headerActions?: HTMLElement[];
+  /** 是否显示下方的共享笔记本分组；共享入口已由二级导航提供时可关闭 */
+  showShared?: boolean;
 }
 
 /** 笔记本树组件，数据加载与写操作由工作台视图注入 */
@@ -103,20 +107,12 @@ export class NotebookTreeView {
     this.treeSelection.reset();
 
     const tree = el('div', { class: 'notebook-tree', role: 'tree' });
-    const allRow = el('button', {
-      class: `nav-item notebook-all${this.selectedPid === null ? ' is-selected' : ''}`,
-      role: 'treeitem',
-      'aria-selected': String(this.selectedPid === null),
-    });
-    allRow.appendChild(icon('notes', 17));
-    allRow.appendChild(el('span', { class: 'nav-item-label' }, WORKSPACE_TEXT.allNotes));
-    allRow.addEventListener('click', () => this.actions.onSelect(null));
-    tree.appendChild(allRow);
-
     const own = this.notebooks.filter((item) => item.shared_role === 'none');
     const shared = this.notebooks.filter((item) => item.shared_role !== 'none');
     tree.appendChild(this.renderGroup(WORKSPACE_TEXT.myNotebooks, own, false));
-    tree.appendChild(this.renderGroup(WORKSPACE_TEXT.sharedWithMe, shared, true));
+    if (this.actions.showShared !== false) {
+      tree.appendChild(this.renderGroup(WORKSPACE_TEXT.sharedWithMe, shared, true));
+    }
     this.container.appendChild(tree);
   }
 
@@ -124,6 +120,9 @@ export class NotebookTreeView {
     const section = el('section', { class: 'notebook-group' });
     const head = el('div', { class: 'nav-section-head' });
     head.appendChild(el('span', { class: 'nav-section-title' }, title));
+    if (!shared && this.actions.headerActions?.length) {
+      head.append(...this.actions.headerActions);
+    }
     section.appendChild(head);
     if (notebooks.length === 0) {
       section.appendChild(

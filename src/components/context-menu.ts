@@ -11,6 +11,8 @@ export type ContextMenuTarget = MouseEvent | HTMLElement;
 
 /** 打开右键菜单，返回关闭函数 */
 export function openContextMenu(target: ContextMenuTarget, items: MenuItem[]): () => void {
+  // 空菜单只会在事件落到未接管区域时出现，直接忽略，避免弹出空白浮层吞掉后续点击
+  if (!items.length) return () => undefined;
   const root = el('div', { class: 'dropdown is-open dropdown-context-root' });
   const menu = el('div', { class: 'dropdown-menu is-open', role: 'menu' });
   root.appendChild(menu);

@@ -10,7 +10,7 @@ export class SaveStatus {
 
   constructor() {
     this.element = el('span', { class: 'save-status', role: 'status', 'aria-live': 'polite' });
-    this.update('clean');
+    this.update('saved');
   }
 
   update(state: SaveState): void {
@@ -18,7 +18,7 @@ export class SaveStatus {
       clean: '未改动',
       dirty: '有未保存修改',
       saving: '保存中…',
-      saved: `已保存 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`,
+      saved: `已保存到本地 · ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`,
       offline: '离线，等待同步',
       conflict: '保存冲突',
       error: '保存失败',
