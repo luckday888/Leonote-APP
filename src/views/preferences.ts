@@ -74,9 +74,9 @@ interface ToolbarToolMeta {
 const RICHTEXT_TOOL_META: Record<string, ToolbarToolMeta> = {
   undo: { label: '撤销', icon: 'undo' },
   redo: { label: '重做', icon: 'redo' },
-  blocks: { label: '段落样式', icon: 'edit' },
-  fontfamily: { label: '字体', icon: 'edit' },
-  fontsize: { label: '字号', icon: 'edit' },
+  blocks: { label: '段落样式', icon: 'paragraphStyle' },
+  fontfamily: { label: '字体', icon: 'fontFamily' },
+  fontsize: { label: '字号', icon: 'fontSize' },
   bold: { label: '加粗', icon: 'bold' },
   italic: { label: '斜体', icon: 'italic' },
   underline: { label: '下划线', icon: 'underline' },
