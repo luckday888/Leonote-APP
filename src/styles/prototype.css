@@ -626,6 +626,7 @@ mark { padding: 0 2px; border-radius: 2px; background: var(--mark); color: var(-
 .settings-group-nav { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 20px; }
 .settings-group-nav .button.active { border-color: var(--accent-border); }
 .selection-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 10px 14px; border: 1px solid var(--accent-border); border-radius: 8px; background: var(--accent-soft); }
+.note-list-selection-bar { margin-top: 12px; }
 .selection-bar span { flex: 1; color: var(--accent); }
 .audit-action { display: block; }
 .audit-action small { display: block; margin-top: 2px; color: var(--text-muted); font-family: var(--font-mono); font-size: 10px; }
@@ -938,3 +939,11 @@ button.note-card-pin.is-pinned {
 .app-secondary-nav .notebook-row { padding-left: 0; }
 .nav-tree-children { margin-left: 10px; padding-left: 4px; }
 .nav-tree-children::before { left: 4px; }
+
+/* 多选时树容器不再缩进：复选框、选中背景与橙色左边框统一从第一列开始，
+   子级标签改用行内 padding 保持层级观感 */
+body.left-multi-select .app-secondary-nav .nav-tree-children { margin-left: 0; padding-left: 0; }
+body.left-multi-select .app-secondary-nav .nav-tree-children::before { display: none; }
+body.left-multi-select .app-secondary-nav .nav-tree-row .nav-item {
+  padding-left: calc(9px + var(--tree-depth, 0) * 14px);
+}

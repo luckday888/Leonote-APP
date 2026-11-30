@@ -138,6 +138,20 @@ export class NoteListView {
     this.selection.clear();
   }
 
+  /** 全选当前可见笔记 */
+  selectAllVisible(): void {
+    if (this.visiblePids.length === 0) return;
+    this.selection.selectOnly(this.visiblePids[0]);
+    if (this.visiblePids.length > 1) {
+      this.selection.selectRange(this.visiblePids, this.visiblePids[this.visiblePids.length - 1]);
+    }
+  }
+
+  /** 反选当前可见笔记 */
+  invertSelection(): void {
+    for (const pid of this.visiblePids) this.selection.toggle(pid);
+  }
+
   /**
    * 从选区移除某个 pid。
    * 笔记被删除后必须调用，否则选区操作条会一直显示已经不存在的选中项。

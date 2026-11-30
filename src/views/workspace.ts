@@ -152,11 +152,12 @@ export function renderWorkspace(
   // 左栏选区操作条：显示已选数量并可一键取消选择
   const leftSelectionBar = el('div', { class: 'selection-bar', hidden: 'true' });
   const leftSelectionText = el('span', { class: 'selection-count', role: 'status', 'aria-atomic': 'true' }, '已选 0 项');
-  const leftClearSelectionButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '取消选择');
-  leftSelectionBar.append(leftSelectionText, leftClearSelectionButton);
+  const leftSelectAllButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '全选');
+  const leftInvertButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '反选');
+  leftSelectionBar.append(leftSelectionText, leftSelectAllButton, leftInvertButton);
   const tagsSection = el('section', { class: 'workspace-tags' });
   const navTop = el('section', { class: 'nav-section nav-section-split' });
-  navTop.append(leftSelectionBar, treeBody);
+  navTop.appendChild(treeBody);
   // 笔记本区与标签区之间的横向分隔条：拖拽调整两区高度
   const splitBar = el('div', {
     class: 'nav-split-bar',
@@ -235,14 +236,15 @@ export function renderWorkspace(
   const listToolbar = el('div', { class: 'note-list-toolbar' });
   listToolbar.append(sortSelect, viewSegmented);
   // 中栏选区操作条：显示已选数量并可一键取消选择
-  const listSelectionBar = el('div', { class: 'selection-bar', hidden: 'true' });
+  const listSelectionBar = el('div', { class: 'selection-bar note-list-selection-bar', hidden: 'true' });
   const listSelectionText = el('span', { class: 'selection-count', role: 'status', 'aria-atomic': 'true' }, '已选 0 项');
-  const listClearSelectionButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '取消选择');
-  listSelectionBar.append(listSelectionText, listClearSelectionButton);
-  listHead.append(listTitleRow, listToolbar, listSelectionBar);
+  const listSelectAllButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '全选');
+  const listInvertButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '反选');
+  listSelectionBar.append(listSelectionText, listSelectAllButton, listInvertButton);
+  listHead.append(listTitleRow, listToolbar);
   const listBody = el('div', { class: 'note-list-scroll', role: 'listbox', 'aria-label': WORKSPACE_TEXT.allNotes });
   const listFooter = el('div', { class: 'note-list-footer' }, '本地缓存可用 · 滚动加载更多');
-  listPane.append(listHead, listBody, listFooter);
+  listPane.append(listHead, listSelectionBar, listBody, listFooter);
   // 分隔条保留拖拽调整列表宽度的能力，样式中绝对定位且透明，不占用原型两列网格
   const listSeparator = el('div', { class: 'pane-separator' });
 
@@ -462,7 +464,8 @@ export function renderWorkspace(
   };
   toggleListMultiSelect = () => setListMultiSelect(!noteList.isMultiSelect());
   listMultiSelectButton.addEventListener('click', () => toggleListMultiSelect());
-  listClearSelectionButton.addEventListener('click', () => noteList.clearSelection());
+  listSelectAllButton.addEventListener('click', () => noteList.selectAllVisible());
+  listInvertButton.addEventListener('click', () => noteList.invertSelection());
 
   /** 多选笔记的批量操作菜单：与 Web 端批量右键菜单一致 */
   const buildNoteBatchMenu = (notes: Note[]): MenuItem[] => {
@@ -1924,6 +1927,7 @@ export function renderWorkspace(
 
   const tree = new NotebookTreeView(treeBody, {
     headerActions: [leftMultiSelectButton, newNotebookButton],
+    selectionBar: leftSelectionBar,
     showShared: false,
     onSelect: selectNotebook,
     onCreate: createNotebook,
@@ -1982,7 +1986,8 @@ export function renderWorkspace(
     syncLeftSelectionBar(tree.isMultiSelect() ? tree.selectedNotebooks().length : 0);
   };
   leftMultiSelectButton.addEventListener('click', () => setLeftMultiSelect(!tree.isMultiSelect()));
-  leftClearSelectionButton.addEventListener('click', () => tree.clearSelection());
+  leftSelectAllButton.addEventListener('click', () => tree.selectAllVisible());
+  leftInvertButton.addEventListener('click', () => tree.invertSelection());
 
   /** 多选笔记本的批量操作菜单：与 Web 端批量右键菜单一致 */
   const buildNotebookBatchMenu = (items: Notebook[]): MenuItem[] => [

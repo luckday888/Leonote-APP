@@ -770,6 +770,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
         'aria-level': String(depth + 1),
       });
       if (childFolders.length > 0) row.setAttribute('aria-expanded', String(isExpanded));
+      row.style.setProperty('--tree-depth', String(depth));
       // 行序用于 Shift 区间选择：按渲染顺序登记
       folderSelection.registerRow(row, folder.pid);
 

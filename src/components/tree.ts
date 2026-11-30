@@ -33,6 +33,8 @@ export interface NotebookTreeActions {
   onSelectionChange?(count: number): void;
   /** 追加到「我的笔记本」标题行右侧的操作按钮 */
   headerActions?: HTMLElement[];
+  /** 多选选区条：放在「我的笔记本」标题下方 */
+  selectionBar?: HTMLElement;
   /** 是否显示下方的共享笔记本分组；共享入口已由二级导航提供时可关闭 */
   showShared?: boolean;
 }
@@ -82,6 +84,25 @@ export class NotebookTreeView {
     this.treeSelection.clear();
   }
 
+  /** 全选当前可见笔记本行 */
+  selectAllVisible(): void {
+    const pids = this.visiblePids();
+    if (pids.length === 0) return;
+    this.treeSelection.selection.selectOnly(pids[0]);
+    if (pids.length > 1) this.treeSelection.selection.selectRange(pids, pids[pids.length - 1]);
+  }
+
+  /** 反选当前可见笔记本行 */
+  invertSelection(): void {
+    for (const pid of this.visiblePids()) this.treeSelection.selection.toggle(pid);
+  }
+
+  private visiblePids(): string[] {
+    return Array.from(this.container.querySelectorAll<HTMLElement>('[data-notebook-pid]'))
+      .map((row) => row.getAttribute('data-notebook-pid') ?? '')
+      .filter((pid) => pid.length > 0);
+  }
+
   /**
    * 从选区移除某个 pid。
    * 笔记本被删除后必须调用，否则选区操作条会一直显示已经不存在的选中项。
@@ -124,6 +145,7 @@ export class NotebookTreeView {
       head.append(...this.actions.headerActions);
     }
     section.appendChild(head);
+    if (!shared && this.actions.selectionBar) section.appendChild(this.actions.selectionBar);
     if (notebooks.length === 0) {
       section.appendChild(
         el(
