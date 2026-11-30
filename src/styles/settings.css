@@ -381,6 +381,43 @@
   background: var(--bg-surface);
 }
 
+/* 筛选栏：搜索 + 类型下拉 */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.filter-bar .field {
+  min-width: 150px;
+}
+
+.filter-bar .input,
+.filter-bar .select {
+  height: 36px;
+  min-height: 36px;
+}
+
+/* 回收站空态：去掉 data-list 白底与边框，直接显示在底色上 */
+.data-list.trash-empty {
+  border: 0;
+  background: transparent;
+  min-height: 200px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.data-list.trash-empty .note-list-empty {
+  height: auto;
+}
+
 .data-list-row {
   display: flex;
   align-items: center;
