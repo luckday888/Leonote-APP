@@ -721,7 +721,8 @@
   align-items: center;
   gap: 2px;
   width: 100%;
-  border-radius: 7px;
+  /* 与 Todo 左栏一致：选中态为直角矩形 */
+  border-radius: 0;
   background: transparent;
   color: var(--text-secondary);
   text-align: left;
