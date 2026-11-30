@@ -7,6 +7,7 @@ import { openConfirm } from '../components/modal';
 import { toast } from '../components/toast';
 import { drawQRCode } from '../components/qr';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
+import { createSettingsNav } from '../components/settings-nav';
 import { icon } from '../components/icons';
 import { navigate } from '../router';
 import {
@@ -36,43 +37,28 @@ export interface AccountViewOptions {
   onError(error: unknown): void;
 }
 
-export function renderAccount(root: HTMLElement, options: AccountViewOptions): () => void {
+/** 账号页分组：个人资料 / 安全，与偏好页一样拆分为独立左栏入口 */
+export type AccountSection = 'profile' | 'security';
+
+export function renderAccount(
+  root: HTMLElement,
+  options: AccountViewOptions,
+  section: AccountSection = 'profile',
+): () => void {
   clear(root);
   let destroyed = false;
   let resendTimer: number | undefined;
   let profile: AccountProfile | null = null;
-  let activeTab = 'profile';
+  const isSecurity = section === 'security';
 
   const page = el('div', { class: 'settings-page account-page' });
   const errorBox = el('p', { class: 'error settings-error', role: 'alert' });
 
-  // 二级导航：账号与安全入口 + 偏好分组
-  const nav = el('aside', { class: 'app-secondary-nav', 'aria-label': '设置导航' });
-  const navPref = el('section', { class: 'nav-section' });
-  navPref.appendChild(el('div', { class: 'nav-section-head' }, '个人偏好'));
-  const navItem = (label: string, active: boolean, path: string, iconName: string): HTMLElement => {
-    const item = el('button', { class: `nav-item${active ? ' active' : ''}`, type: 'button' });
-    item.appendChild(icon(iconName, 17));
-    item.appendChild(el('span', { class: 'nav-item-label' }, label));
-    item.addEventListener('click', () => navigate(path));
-    return item;
-  };
-  navPref.append(
-    navItem('通用偏好', false, '/preferences', 'settings'),
-    navItem('编辑器偏好', false, '/preferences-editor', 'edit'),
-    navItem('桌面与同步', false, '/desktop', 'monitor'),
-  );
-  nav.appendChild(navPref);
-  const navAccount = el('section', { class: 'nav-section' });
-  navAccount.appendChild(el('div', { class: 'nav-section-head' }, '账号'));
-  navAccount.appendChild(navItem('账号与安全', true, '/account', 'shield'));
-  nav.appendChild(navAccount);
-
   const shell = createAppShell({
     active: 'account',
-    title: '账号与安全',
-    subtitle: '资料 · 邮箱 · 密码 · 双重验证 · 设备',
-    nav,
+    title: isSecurity ? '安全' : '个人资料',
+    subtitle: isSecurity ? '密码 · 双重验证 · 设备' : '资料 · 邮箱 · 注销',
+    nav: createSettingsNav(isSecurity ? 'account-security' : 'account-profile'),
     mainClass: 'app-main-subtle',
     onNavigate: (path) => navigate(path),
     userMenuItems: sharedUserMenuItems(),
@@ -99,64 +85,31 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
   const heading = el('div', { class: 'page-heading' });
   const headingText = el('div', { class: 'page-heading-text' });
   headingText.append(
-    el('h2', {}, '账号与安全'),
-    el('p', {}, '管理你的个人资料、登录保护、有效设备和账号数据'),
+    el('h2', {}, isSecurity ? '安全' : '个人资料'),
+    el('p', {}, isSecurity
+      ? '管理登录密码、双重验证与登录设备'
+      : '管理你的个人资料、邮箱与账号数据'),
   );
   heading.appendChild(headingText);
   heading.appendChild(el('span', { class: 'badge badge-green' }, '账号正常'));
   container.appendChild(heading);
 
-  // Tab 栏
-  const tabBar = el('div', { class: 'settings-tabs', role: 'tablist' });
-  const tabs = [
-    { id: 'profile', label: '个人资料', icon: 'user' },
-    { id: 'security', label: '安全', icon: 'shield' },
-  ];
-  for (const tab of tabs) {
-    const btn = el('button', {
-      class: `settings-tab${tab.id === activeTab ? ' on' : ''}`,
-      role: 'tab', 'aria-selected': tab.id === activeTab ? 'true' : 'false',
-      'data-tab': tab.id, type: 'button',
-    });
-    btn.appendChild(icon(tab.icon, 16));
-    btn.appendChild(el('span', {}, tab.label));
-    btn.addEventListener('click', () => activateTab(tab.id));
-    tabBar.appendChild(btn);
-  }
-  container.appendChild(tabBar);
-
-  const profilePane = el('div', { class: 'tab-pane on', 'data-pane': 'profile' });
-  const securityPane = el('div', { class: 'tab-pane', 'data-pane': 'security' });
-  container.append(profilePane, securityPane);
-
-  function activateTab(id: string): void {
-    activeTab = id;
-    for (const btn of Array.from(tabBar.children)) {
-      const on = (btn as HTMLElement).getAttribute('data-tab') === id;
-      btn.classList.toggle('on', on);
-      btn.setAttribute('aria-selected', String(on));
-    }
-    profilePane.classList.toggle('on', id === 'profile');
-    securityPane.classList.toggle('on', id === 'security');
-  }
-
-  // ===== 个人资料 Tab =====
+  // ===== 个人资料分组 =====
   const profileCard = el('div', { class: 'profile-card' });
-  profilePane.appendChild(profileCard);
   const basicGroup = settingGroup('基本信息', 'user');
-  profilePane.appendChild(basicGroup.element);
   const emailGroup = settingGroup('邮箱管理', 'mail');
-  profilePane.appendChild(emailGroup.element);
   const dangerGroup = settingGroup('永久注销账号', 'alert', true);
-  profilePane.appendChild(dangerGroup.element);
 
-  // ===== 安全 Tab =====
+  // ===== 安全分组 =====
   const passwordGroup = settingGroup('登录密码', 'lock');
-  securityPane.appendChild(passwordGroup.element);
   const totpGroup = settingGroup('双重验证', 'shield');
-  securityPane.appendChild(totpGroup.element);
   const deviceGroup = settingGroup('登录设备', 'monitor');
-  securityPane.appendChild(deviceGroup.element);
+
+  if (isSecurity) {
+    container.append(passwordGroup.element, totpGroup.element, deviceGroup.element);
+  } else {
+    container.append(profileCard, basicGroup.element, emailGroup.element, dangerGroup.element);
+  }
 
   async function loadProfile(): Promise<void> {
     try {
@@ -605,9 +558,13 @@ export function renderAccount(root: HTMLElement, options: AccountViewOptions): (
     }
   }
 
-  void loadProfile();
-  void loadTotp();
-  void loadDevices();
+  // 按分组加载对应数据
+  if (isSecurity) {
+    void loadTotp();
+    void loadDevices();
+  } else {
+    void loadProfile();
+  }
 
   return () => {
     destroyed = true;

@@ -8,7 +8,7 @@ import { logout } from '../ipc/auth';
 import { setSession } from '../router';
 import { toast } from './toast';
 
-export type SettingsNavId = 'preferences' | 'preferences-editor' | 'desktop' | 'account';
+export type SettingsNavId = 'preferences' | 'preferences-editor' | 'desktop' | 'account-profile' | 'account-security';
 
 /** 构建设置二级导航；active 为当前页标识 */
 export function createSettingsNav(active: SettingsNavId): HTMLElement {
@@ -29,7 +29,10 @@ export function createSettingsNav(active: SettingsNavId): HTMLElement {
   const accountHead = el('div', { class: 'nav-section-head' });
   accountHead.appendChild(el('span', { class: 'nav-section-title' }, '账号'));
   accountSection.appendChild(accountHead);
-  accountSection.appendChild(navItem('account', '/account', '账号与安全', 'shield', active));
+  accountSection.append(
+    navItem('account-profile', '/account', '个人资料', 'user', active),
+    navItem('account-security', '/account-security', '安全', 'shield', active),
+  );
   const logoutItem = el('button', { class: 'nav-item', type: 'button' });
   logoutItem.append(icon('logout', 17), el('span', { class: 'nav-item-label' }, '退出登录'));
   logoutItem.addEventListener('click', () => {

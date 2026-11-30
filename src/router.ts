@@ -87,7 +87,10 @@ export function initRouter(session: SessionInfo): void {
     }
   });
 
-  register('/account', () => {
+  register('/account', () => registerAccount('profile'));
+  register('/account-security', () => registerAccount('security'));
+
+  function registerAccount(section: 'profile' | 'security'): (() => void) | undefined {
     if (!currentSession.logged_in) {
       renderLogin(root, currentSession);
       return;
@@ -110,8 +113,8 @@ export function initRouter(session: SessionInfo): void {
         }
       },
       onError: () => undefined,
-    });
-  });
+    }, section);
+  }
 
   register('/preferences', () => registerPreferences('general'));
   register('/preferences-editor', () => registerPreferences('editor'));
