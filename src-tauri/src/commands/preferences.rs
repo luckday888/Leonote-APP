@@ -24,6 +24,9 @@ pub struct SavePreferencesRequest {
     pub markdown_live_preview: bool,
     pub richtext_toolbar_icon_size: u32,
     pub richtext_toolbar_items: Vec<String>,
+    /// Web 端会把最近使用的笔记本作为局部偏好写回；桌面端跟随该行为。
+    #[serde(default)]
+    pub last_notebook_pid: Option<String>,
 }
 
 impl SavePreferencesRequest {
@@ -36,6 +39,9 @@ impl SavePreferencesRequest {
         preferences.markdown_live_preview = self.markdown_live_preview;
         preferences.richtext_toolbar_icon_size = self.richtext_toolbar_icon_size;
         preferences.richtext_toolbar_items = self.richtext_toolbar_items.clone();
+        if let Some(pid) = &self.last_notebook_pid {
+            preferences.last_notebook_pid = Some(pid.clone());
+        }
     }
 }
 

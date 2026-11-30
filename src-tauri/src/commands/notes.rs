@@ -315,14 +315,6 @@ pub async fn note_save_content(
             db::with_transaction(conn, |tx| {
                 let pid = db::pid_map_resolve(tx, &req.pid)?;
                 let mut note = required_note(tx, &pid)?;
-                if note.server_pid.is_some() && req.base_version < 1 {
-                    return Err(ClientError::Server {
-                        code: "VALIDATION_FAILED".to_string(),
-                        message: "正文版本号无效".to_string(),
-                        fields: None,
-                        request_id: None,
-                    });
-                }
                 note.title = req.title.clone();
                 note.summary = plain_summary(&req.content);
                 note.content_type = req.content_type.clone();

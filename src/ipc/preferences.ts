@@ -29,6 +29,8 @@ export interface SavePreferencesInput {
   markdown_live_preview: boolean;
   richtext_toolbar_icon_size: number;
   richtext_toolbar_items: string[];
+  /** 与 Web 端一致：新建笔记后记忆最近笔记本，仅在实际选择时传入 */
+  last_notebook_pid?: string | null;
 }
 
 /** 只读 preferences_cache，不发起网络请求。 */

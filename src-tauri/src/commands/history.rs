@@ -5,6 +5,7 @@ use tauri::State;
 
 use crate::api::history::{HistoryDetail, HistorySummary};
 use crate::api::notes::Note;
+use crate::db;
 use crate::error::SerializableError;
 use crate::state::AppState;
 
@@ -28,9 +29,19 @@ pub async fn history_list(
     req: HistoryPidRequest,
 ) -> Result<Vec<HistorySummary>, SerializableError> {
     validate_pid(&req.pid)?;
+    // 本地尚未同步的笔记使用 t_ 临时 PID，服务端没有历史记录；
+    // 同步完成后通过 pid_map 换成服务端 PID 再请求历史列表。
+    let server_pid = state
+        .sync
+        .store()
+        .with_connection(|conn| db::pid_map_resolve(conn, &req.pid))
+        .map_err(|e| e.to_serializable())?;
+    if server_pid.starts_with("t_") {
+        return Ok(Vec::new());
+    }
     state
         .api
-        .history_list(&req.pid)
+        .history_list(&server_pid)
         .await
         .map_err(|e| e.to_serializable())
 }
@@ -75,7 +86,11 @@ fn validate(req: &HistoryVersionRequest) -> Result<(), SerializableError> {
 }
 
 fn validate_pid(pid: &str) -> Result<(), SerializableError> {
-    if pid.len() == 26 && pid.chars().all(|c| c.is_ascii_alphanumeric()) {
+    let server_pid = pid.len() == 26 && pid.chars().all(|c| c.is_ascii_alphanumeric());
+    let temp_pid = pid.starts_with("t_")
+        && pid.len() == 28
+        && pid[2..].chars().all(|c| c.is_ascii_alphanumeric());
+    if server_pid || temp_pid {
         return Ok(());
     }
     Err(SerializableError::new("VALIDATION_FAILED", "笔记标识无效"))
