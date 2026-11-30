@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use tauri::State;
 
-use crate::api::trash::{TrashEmptyResult, TrashItem, TrashPurgeResult, TrashRestoreResult};
+use crate::api::trash::{TrashEmptyResult, TrashListResult, TrashPurgeResult, TrashRestoreResult};
 use crate::error::SerializableError;
 use crate::state::AppState;
 
@@ -35,7 +35,7 @@ pub struct TrashRestoreRequest {
 pub async fn trash_list(
     state: State<'_, AppState>,
     req: TrashListRequest,
-) -> Result<Vec<TrashItem>, SerializableError> {
+) -> Result<TrashListResult, SerializableError> {
     if let Some(kind) = req.kind.as_deref() {
         validate_kind(kind)?;
     }
