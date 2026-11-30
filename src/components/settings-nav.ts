@@ -20,14 +20,14 @@ export function createSettingsNav(active: SettingsNavId): HTMLElement {
   prefSection.appendChild(prefHead);
   prefSection.append(
     navItem('preferences', '/preferences', '通用偏好', 'settings', active),
-    navItem('preferences-editor', '/preferences-editor', '编辑器', 'edit', active),
+    navItem('preferences-editor', '/preferences-editor', '编辑器偏好', 'edit', active),
     navItem('desktop', '/desktop', '桌面与同步', 'monitor', active),
   );
   nav.appendChild(prefSection);
 
   const accountSection = el('section', { class: 'nav-section' });
   const accountHead = el('div', { class: 'nav-section-head' });
-  accountHead.appendChild(el('span', { class: 'nav-section-title' }, '账号'));
+  accountHead.appendChild(el('span', { class: 'nav-section-title' }, '账号与安全'));
   accountSection.appendChild(accountHead);
   accountSection.append(
     navItem('account-profile', '/account', '个人资料', 'user', active),
