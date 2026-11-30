@@ -6,6 +6,7 @@ import { clear, el } from '../core/dom';
 import { errorText } from '../core/messages';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
 import { createSettingsNav } from '../components/settings-nav';
+import { helpTip } from '../components/help-tip';
 import { icon } from '../components/icons';
 import { navigate } from '../router';
 import type { ClientError } from '../ipc/client';
@@ -22,6 +23,7 @@ import {
 
 import {
   DEFAULT_RICHTEXT_TOOLBAR_ITEMS,
+  normalizeRichToolbarItems,
   RICHTEXT_TOOL_NAMES,
   RICHTEXT_TOOL_SEPARATOR,
 } from '../components/rich-text-tools';
@@ -144,7 +146,7 @@ export async function renderPreferences(
   page.appendChild(shell.element);
   root.appendChild(page);
 
-  // 页头：标题 + 说明 + 保存状态徽章
+  // 页头：标题 + 说明 + 保存状态徽章 + 手动保存按钮
   const heading = el('div', { class: 'page-heading' });
   const headingText = el('div', { class: 'page-heading-text' });
   headingText.append(
@@ -157,7 +159,10 @@ export async function renderPreferences(
   const statusIcon = icon('check', 12);
   const statusText = el('span', {}, isEditor ? '自动保存' : '所有更改已保存');
   statusBadge.append(statusIcon, statusText);
-  heading.append(headingText, statusBadge);
+  const saveButton = el('button', { class: 'button button-primary', type: 'button' }, '保存');
+  const headingActions = el('div', { class: 'page-actions' });
+  headingActions.append(statusBadge, saveButton);
+  heading.append(headingText, headingActions);
   container.appendChild(heading);
 
   const errorBox = el('div', { class: 'error preferences-error', role: 'alert' });
@@ -194,7 +199,7 @@ export async function renderPreferences(
     step: '1',
   });
   iconSize.style.width = '100%';
-  const iconSizeHint = el('p', {}, '8–24 px，当前 14 px。');
+  const iconSizeHint = el('p', {}, '14px');
 
   // 主题三选一卡片
   const themeButtons = new Map<PreferenceTheme, HTMLButtonElement>();
@@ -224,8 +229,8 @@ export async function renderPreferences(
   // 工具栏配置：有序按钮清单 + 可添加工具 + 排序操作
   let toolbarItems: string[] = [];
   const selectedTools = new Set<number>();
-  const enabledBox = el('div', { class: 'toolbar-config' });
-  const availableBox = el('div', { class: 'toolbar-config' });
+  const enabledBox = el('div', { class: 'toolbar-config', 'data-pool': 'enabled' });
+  const availableBox = el('div', { class: 'toolbar-config toolbar-config-available', 'data-pool': 'available' });
   const enabledCount = el('p', { class: 'field-hint' });
 
   const moveLeft = el('button', { class: 'button button-small', type: 'button' });
@@ -234,15 +239,14 @@ export async function renderPreferences(
   moveRight.append(document.createTextNode('右移'), icon('arrowRight', 13));
   const removeTool = el('button', { class: 'button button-small danger-text', type: 'button' });
   removeTool.append(icon('close', 13), document.createTextNode('移除'));
-  const insertSeparator = el('button', { class: 'button button-small', type: 'button' }, '插入分隔线');
-  const resetToolbar = el('button', { class: 'button button-small', type: 'button' },
-    `恢复默认 ${DEFAULT_RICHTEXT_TOOLBAR_ITEMS.length} 项`);
+  const insertSeparator = el('button', { class: 'button button-small', type: 'button' });
+  insertSeparator.append(icon('plus', 13), document.createTextNode('插入分隔线'));
   const resetToolbarHead = el('button', {
     class: 'button button-small button-secondary',
     type: 'button',
   }, '恢复默认');
-  const toolbarRow = el('div', { class: 'row wrap' });
-  toolbarRow.append(moveLeft, moveRight, removeTool, insertSeparator, resetToolbar);
+  const toolbarRow = el('div', { class: 'toolbar-actions' });
+  toolbarRow.append(moveLeft, moveRight, removeTool, insertSeparator);
 
   const refreshButton = el('button', { class: 'button button-secondary', type: 'button' });
   refreshButton.append(icon('sync', 16), document.createTextNode('刷新偏好'));
@@ -272,8 +276,7 @@ export async function renderPreferences(
     ));
     refreshCard.appendChild(refreshBody);
     container.appendChild(refreshCard);
-  } else {
-    const behaviorBody = el('div', { class: 'card-body' });
+  } else {    const behaviorBody = el('div', { class: 'card-body' });
     behaviorBody.append(
       settingRow('默认编辑器', '新建笔记时优先使用，已有笔记仍保留原类型。', defaultEditor, 'pref-editor'),
       settingRow('Markdown 实时预览', '开启后使用原文与预览双栏布局。', markdownPreview.wrapper, undefined, true),
@@ -287,32 +290,31 @@ export async function renderPreferences(
 
     // 富文本工具栏卡片：图标大小滑块 + 工具配置区
     const toolbarBody = el('div', { class: 'card-body stack' });
-    const sizeRow = settingRow('图标大小', '', iconSize, 'toolbar-size');
+    const sizeRow = settingRow('图标大小', '8–24 px，调整工具栏图标的显示大小。', iconSize, 'toolbar-size');
     sizeRow.style.paddingTop = '0';
-    const sizeMain = sizeRow.querySelector('.setting-row-main');
-    sizeMain?.querySelector('p')?.replaceWith(iconSizeHint);
+    // 当前值实时提示放在滑块右侧
+    const sizeControl = sizeRow.querySelector('.setting-row-control');
+    sizeControl?.classList.add('range-control');
+    iconSizeHint.classList.add('range-value-hint');
+    sizeControl?.appendChild(iconSizeHint);
     toolbarBody.appendChild(sizeRow);
 
     const configWrap = el('div', { class: 'toolbar-config-toolbar' });
-    configWrap.appendChild(toolbarRow);
-    const enabledField = el('div', { class: 'field' });
-    enabledField.append(
-      el('span', { class: 'field-label' }, '已启用工具（点击选中，拖拽或键盘按钮排序）'),
-      enabledBox,
-      enabledCount,
-    );
-    const availableField = el('div', { class: 'field' });
-    availableField.append(
-      el('span', { class: 'field-label' }, '可添加工具'),
-      availableBox,
-    );
-    const note = el('div', { class: 'retention-note' });
-    note.style.margin = '0';
-    note.append(
-      icon('info', 16),
-      el('span', {}, '同时保留 Web 的选中文字浮动工具条（加粗、斜体、下划线、链接、H2、H3、引用）和表格单元格浮动工具条。'),
-    );
-    configWrap.append(enabledField, availableField, note);
+    // 已启用工具池：标题 + 计数 + 工具胶囊 + 操作栏
+    const enabledField = el('div', { class: 'toolbar-pool' });
+    const enabledHead = el('div', { class: 'toolbar-pool-head' });
+    const enabledLabel = el('span', { class: 'field-label' }, '已启用工具');
+    enabledLabel.appendChild(helpTip('点击选中，拖拽排序；拖到「可添加工具」即移除。'));
+    enabledHead.append(enabledLabel, enabledCount);
+    enabledField.append(enabledHead, enabledBox, toolbarRow);
+    // 可添加工具池：标题 + 工具胶囊
+    const availableField = el('div', { class: 'toolbar-pool' });
+    const availableHead = el('div', { class: 'toolbar-pool-head' });
+    const availableLabel = el('span', { class: 'field-label' }, '可添加工具');
+    availableLabel.appendChild(helpTip('点击或拖到「已启用工具」即加入工具栏。'));
+    availableHead.appendChild(availableLabel);
+    availableField.append(availableHead, availableBox);
+    configWrap.append(enabledField, availableField);
     toolbarBody.appendChild(configWrap);
 
     const toolbarCard = el('section', { class: 'content-card' });
@@ -328,7 +330,9 @@ export async function renderPreferences(
 
   const showError = (error: unknown): void => {
     const normalized = normalizeError(error);
-    errorBox.textContent = errorText(normalized);
+    // 优先展示后端返回的具体校验原因（如「默认笔记本不存在…」），
+    // 避免被 errorText 的 VALIDATION_FAILED 笼统文案「参数校验失败」覆盖
+    errorBox.textContent = normalized.message || errorText(normalized);
     options.onError?.(normalized);
   };
 
@@ -345,13 +349,13 @@ export async function renderPreferences(
     fillNotebookOptions(defaultNotebook, options.notebooks, preferences.default_notebook_pid);
     markdownPreview.input.checked = preferences.markdown_live_preview;
     iconSize.value = String(preferences.richtext_toolbar_icon_size);
-    iconSizeHint.textContent = `8–24 px，当前 ${preferences.richtext_toolbar_icon_size} px。`;
+    iconSizeHint.textContent = `${preferences.richtext_toolbar_icon_size}px`;
     for (const [value, button] of themeButtons) {
       const active = preferences.theme === value;
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     }
-    toolbarItems = [...preferences.richtext_toolbar_items];
+    toolbarItems = normalizeRichToolbarItems(preferences.richtext_toolbar_items);
     selectedTools.clear();
     renderToolbarConfig();
   };
@@ -361,18 +365,18 @@ export async function renderPreferences(
     clear(enabledBox);
     clear(availableBox);
     toolbarItems.forEach((name, index) => {
-      enabledBox.appendChild(toolButton(name, index));
+      enabledBox.appendChild(toolButton(name, index, 'enabled'));
     });
     if (toolbarItems.length === 0) {
-      enabledBox.appendChild(el('span', { class: 'muted' }, '工具栏已清空，可从下方可添加工具中加回。'));
+      enabledBox.appendChild(el('span', { class: 'toolbar-empty' }, '工具栏已清空，从下方「可添加工具」拖入或点击加回。'));
     }
     const available = RICHTEXT_TOOL_NAMES.filter((name) => !toolbarItems.includes(name));
     if (available.length === 0) {
-      availableBox.appendChild(el('span', { class: 'muted' },
-        '全部工具均已加入工具栏；移除后会出现在这里，可点击或拖拽加回。'));
+      availableBox.appendChild(el('span', { class: 'toolbar-empty' },
+        '全部工具均已加入工具栏；移除后会出现在这里。'));
     } else {
       for (const name of available) {
-        const button = toolButton(name, -1);
+        const button = toolButton(name, -1, 'available');
         button.addEventListener('click', () => {
           toolbarItems = [...toolbarItems, name];
           renderToolbarConfig();
@@ -381,18 +385,21 @@ export async function renderPreferences(
         availableBox.appendChild(button);
       }
     }
-    enabledCount.textContent = `共 ${toolbarItems.filter((item) => item !== RICHTEXT_TOOL_SEPARATOR).length} 项，与 Web 默认工具栏一致；分隔线可重复添加，允许清空工具栏。`;
+    enabledCount.textContent = `共 ${toolbarItems.filter((item) => item !== RICHTEXT_TOOL_SEPARATOR).length} 项`;
   };
 
-  function toolButton(name: string, index: number): HTMLButtonElement {
+  function toolButton(name: string, index: number, pool: 'enabled' | 'available'): HTMLButtonElement {
     const button = el('button', {
       class: 'toolbar-tool',
       type: 'button',
       'aria-pressed': String(index >= 0 && selectedTools.has(index)),
+      'data-pool': pool,
+      'data-index': String(index),
     }) as HTMLButtonElement;
     if (name === RICHTEXT_TOOL_SEPARATOR) {
       button.title = '分隔线';
-      button.append(el('span', { class: 'toolbar-glyph' }, '｜'), el('span', {}, '分隔线'));
+      button.classList.add('toolbar-tool-separator');
+      button.appendChild(el('span', { class: 'toolbar-glyph' }, '｜'));
     } else {
       const meta = RICHTEXT_TOOL_META[name];
       button.title = meta?.label ?? name;
@@ -404,34 +411,107 @@ export async function renderPreferences(
       } else if (meta?.icon) {
         button.appendChild(icon(meta.icon, 14));
       }
-      button.appendChild(el('span', {}, meta?.label ?? name));
     }
-    if (index >= 0) {
-      button.draggable = true;
+
+    button.draggable = true;
+    button.addEventListener('dragstart', (event) => {
+      event.dataTransfer?.setData('text/plain', JSON.stringify({ pool, index, name }));
+      event.dataTransfer!.effectAllowed = 'move';
+      button.classList.add('dragging');
+    });
+    button.addEventListener('dragend', () => {
+      button.classList.remove('dragging');
+    });
+
+    if (pool === 'enabled') {
+      // 已启用池：点击选中/取消，池内拖拽排序
       button.addEventListener('click', () => {
         if (selectedTools.has(index)) selectedTools.delete(index);
         else selectedTools.add(index);
         renderToolbarConfig();
       });
-      button.addEventListener('dragstart', (event) => {
-        event.dataTransfer?.setData('text/plain', String(index));
-      });
       button.addEventListener('dragover', (event) => event.preventDefault());
       button.addEventListener('drop', (event) => {
         event.preventDefault();
-        const from = Number(event.dataTransfer?.getData('text/plain'));
-        if (!Number.isInteger(from) || from === index || from < 0 || from >= toolbarItems.length) return;
-        const next = [...toolbarItems];
-        const [moved] = next.splice(from, 1);
-        next.splice(index, 0, moved);
-        toolbarItems = next;
-        selectedTools.clear();
-        renderToolbarConfig();
-        void save('richtext_toolbar_items');
+        const data = parseDragData(event);
+        if (!data) return;
+        if (data.pool === 'available') {
+          // 从可添加池拖入：在当前位置启用该工具
+          if (!data.name || toolbarItems.includes(data.name)) return;
+          const next = [...toolbarItems];
+          next.splice(index, 0, data.name);
+          toolbarItems = next;
+          selectedTools.clear();
+          renderToolbarConfig();
+          void save('richtext_toolbar_items');
+        } else if (data.pool === 'enabled' && data.index !== index) {
+          // 池内拖拽排序
+          const from = data.index;
+          if (from < 0 || from >= toolbarItems.length) return;
+          const next = [...toolbarItems];
+          const [moved] = next.splice(from, 1);
+          next.splice(index, 0, moved);
+          toolbarItems = next;
+          selectedTools.clear();
+          renderToolbarConfig();
+          void save('richtext_toolbar_items');
+        }
       });
+    } else {
+      // 可添加池：点击启用（已在外层绑定），拖到已启用池由 enabledBox 的 drop 处理
+      button.addEventListener('dragover', (event) => event.preventDefault());
     }
     return button;
   }
+
+  /** 解析拖拽数据：{ pool, index, name } */
+  function parseDragData(event: DragEvent): { pool: 'enabled' | 'available'; index: number; name?: string } | null {
+    const raw = event.dataTransfer?.getData('text/plain');
+    if (!raw) return null;
+    try {
+      const data = JSON.parse(raw);
+      if (data.pool === 'enabled' || data.pool === 'available') {
+        return { pool: data.pool, index: Number(data.index), name: data.name };
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  // 已启用池整体 drop：从可添加池拖入时追加到末尾
+  enabledBox.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    enabledBox.classList.add('drag-over');
+  });
+  enabledBox.addEventListener('dragleave', () => enabledBox.classList.remove('drag-over'));
+  enabledBox.addEventListener('drop', (event) => {
+    event.preventDefault();
+    enabledBox.classList.remove('drag-over');
+    const data = parseDragData(event);
+    if (!data || data.pool !== 'available' || !data.name) return;
+    if (toolbarItems.includes(data.name)) return;
+    toolbarItems = [...toolbarItems, data.name];
+    selectedTools.clear();
+    renderToolbarConfig();
+    void save('richtext_toolbar_items');
+  });
+
+  // 可添加池整体 drop：从已启用池拖入时移除该工具
+  availableBox.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    availableBox.classList.add('drag-over');
+  });
+  availableBox.addEventListener('dragleave', () => availableBox.classList.remove('drag-over'));
+  availableBox.addEventListener('drop', (event) => {
+    event.preventDefault();
+    availableBox.classList.remove('drag-over');
+    const data = parseDragData(event);
+    if (!data || data.pool !== 'enabled') return;
+    if (data.index < 0 || data.index >= toolbarItems.length) return;
+    toolbarItems = toolbarItems.filter((_, i) => i !== data.index);
+    selectedTools.clear();
+    renderToolbarConfig();
+    void save('richtext_toolbar_items');
+  });
 
   /** 选中项整体左移 / 右移一位，保持相对顺序 */
   const moveSelected = (offset: number): void => {
@@ -471,43 +551,46 @@ export async function renderPreferences(
   });
   const resetToolbarToDefault = (): void => {
     iconSize.value = '12';
-    iconSizeHint.textContent = '8–24 px，当前 12 px。';
+    iconSizeHint.textContent = '12px';
     toolbarItems = [...DEFAULT_RICHTEXT_TOOLBAR_ITEMS];
     selectedTools.clear();
     renderToolbarConfig();
     void save('richtext_toolbar_items');
   };
-  resetToolbar.addEventListener('click', resetToolbarToDefault);
   resetToolbarHead.addEventListener('click', resetToolbarToDefault);
 
   const readInput = (): SavePreferencesInput => {
-    const parsedPageSize = Number(pageSize.value);
+    // 两页字段分开渲染：通用页无图标大小/工具栏控件，编辑器页无分页控件。
+    // 未渲染的字段回退用 current 现值，避免读空控件得到非法值导致整页保存失败。
+    const parsedPageSize = isEditor ? current.page_size : Number(pageSize.value);
     if (!Number.isInteger(parsedPageSize) || parsedPageSize < 10 || parsedPageSize > 100) {
       throw validationError('每页笔记数必须是 10 到 100 的整数');
     }
-    const parsedIconSize = Number(iconSize.value);
+    const parsedIconSize = isEditor ? Number(iconSize.value) : current.richtext_toolbar_icon_size;
     if (!Number.isInteger(parsedIconSize) || parsedIconSize < 8 || parsedIconSize > 24) {
       throw validationError('工具栏图标大小必须是 8 到 24 的整数');
     }
-    if (toolbarItems.some((item) => item !== RICHTEXT_TOOL_SEPARATOR && !RICHTEXT_TOOL_NAMES.includes(item))) {
+    // 工具栏清单只在编辑器页编辑；通用页沿用后端缓存值，两页都归一化过滤非法项
+    const items = isEditor ? toolbarItems : normalizeRichToolbarItems(current.richtext_toolbar_items);
+    if (items.some((item) => item !== RICHTEXT_TOOL_SEPARATOR && !RICHTEXT_TOOL_NAMES.includes(item))) {
       throw validationError('工具栏包含未知工具名，请从可用工具名列表中选择');
     }
     const activeTheme = [...themeButtons.entries()].find(([, button]) => button.classList.contains('active'));
     return {
-      default_editor: defaultEditor.value as DefaultEditor,
+      default_editor: isEditor ? defaultEditor.value as DefaultEditor : current.default_editor,
       theme: (activeTheme?.[0] ?? current.theme) as PreferenceTheme,
-      notes_sort: notesSort.value as PreferenceNotesSort,
+      notes_sort: isEditor ? current.notes_sort : notesSort.value as PreferenceNotesSort,
       page_size: parsedPageSize,
-      default_notebook_pid: defaultNotebook.value || null,
-      markdown_live_preview: markdownPreview.input.checked,
+      default_notebook_pid: isEditor ? current.default_notebook_pid : (defaultNotebook.value || null),
+      markdown_live_preview: isEditor ? markdownPreview.input.checked : current.markdown_live_preview,
       richtext_toolbar_icon_size: parsedIconSize,
-      richtext_toolbar_items: [...toolbarItems],
+      richtext_toolbar_items: [...items],
     };
   };
 
   const setBusy = (value: boolean): void => {
     busy = value;
-    for (const control of [defaultEditor, notesSort, pageSize, defaultNotebook, markdownPreview.input, iconSize, refreshButton]) {
+    for (const control of [defaultEditor, notesSort, pageSize, defaultNotebook, markdownPreview.input, iconSize, refreshButton, saveButton]) {
       control.disabled = value;
     }
     for (const button of themeButtons.values()) button.disabled = value;
@@ -595,10 +678,14 @@ export async function renderPreferences(
   bindChange(markdownPreview.input, 'markdown_live_preview');
   bindChange(iconSize, 'richtext_toolbar_icon_size');
   iconSize.addEventListener('input', () => {
-    iconSizeHint.textContent = `8–24 px，当前 ${iconSize.value} px。`;
+    iconSizeHint.textContent = `${iconSize.value}px`;
   });
   refreshButton.addEventListener('click', () => {
     void refresh();
+  });
+  // 手动保存：以当前最后编辑字段为变更来源触发一次完整保存
+  saveButton.addEventListener('click', () => {
+    void save(isEditor ? 'default_editor' : 'notes_sort');
   });
 
   fillForm(current);
@@ -617,11 +704,13 @@ export async function renderPreferences(
   };
 }
 
-/** 卡片头：标题 + 描述，可追加右侧操作按钮 */
+/** 卡片头：标题（说明收敛为标题右侧 ? 提示），可追加右侧操作按钮 */
 function cardHead(title: string, description: string): HTMLElement {
   const head = el('div', { class: 'card-head' });
   const text = el('div', { class: 'card-head-text' });
-  text.append(el('h3', {}, title), el('p', {}, description));
+  const titleEl = el('h3', {}, title);
+  if (description) titleEl.appendChild(helpTip(description));
+  text.appendChild(titleEl);
   head.appendChild(text);
   return head;
 }
@@ -635,7 +724,7 @@ function card(head: { title: string; description: string }, body: HTMLElement): 
   return section;
 }
 
-/** 设置行：左侧标签与说明，右侧控件；toggle 时标签用 strong 并加 toggle-control */
+/** 设置行：左侧标签（说明为 label 右侧 ? 提示），右侧控件；toggle 时标签用 strong 并加 toggle-control */
 function settingRow(
   label: string,
   hint: string,
@@ -645,12 +734,11 @@ function settingRow(
 ): HTMLElement {
   const row = el('div', { class: 'setting-row' });
   const main = el('div', { class: 'setting-row-main' });
-  if (controlId) {
-    main.appendChild(el('label', { for: controlId }, label));
-  } else {
-    main.appendChild(el('strong', {}, label));
-  }
-  main.appendChild(el('p', {}, hint));
+  const labelEl = controlId
+    ? el('label', { for: controlId }, label)
+    : el('strong', {}, label);
+  if (hint) labelEl.appendChild(helpTip(hint));
+  main.appendChild(labelEl);
   const wrapper = el('div', { class: `setting-row-control${toggle ? ' toggle-control' : ''}` });
   wrapper.appendChild(control);
   row.append(main, wrapper);
@@ -682,10 +770,12 @@ function fillNotebookOptions(
   for (const notebook of notebooks) {
     select.appendChild(el('option', { value: notebook.pid }, notebook.title));
   }
-  if (selected && !notebooks.some((notebook) => notebook.pid === selected)) {
-    select.appendChild(el('option', { value: selected }, '当前默认笔记本（暂不在可选列表中）'));
+  // 当前默认笔记本已删除/不属于本人时，回退为「不指定」，避免把无效 pid 提交导致校验失败
+  if (selected && notebooks.some((notebook) => notebook.pid === selected)) {
+    select.value = selected;
+  } else {
+    select.value = '';
   }
-  select.value = selected ?? '';
 }
 
 function copyPreferences(preferences: Preferences): Preferences {

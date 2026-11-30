@@ -5,6 +5,7 @@ import { clear, el } from '../core/dom';
 import { toast } from '../components/toast';
 import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
 import { createSettingsNav } from '../components/settings-nav';
+import { helpTip } from '../components/help-tip';
 import { openConflictDialog } from '../components/conflict-dialog';
 import { icon } from '../components/icons';
 import { navigate } from '../router';
@@ -31,7 +32,7 @@ export function renderDesktop(root: HTMLElement, options: DesktopViewOptions = {
   const page = el('div', { class: 'settings-page desktop-page' });
   const content = el('div', { class: 'page-container narrow' });
 
-  // 页头：标题 + 说明 + 云端同步徽章
+  // 页头：标题 + 说明 + 云端同步徽章 + 手动保存按钮
   const heading = el('div', { class: 'page-heading' });
   const headingText = el('div', { class: 'page-heading-text' });
   headingText.append(
@@ -41,14 +42,19 @@ export function renderDesktop(root: HTMLElement, options: DesktopViewOptions = {
   const syncBadge = el('span', { class: 'badge badge-success' });
   const syncBadgeText = el('span', {}, '云端已同步');
   syncBadge.append(icon('cloud', 12), syncBadgeText);
-  heading.append(headingText, syncBadge);
+  const saveButton = el('button', { class: 'button button-primary', type: 'button' }, '保存');
+  const headingActions = el('div', { class: 'page-actions' });
+  headingActions.append(syncBadge, saveButton);
+  heading.append(headingText, headingActions);
   content.appendChild(heading);
 
   // 桌面行为卡片
   const desktopCard = el('section', { class: 'content-card' });
   const desktopHead = el('div', { class: 'card-head' });
   const desktopHeadText = el('div', { class: 'card-head-text' });
-  desktopHeadText.append(el('h3', {}, '桌面行为'), el('p', {}, '设置立即生效，仅影响当前设备。'));
+  const desktopTitle = el('h3', {}, '桌面行为');
+  desktopTitle.appendChild(helpTip('设置立即生效，仅影响当前设备。'));
+  desktopHeadText.appendChild(desktopTitle);
   desktopHead.appendChild(desktopHeadText);
   const desktopBody = el('div', { class: 'card-body' });
   desktopCard.append(desktopHead, desktopBody);
@@ -58,10 +64,9 @@ export function renderDesktop(root: HTMLElement, options: DesktopViewOptions = {
   const syncCard = el('section', { class: 'content-card' });
   const syncHead = el('div', { class: 'card-head' });
   const syncHeadText = el('div', { class: 'card-head-text' });
-  syncHeadText.append(
-    el('h3', {}, '同步状态'),
-    el('p', {}, '本地保存与云端同步分别反馈，离线时不会阻断编辑。'),
-  );
+  const syncTitle = el('h3', {}, '同步状态');
+  syncTitle.appendChild(helpTip('本地保存与云端同步分别反馈，离线时不会阻断编辑。'));
+  syncHeadText.appendChild(syncTitle);
   const syncButton = el('button', { class: 'button button-small button-secondary', type: 'button' });
   syncButton.append(icon('sync', 14), document.createTextNode('立即同步'));
   syncHead.append(syncHeadText, syncButton);
@@ -104,10 +109,9 @@ export function renderDesktop(root: HTMLElement, options: DesktopViewOptions = {
   const updateBody = el('div', { class: 'card-body' });
   const updateRow = el('div', { class: 'setting-row' });
   const updateMain = el('div', { class: 'setting-row-main' });
-  updateMain.append(
-    el('strong', {}, '检查更新'),
-    el('p', {}, '当前版本 0.1.0 · 一期不执行静默自动更新。'),
-  );
+  const updateLabel = el('strong', {}, '检查更新');
+  updateLabel.appendChild(helpTip('当前版本 0.1.0 · 一期不执行静默自动更新。'));
+  updateMain.appendChild(updateLabel);
   const updateButton = el('button', { class: 'button button-secondary', type: 'button' });
   updateButton.append(icon('external', 16), document.createTextNode('检查更新'));
   updateRow.append(updateMain, updateButton);
@@ -247,10 +251,23 @@ export function renderDesktop(root: HTMLElement, options: DesktopViewOptions = {
 
   void loadSyncStatus();
 
+  // 手动保存：控件渲染完成后接管保存按钮
+  let saveAll: (() => Promise<void>) | null = null;
+  saveButton.addEventListener('click', () => {
+    if (!saveAll) return;
+    saveButton.disabled = true;
+    void saveAll()
+      .catch(showError)
+      .finally(() => {
+        saveButton.disabled = false;
+      });
+  });
+
   void desktopGetSettings()
     .then((settings) => {
       if (destroyed) return;
-      renderDesktopSettings(desktopBody, settings, showError);
+      const controls = renderDesktopSettings(desktopBody, settings, showError);
+      saveAll = controls.saveAll;
     })
     .catch(showError);
 
@@ -259,12 +276,12 @@ export function renderDesktop(root: HTMLElement, options: DesktopViewOptions = {
   };
 }
 
-/** 渲染桌面行为控件：三个开关 + 快捷键组合输入 */
+/** 渲染桌面行为控件：三个开关 + 快捷键组合输入；返回手动保存入口 */
 function renderDesktopSettings(
   container: HTMLElement,
   settings: DesktopSettings,
   showError: (error: unknown) => void,
-): void {
+): { saveAll(): Promise<void> } {
   const closeTray = switchRow(
     '关闭窗口时最小化到托盘',
     '关闭后保持后台同步，可从托盘重新打开。',
@@ -292,10 +309,9 @@ function renderDesktopSettings(
   shortcut.disabled = !settings.global_shortcut_enabled;
   const shortcutRow = el('div', { class: 'setting-row' });
   const shortcutMain = el('div', { class: 'setting-row-main' });
-  shortcutMain.append(
-    el('label', { for: 'global-shortcut' }, '快捷键组合'),
-    el('p', {}, '使用 + 连接修饰键，修改后立即注册。'),
-  );
+  const shortcutLabel = el('label', { for: 'global-shortcut' }, '快捷键组合');
+  shortcutLabel.appendChild(helpTip('使用 + 连接修饰键，修改后立即注册。'));
+  shortcutMain.appendChild(shortcutLabel);
   const shortcutControl = el('div', { class: 'setting-row-control' });
   shortcutControl.appendChild(shortcut);
   shortcutRow.append(shortcutMain, shortcutControl);
@@ -334,16 +350,29 @@ function renderDesktopSettings(
       },
     );
   });
+
+  // 手动保存：把当前全部桌面设置重新提交一次（自动保存之外的手动入口）
+  const saveAll = async (): Promise<void> => {
+    await desktopSetCloseToTray(closeTray.input.checked);
+    await desktopSetAutostart(autostart.input.checked);
+    const next = await desktopSetGlobalShortcutEnabled(shortcutEnabled.input.checked);
+    shortcut.disabled = !next.global_shortcut_enabled;
+    await desktopSetGlobalShortcut(shortcut.value.trim());
+    toast('已保存', 'success');
+  };
+  return { saveAll };
 }
 
-/** 带说明文字的开关行 */
+/** 带说明文字的开关行（说明收敛为 label 右侧 ? 提示） */
 function switchRow(label: string, description: string, checked: boolean): {
   row: HTMLElement;
   input: HTMLInputElement;
 } {
   const row = el('div', { class: 'setting-row' });
   const main = el('div', { class: 'setting-row-main' });
-  main.append(el('strong', {}, label), el('p', {}, description));
+  const labelEl = el('strong', {}, label);
+  if (description) labelEl.appendChild(helpTip(description));
+  main.appendChild(labelEl);
   const wrapper = el('label', { class: 'switch' });
   const input = el('input', { type: 'checkbox', 'aria-label': label }) as HTMLInputElement;
   input.checked = checked;

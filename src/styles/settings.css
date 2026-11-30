@@ -1,7 +1,7 @@
 /* C5 设置、账号与独立模块共用布局 */
 
 .settings-page {
-  height: 100%;
+  height: 100dvh;
   overflow: hidden;
   background: var(--bg-app);
 }
@@ -36,8 +36,12 @@
 }
 
 /* 偏好页面容器 */
-.preferences-view {
+.preferences-route-view {
   height: 100%;
+}
+
+.preferences-view {
+  height: 100dvh;
   overflow: hidden;
   background: var(--bg-app);
 }
@@ -180,6 +184,103 @@
 
 .setting-row:last-child {
   border-bottom: 0;
+}
+
+/* 偏好三页：参数行之间去掉分割线，仅卡片标题下保留一条 */
+.preferences-view .setting-row,
+.desktop-page .setting-row {
+  border-bottom: 0;
+  min-height: 0;
+  padding: var(--space-3) 0;
+}
+
+.preferences-view .setting-row-main label,
+.preferences-view .setting-row-main strong,
+.desktop-page .setting-row-main label,
+.desktop-page .setting-row-main strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 0;
+}
+
+/* label 右侧 ? 提示图标与气泡 */
+.help-tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  color: var(--text-muted);
+  cursor: help;
+  outline: none;
+}
+
+.help-tip:hover,
+.help-tip:focus-visible {
+  color: var(--accent);
+}
+
+.help-tip-bubble {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  width: max-content;
+  max-width: 260px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: normal;
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--motion-fast) var(--ease-out);
+  pointer-events: none;
+}
+
+.help-tip:hover .help-tip-bubble,
+.help-tip:focus-visible .help-tip-bubble {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* 滑块 + 当前值横向布局 */
+.range-control {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.range-control input[type="range"] {
+  flex: 1;
+}
+
+/* 滑块当前值提示 */
+.range-value-hint {
+  margin: 0;
+  min-width: 40px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 偏好三页卡片标题：? 提示内联跟随标题 */
+.preferences-view .card-head h3,
+.desktop-page .card-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 0;
 }
 
 .setting-row-main {
@@ -342,37 +443,136 @@
 .toolbar-config-toolbar {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 }
 
+/* 工具池：标题 + 计数 + 工具胶囊 + 操作栏 */
+.toolbar-pool {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.toolbar-pool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.toolbar-pool-head .field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.toolbar-pool-head .field-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* 工具胶囊池 */
 .toolbar-config {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-app);
+  align-content: flex-start;
+  gap: 8px;
+  min-height: 56px;
+  padding: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  transition: border-color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
 }
 
+.toolbar-config-available {
+  background: var(--bg-subtle);
+  border-style: dashed;
+}
+
+.toolbar-config.drag-over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 工具胶囊（仅图标，文字悬停 title 显示） */
 .toolbar-tool {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 3px 8px;
+  justify-content: center;
+  gap: 6px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 4px 8px;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 8px;
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-size: 12px;
-  cursor: pointer;
+  cursor: grab;
+  transition: border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
+}
+
+.toolbar-tool:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+
+.toolbar-tool:active {
+  cursor: grabbing;
 }
 
 .toolbar-tool[aria-pressed="true"] {
   border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
   box-shadow: 0 0 0 1px var(--accent);
-  color: var(--accent);
+}
+
+.toolbar-tool.dragging {
+  opacity: 0.4;
+}
+
+/* 分隔线工具：细长竖线视觉，与普通工具区分 */
+.toolbar-tool-separator {
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: var(--text-faint);
+}
+
+.toolbar-tool-separator .toolbar-glyph {
+  min-width: 2px;
+  width: 2px;
+  height: 18px;
+  background: var(--border-strong);
+  border-radius: 1px;
+  font-size: 0;
+}
+
+/* 空态提示 */
+.toolbar-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 40px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* 操作栏：独立成条，与工具胶囊视觉分离 */
+.toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
 }
 
 .toolbar-glyph {
