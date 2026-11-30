@@ -3,17 +3,19 @@
 import { el, clear } from '../core/dom';
 import type { ClientError } from '../ipc/client';
 import type { Note, NoteContent, NoteContentType } from '../ipc/notes';
+import type { Notebook } from '../ipc/notebooks';
 import type { Tag } from '../ipc/tags';
 import type { FileMetadata } from '../ipc/files';
 import type { ExportFormat } from '../ipc/export';
 import { TagPicker } from './tag-picker';
-import { attachDropdown, type Dropdown } from './dropdown';
+import { attachDropdown, type Dropdown, type MenuItem } from './dropdown';
 import { RichTextEditor, type EditorHeading, type RichTextEditorOptions } from './editor-rich';
 import { MarkdownEditor } from './editor-markdown';
 import { htmlToMarkdown, markdownToHtml } from './editor-conversion';
 import { SaveStatus } from './save-status';
 import { openConfirm, openModal } from './modal';
-import { iconButton } from './icons';
+import { openContextMenu } from './context-menu';
+import { icon, iconButton } from './icons';
 
 interface TextEditor {
   getContent(): string;
@@ -28,6 +30,17 @@ interface TextEditor {
   waitForUploads(): Promise<boolean>;
   setLivePreview?(enabled: boolean): void;
   destroy(): void;
+}
+
+/** Web 端布局下由工作台提供的编辑区外壳宿主 */
+export interface NoteEditorChrome {
+  titleHost: HTMLElement;
+  tagHost: HTMLElement;
+  statusHost: HTMLElement;
+  typeHost: HTMLElement;
+  toolbarHost: HTMLElement;
+  actionHost: HTMLElement;
+  tocHost: HTMLElement;
 }
 
 export interface NoteEditorCallbacks {
@@ -54,9 +67,12 @@ export interface NoteEditorCallbacks {
   onCreateTag?(name: string): Promise<Tag>;
   onSetTags?(pids: string[]): Promise<void>;
   onMove?(): void;
+  /** 可移动到的笔记本；用于构建 Web 端同款级联子菜单 */
+  moveTargets?: Notebook[];
+  onMoveTo?(notebookPid: string): void;
   onPin?(): void;
   onTrash?(): void;
-  isPinned?: boolean;
+  isPinned?: boolean | (() => boolean);
   markdownLivePreview?: boolean;
   richTextToolbarItems?: string[];
   richTextToolbarIconSize?: number;
@@ -85,6 +101,8 @@ export class NoteEditor {
   private switchSequence = 0;
   private status!: SaveStatus;
   private titleInput!: HTMLInputElement;
+  private infoButton!: HTMLButtonElement;
+  private page!: HTMLElement;
   private tagPicker: TagPicker | null = null;
   private actionsDropdown: Dropdown | null = null;
   private attachments: FileMetadata[] = [];
@@ -93,6 +111,7 @@ export class NoteEditor {
   private toolbarItems?: string[];
   private toolbarIconSize?: number;
   private markdownLivePreview?: boolean;
+  private tocObserver?: ResizeObserver;
 
   private constructor(
     private readonly container: HTMLElement,
@@ -100,6 +119,7 @@ export class NoteEditor {
     private rich: TextEditor,
     private readonly richHost: HTMLElement,
     private readonly callbacks: NoteEditorCallbacks,
+    private readonly chrome?: NoteEditorChrome,
   ) {
     this.version = content.version;
     this.toolbarItems = callbacks.richTextToolbarItems ? [...callbacks.richTextToolbarItems] : undefined;
@@ -111,9 +131,14 @@ export class NoteEditor {
     container: HTMLElement,
     content: NoteContent,
     callbacks: NoteEditorCallbacks,
+    chrome?: NoteEditorChrome,
   ): Promise<NoteEditor> {
     clear(container);
-    const page = el('div', { class: 'note-editor' });
+    if (chrome) {
+      for (const host of Object.values(chrome)) clear(host);
+    }
+    const page = el('div', { class: `note-editor${chrome ? ' has-web-chrome' : ''}` });
+    page.dataset.editorType = content.content_type;
     const bar = el('div', { class: 'editor-bar' });
     const status = new SaveStatus();
     const more = iconButton('more', '笔记更多操作', { className: 'icon-button small editor-more' });
@@ -121,24 +146,29 @@ export class NoteEditor {
     uploadButton.disabled = !callbacks.onUploadImage;
     const attachmentButton = iconButton('paperclip', '上传附件', { className: 'icon-button small editor-upload', size: 15 });
     attachmentButton.disabled = !callbacks.onUploadAttachment;
-    const tocButton = iconButton('toc', '笔记目录', { className: 'icon-button small editor-upload', size: 15 });
+    const tocButton = iconButton('toc', '笔记目录', { className: 'icon-button small editor-toc', size: 15 });
     const infoButton = iconButton('info', '笔记信息', { className: 'icon-button small editor-upload', size: 15 });
     const saveButton = iconButton('save', '保存（Ctrl/⌘+S）', { className: 'icon-button small editor-upload', size: 15 });
     const historyButton = iconButton('history', '历史版本', { className: 'icon-button small editor-upload', size: 15 });
     historyButton.disabled = !callbacks.onHistory;
-    const shareButton = iconButton('share', '分享笔记', { className: 'icon-button small editor-upload', size: 15 });
-    shareButton.disabled = !callbacks.onShare;
     const typeGroup = el('div', { class: 'editor-type-group', role: 'group', 'aria-label': '编辑器类型' });
     const typeButtons = new Map<NoteContentType, HTMLButtonElement>();
-    for (const [type, label] of [['html', '富文本'], ['markdown', 'Markdown']] as const) {
-      const button = el('button', { class: 'editor-type-button', type: 'button', 'data-note-type': type, 'aria-pressed': 'false' }, label);
+    for (const [type, label, iconName] of [
+      ['html', '富文本', 'type'],
+      ['markdown', 'Markdown', 'markdown'],
+    ] as const) {
+      const button = el('button', {
+        class: 'editor-type-button',
+        type: 'button',
+        'data-note-type': type,
+        'aria-pressed': 'false',
+        title: label,
+        'aria-label': label,
+      });
+      button.appendChild(icon(iconName, 15));
       typeButtons.set(type, button);
       typeGroup.appendChild(button);
     }
-    bar.append(
-      status.element, typeGroup, uploadButton, attachmentButton, tocButton,
-      infoButton, saveButton, historyButton, shareButton, more,
-    );
     const title = el('input', {
       class: 'note-title-input',
       type: 'text',
@@ -149,7 +179,22 @@ export class NoteEditor {
     const tags = el('div', { class: 'note-meta-row' });
     const attachmentList = el('div', { class: 'attachment-list' });
     const richHost = el('div', { class: 'editor-rich-host' });
-    page.append(bar, title, tags, attachmentList, richHost);
+    if (chrome) {
+      chrome.statusHost.appendChild(status.element);
+      chrome.typeHost.appendChild(typeGroup);
+      chrome.toolbarHost.append(uploadButton, attachmentButton);
+      chrome.tocHost.appendChild(tocButton);
+      chrome.actionHost.append(infoButton, saveButton, historyButton, more);
+      chrome.titleHost.appendChild(title);
+      chrome.tagHost.appendChild(tags);
+      page.append(attachmentList, richHost, chrome.tocHost);
+    } else {
+      bar.append(
+        status.element, typeGroup, uploadButton, attachmentButton, tocButton,
+        infoButton, saveButton, historyButton, more,
+      );
+      page.append(bar, title, tags, attachmentList, richHost);
+    }
     container.appendChild(page);
 
     let rich: TextEditor;
@@ -157,6 +202,7 @@ export class NoteEditor {
     const options = editorOptions(content.content, callbacks, () => instance.markDirty(), () => {
       void instance.flush();
     });
+    options.toolbarHost = chrome?.toolbarHost;
     options.onUploadImage = callbacks.onUploadImage ? (file) => instance.uploadImage(file) : undefined;
     options.onUploadAttachment = callbacks.onUploadAttachment ? (file) => instance.uploadAttachment(file) : undefined;
     try {
@@ -168,21 +214,37 @@ export class NoteEditor {
       throw error;
     }
 
-    instance = new NoteEditor(container, content, rich, richHost, callbacks);
+    instance = new NoteEditor(container, content, rich, richHost, callbacks, chrome);
     instance.titleInput = title;
+    instance.page = page;
+    instance.infoButton = infoButton;
     instance.status = status;
     instance.typeButtons = typeButtons;
     instance.attachments = [...(callbacks.attachments ?? [])];
     instance.attachmentList = attachmentList;
     instance.renderAttachments();
     instance.syncTypeButtons();
+    instance.observeTocAnchor();
+    // 与 Web 端 #more-menu 完全一致：置顶 → 移动（级联） → 分享 → 分隔线 → 移入回收站
+    const moveChildren = buildNotebookMenu(callbacks.moveTargets ?? [], (pid) => callbacks.onMoveTo?.(pid));
     instance.actionsDropdown = attachDropdown(more, () => [
-      { key: 'move', label: '移动到笔记本…', disabled: !callbacks.onMove, onSelect: () => callbacks.onMove?.() },
-      { key: 'pin', label: callbacks.isPinned ? '取消置顶' : '置顶', disabled: !callbacks.onPin, onSelect: () => callbacks.onPin?.() },
-      { key: 'export-md', label: '导出 Markdown', disabled: !callbacks.onExport, onSelect: () => callbacks.onExport?.('markdown') },
-      { key: 'export-html', label: '导出 HTML', disabled: !callbacks.onExport, onSelect: () => callbacks.onExport?.('html') },
-      { key: 'export-pdf', label: '导出 PDF', disabled: !callbacks.onExport, onSelect: () => callbacks.onExport?.('pdf') },
-      { key: 'trash', label: '移入回收站', danger: true, disabled: !callbacks.onTrash, onSelect: () => callbacks.onTrash?.() },
+      {
+        key: 'pin',
+        icon: 'pin',
+        label: (typeof callbacks.isPinned === 'function' ? callbacks.isPinned() : callbacks.isPinned) ? '取消置顶' : '置顶',
+        disabled: !callbacks.onPin,
+        onSelect: () => callbacks.onPin?.(),
+      },
+      {
+        key: 'move',
+        icon: 'move',
+        label: '移动到笔记本',
+        disabled: moveChildren.length === 0,
+        children: moveChildren,
+      },
+      { key: 'share', icon: 'share', label: '分享…', disabled: !callbacks.onShare, onSelect: () => callbacks.onShare?.() },
+      { key: 'divider', label: '', divider: true },
+      { key: 'trash', icon: 'trash', label: '移入回收站', danger: true, disabled: !callbacks.onTrash, onSelect: () => callbacks.onTrash?.() },
     ]);
     if (callbacks.onSetTags && callbacks.onCreateTag) {
       instance.tagPicker = new TagPicker(tags, {
@@ -201,7 +263,6 @@ export class NoteEditor {
     infoButton.addEventListener('click', () => instance.openInfo());
     saveButton.addEventListener('click', () => void instance.flush());
     historyButton.addEventListener('click', () => callbacks.onHistory?.());
-    shareButton.addEventListener('click', () => callbacks.onShare?.());
     title.addEventListener('input', () => instance.markDirty());
     for (const [type, button] of typeButtons) {
       button.addEventListener('click', () => instance.requestSwitchType(type));
@@ -253,6 +314,7 @@ export class NoteEditor {
       this.callbacks.onError(asClientError(error, '工具栏更新失败，已恢复原编辑器'));
     } finally {
       this.suspendEditorEvents = false;
+      this.observeTocAnchor();
     }
   }
 
@@ -278,8 +340,12 @@ export class NoteEditor {
     window.clearTimeout(this.saveTimer);
     this.tagPicker?.destroy();
     this.actionsDropdown?.destroy();
+    this.tocObserver?.disconnect();
     this.rich.destroy();
     clear(this.container);
+    if (this.chrome) {
+      for (const host of Object.values(this.chrome)) clear(host);
+    }
     return true;
   }
 
@@ -352,6 +418,7 @@ export class NoteEditor {
       }
       this.content = { ...this.content, content_type: nextType, content: converted };
       this.syncTypeButtons();
+      this.observeTocAnchor();
       this.status.update('dirty');
       this.markDirty();
     } finally {
@@ -388,6 +455,7 @@ export class NoteEditor {
     options.toolbarItems = this.toolbarItems;
     options.toolbarIconSize = this.toolbarIconSize;
     options.previewEnabled = this.markdownLivePreview;
+    options.toolbarHost = this.chrome?.toolbarHost;
     options.onUploadImage = this.callbacks.onUploadImage ? (file) => this.uploadImage(file) : undefined;
     options.onUploadAttachment = this.callbacks.onUploadAttachment ? (file) => this.uploadAttachment(file) : undefined;
     return type === 'markdown'
@@ -395,7 +463,28 @@ export class NoteEditor {
       : RichTextEditor.create(this.richHost, options);
   }
 
+  private observeTocAnchor(): void {
+    this.tocObserver?.disconnect();
+    this.syncTocTop();
+    const header = this.richHost.querySelector<HTMLElement>('.tox-editor-header');
+    if (!header || typeof ResizeObserver === 'undefined') return;
+    this.tocObserver = new ResizeObserver(() => this.syncTocTop());
+    this.tocObserver.observe(header);
+  }
+
+  private syncTocTop(): void {
+    if (this.content.content_type !== 'html') {
+      this.page.style.removeProperty('--toc-top');
+      return;
+    }
+    const header = this.richHost.querySelector<HTMLElement>('.tox-editor-header');
+    const height = header?.getBoundingClientRect().height ?? 0;
+    this.page.style.setProperty('--toc-top', `${Math.round(height + 20)}px`);
+  }
+
   private syncTypeButtons(): void {
+    this.page.dataset.editorType = this.content.content_type;
+    this.syncTocTop();
     for (const [type, button] of this.typeButtons) {
       const active = type === this.content.content_type;
       button.classList.toggle('is-active', active);
@@ -429,19 +518,11 @@ export class NoteEditor {
   }
 
   private openInfo(): void {
-    const content = el('div', { class: 'note-info-grid' });
-    const rows: Array<[string, string]> = [
-      ['创建时间', formatDateTime(this.callbacks.createdAt)],
-      ['更新时间', formatDateTime(this.content.updated_at)],
-      ['内容类型', this.content.content_type === 'markdown' ? 'Markdown' : '富文本 HTML'],
-      ['当前版本', String(this.version)],
-      ['所属笔记本', this.callbacks.notebookName || '当前笔记本'],
-      ['正文字符数', String(this.rich.getContent().length)],
-    ];
-    for (const [label, value] of rows) {
-      content.append(el('span', { class: 'note-info-label' }, label), el('span', { class: 'note-info-value' }, value));
-    }
-    openModal({ title: '笔记信息', content });
+    // 与 Web 端 openNoteInfo 一致：锚定信息按钮的只读浮层，只展示创建/更新时间。
+    openContextMenu(this.infoButton, [
+      { key: 'created', icon: 'plus', label: `创建时间：${formatFullTime(this.callbacks.createdAt)}` },
+      { key: 'updated', icon: 'history', label: `更新时间：${formatFullTime(this.content.updated_at)}` },
+    ]);
   }
 
   private resetRevisions(): void {
@@ -551,7 +632,7 @@ function editorOptions(
   callbacks: NoteEditorCallbacks,
   onChange: () => void,
   onSaveShortcut: () => void,
-): RichTextEditorOptions & { previewEnabled?: boolean } {
+): RichTextEditorOptions & { previewEnabled?: boolean; toolbarHost?: HTMLElement } {
   return {
     initialContent,
     onChange,
@@ -574,8 +655,30 @@ function asClientError(error: unknown, fallback: string): ClientError {
   return { code: 'EDITOR_CONVERSION_FAILED', message: error instanceof Error ? error.message : fallback };
 }
 
-function formatDateTime(value?: string): string {
-  if (!value) return '未知';
+/** 递归构建 Web 端同款笔记本级联菜单；叶子点击直接移动 */
+function buildNotebookMenu(
+  notebooks: Notebook[],
+  onPick: (notebookPid: string) => void,
+): MenuItem[] {
+  const childrenOf = (parentPid: string | null): Notebook[] =>
+    notebooks.filter((notebook) => notebook.parent_pid === parentPid);
+  const build = (parentPid: string | null): MenuItem[] =>
+    childrenOf(parentPid).map((notebook) => {
+      const children = build(notebook.pid);
+      if (children.length > 0) {
+        return { key: notebook.pid, label: notebook.title, icon: 'folder', children };
+      }
+      return { key: notebook.pid, label: notebook.title, icon: 'folder', onSelect: () => onPick(notebook.pid) };
+    });
+  return build(null);
+}
+
+/** YYYY-MM-DD HH:mm:ss，与 Web 端 formatFullTime 一致 */
+function formatFullTime(value?: string): string {
+  if (!value) return '—';
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
+  if (Number.isNaN(date.getTime())) return '—';
+  const pad = (part: number): string => String(part).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
+    + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }

@@ -68,10 +68,6 @@
   background: var(--bg-surface);
 }
 
-.editor-rich-host .tox .tox-toolbar__group {
-  flex-wrap: wrap;
-}
-
 .editor-rich-host .tox svg {
   max-width: var(--rich-icon-size, 12px);
   max-height: var(--rich-icon-size, 12px);

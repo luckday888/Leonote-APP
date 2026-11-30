@@ -1,5 +1,9 @@
 // TinyMCE 7 富文本封装：完整 Web 工具、上传占位/重试、目录与销毁生命周期
 
+// TinyMCE 运行时直接纳入 bundle，避免 WebView 动态脚本加载被 CSP 拦截
+// @ts-ignore -  vendored UMD 资源无类型声明
+import '../vendor/tinymce.js';
+
 import { el } from '../core/dom';
 import type { FileMetadata } from '../ipc/files';
 import {
@@ -134,10 +138,8 @@ export interface RichTextEditorOptions {
   toolbarIconSize?: number;
 }
 
-let loader: Promise<TinyMCEStatic> | null = null;
-
 const CONTENT_STYLE = `
-body.le-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:16px;line-height:1.85;color:#1f211e;background:#fff;padding:24px 28px;min-height:420px;margin:0}
+body.le-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:16px;line-height:1.85;color:#1f211e;background:#fff;padding:26px 56px 60px;max-width:780px;min-height:420px;margin:0}
 body.le-body.le-dark{color:#f0f1eb;background:#20231f}body.le-body p{margin:.65em 0}body.le-body h1{font-size:1.75em}body.le-body h2{font-size:1.45em}body.le-body h3{font-size:1.2em}
 body.le-body blockquote{margin:1em 0;padding:12px 18px;border-left:3px solid #855807;background:#f8eed8;color:#555b52}body.le-body.le-dark blockquote{background:#3c321f;color:#c5cabe;border-left-color:#e3b85f}
 body.le-body code{font-family:ui-monospace,Consolas,monospace;background:#efefe9;padding:2px 5px;border-radius:4px}body.le-body pre{padding:16px;background:#efefe9;border-radius:8px;overflow:auto}body.le-body pre code{background:transparent}body.le-body.le-dark code,body.le-body.le-dark pre{background:#292c27}
@@ -166,7 +168,11 @@ export class RichTextEditor {
     textarea.value = options.initialContent;
     container.replaceChildren(textarea);
     const iconSize = clampRichToolbarIconSize(options.toolbarIconSize);
+    // 与 Web 端 editor.js 一致：图标尺寸驱动按钮、下拉文字/箭头和间距。
     container.style.setProperty('--rich-icon-size', `${iconSize}px`);
+    container.style.setProperty('--le-tb-icon', `${iconSize}px`);
+    container.style.setProperty('--le-tb-gap', `clamp(1px, calc(${iconSize}px * .25 - 2px), 4px)`);
+    container.style.setProperty('--le-tb-pad', `clamp(4px, calc(${iconSize}px * .25 + 1px), 7px)`);
     let instance: RichTextEditor | null = null;
 
     const editors = await tinymce.init({
@@ -311,13 +317,21 @@ export class RichTextEditor {
       }
     });
 
-    // TinyMCE 内置 SVG 未声明 viewBox 时，自定义图标大小会裁切图形。
+    // 与 Web 端一致：TinyMCE 内置 SVG 只有 width/height，没有 viewBox，
+    // 缩放时需要补 viewBox 才能等比缩小，否则下拉箭头/图标会被裁切。
     const fixIcons = (): void => {
-      document.querySelectorAll('svg:not([viewBox])').forEach((svg) => {
-        svg.setAttribute('viewBox', `0 0 ${svg.getAttribute('width') || 24} ${svg.getAttribute('height') || 24}`);
+      document.querySelectorAll('.tox svg:not([viewBox])').forEach((svg) => {
+        const width = svg.getAttribute('width');
+        const height = svg.getAttribute('height');
+        if (width && height) svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
       });
     };
-    editor.on('ToolbarRender', fixIcons);
+    editor.on('init PreInit ToolbarRender AfterRender', fixIcons);
+    if (typeof MutationObserver !== 'undefined') {
+      const observer = new MutationObserver(fixIcons);
+      observer.observe(document.body, { childList: true, subtree: true });
+      editor.on('destroy', () => observer.disconnect());
+    }
     const observer = new MutationObserver(fixIcons);
     const themeObserver = new MutationObserver(() => this.syncTheme());
     editor.on('init', () => {
@@ -504,15 +518,5 @@ function tinyMCEBaseUrl(): string {
 
 function loadTinyMCE(): Promise<TinyMCEStatic> {
   if (window.tinymce) return Promise.resolve(window.tinymce);
-  if (loader) return loader;
-  loader = new Promise<TinyMCEStatic>((resolve, reject) => {
-    const script = el('script', { src: `${tinyMCEBaseUrl()}/tinymce.min.js`, async: 'true' });
-    script.addEventListener('load', () => {
-      if (window.tinymce) resolve(window.tinymce);
-      else reject(new Error('TinyMCE 资源加载失败'));
-    });
-    script.addEventListener('error', () => reject(new Error('TinyMCE 资源加载失败')), { once: true });
-    document.head.appendChild(script);
-  });
-  return loader;
+  return Promise.reject(new Error('TinyMCE 资源加载失败'));
 }

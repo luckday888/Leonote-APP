@@ -27,6 +27,8 @@ export interface MarkdownEditorOptions {
   onUploadAttachment?(file: File): Promise<FileMetadata>;
   onUploadError?(error: unknown): void;
   previewEnabled?: boolean;
+  /** Web 端布局下由编辑会话提供的顶栏工具条宿主 */
+  toolbarHost?: HTMLElement;
 }
 
 let markdownVendor: Promise<void> | null = null;
@@ -49,6 +51,7 @@ export class MarkdownEditor {
     private readonly split: HTMLElement,
     private readonly divider: HTMLElement,
     private readonly uploadBar: HTMLElement,
+    private readonly toolbar: HTMLElement,
     private readonly modeButtons: Map<MarkdownViewMode, HTMLButtonElement>,
     private readonly options: MarkdownEditorOptions,
   ) {
@@ -90,11 +93,13 @@ export class MarkdownEditor {
     });
     const preview = el('div', { class: 'markdown-preview note-content', 'aria-label': 'Markdown 预览', 'aria-live': 'polite' });
     split.append(textarea, divider, preview);
-    page.append(toolbar, uploadBar, split);
+    if (options.toolbarHost) options.toolbarHost.appendChild(toolbar);
+    else page.appendChild(toolbar);
+    page.append(uploadBar, split);
     container.replaceChildren(page);
 
     const instance = new MarkdownEditor(
-      container, textarea, preview, split, divider, uploadBar, modeButtons, options,
+      container, textarea, preview, split, divider, uploadBar, toolbar, modeButtons, options,
     );
     textarea.addEventListener('input', instance.onInput);
     textarea.addEventListener('keydown', instance.onKeyDown);
@@ -220,6 +225,7 @@ export class MarkdownEditor {
     this.textarea.removeEventListener('dragover', this.onDragOver);
     this.divider.removeEventListener('pointerdown', this.onDividerDown);
     this.divider.removeEventListener('keydown', this.onDividerKeydown);
+    this.toolbar.remove();
     this.container.replaceChildren();
   }
 

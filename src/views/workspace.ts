@@ -26,6 +26,7 @@ import {
   type ShareTargetType,
 } from '../ipc/shares';
 import { openShareDialog } from '../components/share-dialog';
+import { openShareLinkDialog } from '../components/share-link';
 import {
   exportNote,
   exportBatch,
@@ -57,7 +58,7 @@ import { createAppShell, sharedUserMenuItems } from '../components/app-shell';
 import { icon, iconButton } from '../components/icons';
 import { NotebookTreeView } from '../components/tree';
 import { NoteListView, appendSafeSnippet } from '../components/note-list';
-import { NoteEditor } from '../components/note-editor';
+import { NoteEditor, type NoteEditorChrome } from '../components/note-editor';
 import { openConflictDialog } from '../components/conflict-dialog';
 import { openDesktopSettings } from '../components/desktop-settings';
 import { desktopLaunchArgs, desktopOpenShare } from '../ipc/desktop';
@@ -96,6 +97,15 @@ export function renderWorkspace(
   const newNoteButton = el('button', { class: 'button button-primary' });
   newNoteButton.appendChild(icon('plus', 16));
   newNoteButton.appendChild(el('span', {}, '新建笔记'));
+  const smallNewNoteButton = iconButton('plus', '新建笔记', { className: 'icon-button small', size: 16 });
+  const exportButton = el('button', { class: 'button button-secondary' });
+  exportButton.appendChild(icon('download', 16));
+  exportButton.appendChild(el('span', { class: 'button-label-optional' }, '导出'));
+  const exportDropdown = attachDropdown(exportButton, () => [
+    { key: 'md', label: '导出为 Markdown', onSelect: () => void startBatchExport('markdown') },
+    { key: 'html', label: '导出为 HTML', onSelect: () => void startBatchExport('html') },
+    { key: 'pdf', label: '导出为 PDF', onSelect: () => void startBatchExport('pdf') },
+  ] satisfies MenuItem[]);
 
   // 顶栏通用内容：搜索框、同步冲突、写作模式、同步状态、主题切换
   const topbar = createTopbarCommon({
@@ -115,17 +125,42 @@ export function renderWorkspace(
     },
     onError: showError,
   });
+  const [conflictButton, writingButton, syncHost, themeButton] = topbar.actions;
+  topbar.actions = [syncHost, conflictButton, writingButton, exportButton, newNoteButton, themeButton];
   const search = topbar.search;
 
-  // 二级导航：笔记本树 + 标签（两区之间可拖拽调整高度）
+  // 二级导航：全局入口 + 笔记本树 + 标签（两区之间可拖拽调整高度）
   const secondaryNav = el('aside', { class: 'app-secondary-nav', 'aria-label': '笔记导航' });
-  const treeHead = el('div', { class: 'nav-section-head' });
-  treeHead.appendChild(el('span', { class: 'nav-section-title' }, '笔记本'));
+  const globalNav = el('section', { class: 'nav-section' });
+  const navLink = (label: string, iconName: string, path: string, active: boolean): HTMLElement => {
+    const link = el('a', { class: `nav-item${active ? ' active' : ''}`, href: `#${path}` });
+    if (active) link.setAttribute('aria-current', 'page');
+    link.appendChild(icon(iconName, 17));
+    link.appendChild(el('span', { class: 'nav-item-label' }, label));
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      navigate(path);
+    });
+    return link;
+  };
+  const allNotesCount = el('span', { class: 'nav-item-count' }, '0');
+  const sharedCount = el('span', { class: 'nav-item-count' }, '0');
+  const allNotesLink = navLink('全部笔记', 'notes', '/', true);
+  allNotesLink.appendChild(allNotesCount);
+  const sharedLink = navLink('共享给我', 'users', '/shared', false);
+  sharedLink.appendChild(sharedCount);
+  globalNav.append(allNotesLink, sharedLink);
+  const openShareLinkNav = el('button', { class: 'nav-item', type: 'button' });
+  openShareLinkNav.appendChild(icon('external', 17));
+  openShareLinkNav.appendChild(el('span', { class: 'nav-item-label' }, '打开分享链接'));
+  openShareLinkNav.addEventListener('click', () => openShareLinkDialog());
+  globalNav.appendChild(openShareLinkNav);
+  secondaryNav.appendChild(globalNav);
+
   const newNotebookButton = iconButton('plus', WORKSPACE_TEXT.newNotebook, { className: 'icon-button small', size: 15 });
   // 左栏多选开关：进入多选模式后笔记本行显示复选框
   const leftMultiSelectButton = iconButton('checks', '多选', { className: 'icon-button small', size: 15 });
   leftMultiSelectButton.setAttribute('aria-pressed', 'false');
-  treeHead.append(leftMultiSelectButton, newNotebookButton);
   const treeBody = el('div', { class: 'tree-body' });
   // 左栏选区操作条：显示已选数量并可一键取消选择
   const leftSelectionBar = el('div', { class: 'selection-bar', hidden: 'true' });
@@ -134,7 +169,7 @@ export function renderWorkspace(
   leftSelectionBar.append(leftSelectionText, leftClearSelectionButton);
   const tagsSection = el('section', { class: 'workspace-tags' });
   const navTop = el('section', { class: 'nav-section nav-section-split' });
-  navTop.append(treeHead, leftSelectionBar, treeBody);
+  navTop.append(leftSelectionBar, treeBody);
   // 笔记本区与标签区之间的横向分隔条：拖拽调整两区高度
   const splitBar = el('div', {
     class: 'nav-split-bar',
@@ -160,7 +195,7 @@ export function renderWorkspace(
   const shell = createAppShell({
     active: 'notes',
     title: '笔记',
-    subtitle: '笔记本 · 标签 · 双向格式转换',
+    subtitle: '所有内容均已缓存到本机',
     isAdmin: Boolean(session.user?.is_admin),
     search: topbar.searchHost,
     nav: secondaryNav,
@@ -173,50 +208,100 @@ export function renderWorkspace(
     ],
   });
 
+  // 未接管的空白区域禁用 WebView 原生右键菜单；已接管行仍走各自的自定义菜单
+  shell.element.addEventListener('contextmenu', (event) => {
+    const target = event.target as HTMLElement;
+    const handled = target.closest('.notebook-row, .workspace-tag-row, [data-note-pid], input, textarea, [contenteditable="true"]');
+    if (!handled) event.preventDefault();
+  });
+
   const main = shell.main;
   main.classList.add('app-main-subtle', 'full-bleed');
 
-  const workspaceLayout = el('div', { class: 'workspace-layout' });
+  const workspaceLayout = el('div', { class: 'workspace-layout', 'data-workspace': '' });
   const listPane = el('section', { class: 'note-list-panel' });
   const listHead = el('div', { class: 'note-list-head' });
   const listTitleRow = el('div', { class: 'note-list-title-row' });
   const listTitle = el('h2', {}, WORKSPACE_TEXT.allNotes);
-  listTitleRow.appendChild(listTitle);
-  const viewModeButton = iconButton('list', '切换为紧凑列表', { className: 'icon-button small', size: 15 });
-  const sortButton = iconButton('sort', '笔记排序', { className: 'icon-button small', size: 15 });
-  // 中栏多选开关：进入多选模式后笔记卡片显示复选框
+  const listCount = el('span', {}, '0 篇');
+  // 中栏多选开关放在新建按钮左侧，保持原有键盘/右键多选能力
   const listMultiSelectButton = iconButton('checks', '多选', { className: 'icon-button small', size: 15 });
   listMultiSelectButton.setAttribute('aria-pressed', 'false');
-  listTitleRow.append(listMultiSelectButton, viewModeButton, sortButton);
+  listTitleRow.append(listTitle, listCount, listMultiSelectButton, smallNewNoteButton);
+  const sortSelect = el('select', { class: 'select', 'aria-label': '笔记排序' });
+  for (const [value, label] of [
+    ['updated_desc', '最近更新（降序）'],
+    ['updated_asc', '最早更新（升序）'],
+    ['created_desc', '最近创建（降序）'],
+    ['created_asc', '最早创建（升序）'],
+    ['title_asc', '标题 A→Z'],
+    ['title_desc', '标题 Z→A'],
+  ] as const) {
+    sortSelect.appendChild(el('option', { value }, label));
+  }
+  const viewSegmented = el('div', { class: 'segmented', 'aria-label': '笔记列表视图' });
+  const summaryViewButton = el('button', { type: 'button', title: '摘要视图', 'aria-pressed': 'true' });
+  summaryViewButton.appendChild(icon('list', 14));
+  const compactViewButton = el('button', { type: 'button', title: '紧凑列表视图', 'aria-pressed': 'false' });
+  compactViewButton.appendChild(icon('grid', 14));
+  viewSegmented.append(summaryViewButton, compactViewButton);
   const listToolbar = el('div', { class: 'note-list-toolbar' });
-  listToolbar.appendChild(newNoteButton);
+  listToolbar.append(sortSelect, viewSegmented);
   // 中栏选区操作条：显示已选数量并可一键取消选择
   const listSelectionBar = el('div', { class: 'selection-bar', hidden: 'true' });
   const listSelectionText = el('span', { class: 'selection-count', role: 'status', 'aria-atomic': 'true' }, '已选 0 项');
   const listClearSelectionButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '取消选择');
   listSelectionBar.append(listSelectionText, listClearSelectionButton);
   listHead.append(listTitleRow, listToolbar, listSelectionBar);
-  const listBody = el('div', { class: 'note-list-scroll', role: 'listbox' });
-  listPane.append(listHead, listBody);
+  const listBody = el('div', { class: 'note-list-scroll', role: 'listbox', 'aria-label': WORKSPACE_TEXT.allNotes });
+  const listFooter = el('div', { class: 'note-list-footer' }, '本地缓存可用 · 滚动加载更多');
+  listPane.append(listHead, listBody, listFooter);
+  // 分隔条保留拖拽调整列表宽度的能力，样式中绝对定位且透明，不占用原型两列网格
   const listSeparator = el('div', { class: 'pane-separator' });
 
-  const editorPane = el('section', { class: 'editor-panel' });
-  const editorTop = el('div', { class: 'editor-top' });
-  const listBack = iconButton('arrowLeft', '返回笔记列表', { className: 'icon-button small compact-list-back' });
-  const breadcrumb = el('div', { class: 'editor-breadcrumb' });
-  breadcrumb.appendChild(el('span', {}, '笔记'));
-  editorTop.append(listBack, breadcrumb);
-  const editorHost = el('div', { class: 'editor-host' });
-  const welcome = el('div', { class: 'empty-state' });
-  const welcomeIcon = el('div', { class: 'empty-state-icon' });
-  welcomeIcon.appendChild(icon('notes', 24));
-  welcome.append(
-    welcomeIcon,
-    el('h3', {}, '欢迎使用 Leonote'),
-    el('p', { class: 'muted' }, '从左侧选择或新建一篇笔记开始记录。'),
+  const editorPane = el('section', { class: 'editor-panel pane-editor' });
+  const editorWelcome = el('div', { class: 'editor-welcome' });
+  const welcomeInner = el('div', { class: 'welcome-inner' });
+  welcomeInner.append(
+    icon('notes', 44),
+    el('h2', {}, '选择或新建一篇笔记'),
+    el('p', {}, '左侧选择笔记本浏览笔记，或点击左上角“新建笔记”开始记录。'),
   );
-  editorHost.appendChild(welcome);
-  editorPane.append(editorTop, editorHost);
+  editorWelcome.appendChild(welcomeInner);
+
+  const editorPaneBody = el('div', { class: 'editor-pane-body' });
+  editorPaneBody.hidden = true;
+  const editorTop = el('div', { class: 'editor-top editor-head' });
+  const listBack = iconButton('arrowLeft', '返回笔记列表', { className: 'icon-button small pane-back compact-list-back' });
+  const titleHost = el('div', { class: 'editor-title-host' });
+  const tagHost = el('div', { class: 'editor-tag-host editor-tags' });
+  const headSpacer = el('span', { class: 'editor-head-spacer' });
+  const statusHost = el('div', { class: 'editor-save-host' });
+  const typeHost = el('div', { class: 'editor-type-host editor-tabs' });
+  const headSepStart = el('span', { class: 'editor-tools-sep' });
+  const toolbarHost = el('div', { class: 'editor-toolbar-host editor-tools-host' });
+  const headSepEnd = el('span', { class: 'editor-tools-sep' });
+  const actionHost = el('div', { class: 'editor-action-host' });
+  const editorMain = el('div', { class: 'editor-main' });
+  const editorHost = el('div', { class: 'editor-host' });
+  const tocHost = el('div', { class: 'editor-toc-host' });
+  editorMain.appendChild(editorHost);
+  editorTop.append(
+    listBack, titleHost, tagHost, headSpacer, statusHost, typeHost,
+    headSepStart, toolbarHost, headSepEnd, actionHost,
+  );
+  editorPaneBody.append(editorTop, editorMain);
+  editorPane.append(editorWelcome, editorPaneBody);
+  const syncEditorNarrow = (): void => {
+    const width = editorPane.clientWidth;
+    editorPane.classList.toggle('is-narrow', width < 900);
+    editorPane.classList.toggle('is-very-narrow', width < 650);
+  };
+  syncEditorNarrow();
+  new ResizeObserver(syncEditorNarrow).observe(editorPane);
+  const editorChrome: NoteEditorChrome = {
+    titleHost, tagHost, statusHost, typeHost, toolbarHost, actionHost, tocHost,
+  };
 
   workspaceLayout.append(listPane, listSeparator, editorPane);
   main.appendChild(workspaceLayout);
@@ -251,6 +336,7 @@ export function renderWorkspace(
   let searchTimer: number | undefined;
   let nextCursor: string | undefined;
   let notesSort = readNotesSort();
+  sortSelect.value = notesSort;
   let pageSize = readPageSize();
   let workspacePreferences: Preferences | null = null;
 
@@ -288,6 +374,7 @@ export function renderWorkspace(
     return items;
   };
 
+  let toggleListMultiSelect: () => void = () => undefined;
   const noteList = new NoteListView(listBody, {
     onSelect: (note) => selectNote(note),
     onCreate: () => createNote(),
@@ -297,6 +384,7 @@ export function renderWorkspace(
     onExport: (note) => openNoteExport(note),
     onShare: (note) => openShare('note', note.pid, note.title || '无标题'),
     onDelete: (note) => trashNote(note),
+    onPin: (note) => pinNote(note),
     canManage: (note) => notebooks.find((item) => item.pid === note.notebook_pid)?.shared_role === 'none',
     menuItems: (note) => {
       const manageable = notebooks.find((item) => item.pid === note.notebook_pid)?.shared_role === 'none';
@@ -364,6 +452,9 @@ export function renderWorkspace(
     },
     onSelectionChange: (count) => syncListSelectionBar(count),
     onBatchMenu: (notes) => buildNoteBatchMenu(notes),
+    tagNames: (note) => note.tag_pids
+      .map((pid) => tags.find((tag) => tag.pid === pid)?.name)
+      .filter((name): name is string => Boolean(name)),
   });
   noteList.setViewMode(storageGet('leonote.notes.view-mode') === 'list' ? 'list' : 'summary');
 
@@ -382,7 +473,8 @@ export function renderWorkspace(
     listMultiSelectButton.classList.toggle('active', on);
     syncListSelectionBar(on ? noteList.selectedNotes().length : 0);
   };
-  listMultiSelectButton.addEventListener('click', () => setListMultiSelect(!noteList.isMultiSelect()));
+  toggleListMultiSelect = () => setListMultiSelect(!noteList.isMultiSelect());
+  listMultiSelectButton.addEventListener('click', () => toggleListMultiSelect());
   listClearSelectionButton.addEventListener('click', () => noteList.clearSelection());
 
   /** 多选笔记的批量操作菜单：与 Web 端批量右键菜单一致 */
@@ -419,17 +511,19 @@ export function renderWorkspace(
 
   const syncViewModeButton = (): void => {
     const compact = noteList.getViewMode() === 'list';
-    viewModeButton.setAttribute('aria-label', compact ? '切换为摘要列表' : '切换为紧凑列表');
-    viewModeButton.setAttribute('aria-pressed', String(compact));
-    viewModeButton.classList.toggle('active', compact);
+    summaryViewButton.classList.toggle('active', !compact);
+    compactViewButton.classList.toggle('active', compact);
+    summaryViewButton.setAttribute('aria-pressed', String(!compact));
+    compactViewButton.setAttribute('aria-pressed', String(compact));
   };
   syncViewModeButton();
-  viewModeButton.addEventListener('click', () => {
-    const mode = noteList.getViewMode() === 'list' ? 'summary' : 'list';
+  const setViewMode = (mode: 'summary' | 'list'): void => {
     noteList.setViewMode(mode);
     storageSet('leonote.notes.view-mode', mode);
     syncViewModeButton();
-  });
+  };
+  summaryViewButton.addEventListener('click', () => setViewMode('summary'));
+  compactViewButton.addEventListener('click', () => setViewMode('list'));
 
   let writingMode = false;
   let writingPeekTimer: number | undefined;
@@ -474,16 +568,30 @@ export function renderWorkspace(
     search.value = '';
     searchType = 'all';
     topbar.setSearchType('all');
-    sortButton.disabled = false;
+    sortSelect.disabled = false;
   }
 
   const updateListTitle = (): void => {
     const selected = notebooks.find((item) => item.pid === selectedPid);
     const tag = tags.find((item) => item.pid === selectedTagPid);
     listTitle.textContent = tag ? `# ${tag.name}` : (selected?.title ?? WORKSPACE_TEXT.allNotes);
+    listCount.textContent = `${noteList.count} 篇`;
+    allNotesCount.textContent = String(noteList.count);
+    sharedCount.textContent = String(notebooks
+      .filter((item) => item.shared_role !== 'none')
+      .reduce((sum, item) => sum + (item.note_count ?? 0), 0));
+  };
+
+  /** 与 Web 端 bindTree.onSelect 一致：点选笔记本即记忆为最近笔记本 */
+  const rememberLastNotebook = (pid: string | null): void => {
+    if (!pid || workspacePreferences?.last_notebook_pid === pid) return;
+    if (!workspacePreferences) return;
+    workspacePreferences.last_notebook_pid = pid;
+    void saveWorkspacePreferences().catch(() => undefined);
   };
 
   const selectNotebook = (pid: string | null): void => {
+    rememberLastNotebook(pid);
     void switchNotebook(pid);
   };
 
@@ -539,41 +647,64 @@ export function renderWorkspace(
     for (const dropdown of tagDropdowns) dropdown.destroy();
     tagDropdowns.length = 0;
     clear(tagsSection);
-    tagsSection.appendChild(el('h3', { class: 'workspace-tags-title' }, '标签'));
+    const tagsHead = el('div', { class: 'nav-section-head' });
+    tagsHead.appendChild(el('span', { class: 'nav-section-title' }, '标签'));
+    const addTagButton = el('button', {
+      class: 'icon-button small',
+      type: 'button',
+      title: '新建标签',
+      'aria-label': '新建标签',
+      style: 'display:inline-flex;width:30px;min-width:30px;height:30px;color:var(--text-secondary)',
+    }, '+');
+    addTagButton.addEventListener('click', () => {
+      openTagNameDialog('', (name) => {
+        void (async () => {
+          try {
+            await tagCreate(name);
+            await loadTags();
+            toast('标签已创建', 'success');
+          } catch (err) {
+            showError(err);
+          }
+        })();
+      }, '新建标签');
+    });
+    tagsHead.appendChild(addTagButton);
+    tagsSection.appendChild(tagsHead);
+    const tagsList = el('div', { class: 'nav-tags' });
     if (tags.length === 0) {
-      tagsSection.appendChild(el('p', { class: 'notebook-empty' }, '暂无标签'));
+      tagsList.appendChild(el('span', { class: 'tag-empty' }, '暂无标签'));
+      tagsSection.appendChild(tagsList);
       return;
     }
     for (const tag of tags) {
-      const row = el('div', {
-        class: `workspace-tag-row${selectedTagPid === tag.pid ? ' is-selected' : ''}`,
-        title: '右键查看操作',
-      });
-      const select = el('button', { class: 'workspace-tag-select' }, `# ${tag.name}`);
-      select.addEventListener('click', () => {
+      // 原型标签区为可换行的 chip，不再使用整行列表
+      const chip = el('button', {
+        class: `tag-chip${selectedTagPid === tag.pid ? ' active' : ''}`,
+        type: 'button',
+        title: '右键管理标签',
+      }, tag.name);
+      chip.appendChild(el('span', {}, String(tag.usage_count)));
+      chip.addEventListener('click', () => {
         void selectTag(tag.pid);
       });
-      const count = el('span', { class: 'notebook-count' }, String(tag.usage_count));
-      const more = el('button', { class: 'notebook-more', 'aria-label': `标签操作 ${tag.name}` }, '⋯');
-      // 与 Web 端一致：重命名 / 分隔线 / 删除
       const tagMenuItems: MenuItem[] = [
         { key: 'rename', label: '重命名', icon: 'edit', onSelect: () => renameTag(tag) },
         { key: 'divider', label: '', divider: true },
         { key: 'delete', label: '删除', icon: 'trash', danger: true, onSelect: () => deleteTag(tag) },
       ];
-      tagDropdowns.push(attachDropdown(more, () => tagMenuItems));
-      // 右键菜单与「⋯」按钮共用同一套菜单项
-      row.addEventListener('contextmenu', (event) => {
+      chip.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         openContextMenu(event, tagMenuItems);
       });
-      row.append(select, count, more);
-      tagsSection.appendChild(row);
+      tagsList.appendChild(chip);
     }
+    tagsSection.appendChild(tagsList);
   }
 
   const selectTag = async (pid: string): Promise<void> => {
-    if (pid === selectedTagPid) return;
+    // 再次点击已选标签时取消筛选，回到全部笔记
+    const nextTagPid = pid === selectedTagPid ? null : pid;
     if (activeEditor && !(await activeEditor.destroy())) {
       toast('请先处理当前笔记的保存状态', 'error');
       return;
@@ -582,7 +713,7 @@ export function renderWorkspace(
     activeNotePid = null;
     clearSearchMode();
     selectedPid = null;
-    selectedTagPid = pid;
+    selectedTagPid = nextTagPid;
     tree.setSelected(null);
     renderTags();
     updateListTitle();
@@ -638,6 +769,7 @@ export function renderWorkspace(
   const applyWorkspacePreferences = (preferences: Preferences): void => {
     workspacePreferences = preferences;
     notesSort = preferences.notes_sort;
+    sortSelect.value = notesSort;
     pageSize = preferences.page_size;
     setTheme(preferences.theme);
     storageSet('leonote.notes.sort', notesSort);
@@ -662,6 +794,7 @@ export function renderWorkspace(
       markdown_live_preview: workspacePreferences.markdown_live_preview,
       richtext_toolbar_icon_size: workspacePreferences.richtext_toolbar_icon_size,
       richtext_toolbar_items: workspacePreferences.richtext_toolbar_items,
+      last_notebook_pid: workspacePreferences.last_notebook_pid,
     };
     workspacePreferences = await preferencesSave(input);
   };
@@ -674,7 +807,7 @@ export function renderWorkspace(
       return;
     }
     searchQuery = query;
-    sortButton.disabled = true;
+    sortSelect.disabled = true;
     listTitle.textContent = `搜索：${query}`;
     await loadSearchResults();
   };
@@ -718,6 +851,7 @@ export function renderWorkspace(
       nextCursor = result.next_cursor || undefined;
       noteList.reset(result.notes, result.has_more);
       noteList.setSelected(activeNotePid);
+      updateListTitle();
     } catch (err) {
       if (sequence === listSequence) {
         noteList.reset([], false);
@@ -819,15 +953,15 @@ export function renderWorkspace(
   /** 渲染笔记搜索命中卡片 */
   const renderNoteHit = (hit: GlobalSearchResult['notes'][number]): HTMLElement => {
     const card = el('article', { class: 'note-card search-hit', role: 'button', tabindex: '0' });
-    const top = el('div', { class: 'note-card-top' });
-    top.appendChild(el('span', { class: 'note-card-title' }, hit.title || '无标题'));
-    card.appendChild(top);
-    const summary = el('p', { class: 'note-card-summary' });
+    const head = el('div', { class: 'note-card-head' });
+    head.appendChild(el('span', { class: 'note-card-title' }, hit.title || '无标题'));
+    card.appendChild(head);
+    const summary = el('span', { class: 'note-card-summary' });
     appendSafeSnippet(summary, hit.snippet || '');
     card.appendChild(summary);
-    const foot = el('div', { class: 'note-card-foot' });
-    foot.appendChild(el('time', { datetime: hit.updated_at }, toRelativeTime(hit.updated_at)));
-    card.appendChild(foot);
+    const meta = el('span', { class: 'note-card-meta' });
+    meta.appendChild(el('time', { datetime: hit.updated_at }, toRelativeTime(hit.updated_at)));
+    card.appendChild(meta);
     const open = (): void => void openNote(noteFromSearchHit(hit));
     card.addEventListener('click', open);
     card.addEventListener('keydown', (event) => {
@@ -842,16 +976,16 @@ export function renderWorkspace(
   /** 渲染导图搜索命中卡片 */
   const renderMindmapHit = (hit: GlobalSearchResult['mindmaps'][number]): HTMLElement => {
     const card = el('article', { class: 'note-card search-hit', role: 'button', tabindex: '0' });
-    const top = el('div', { class: 'note-card-top' });
-    top.appendChild(icon('mindmap', 15));
-    top.appendChild(el('span', { class: 'note-card-title' }, hit.title || '无标题'));
-    card.appendChild(top);
-    const summary = el('p', { class: 'note-card-summary' });
+    const head = el('div', { class: 'note-card-head' });
+    head.appendChild(icon('mindmap', 15));
+    head.appendChild(el('span', { class: 'note-card-title' }, hit.title || '无标题'));
+    card.appendChild(head);
+    const summary = el('span', { class: 'note-card-summary' });
     appendSafeSnippet(summary, hit.snippet || '');
     card.appendChild(summary);
-    const foot = el('div', { class: 'note-card-foot' });
-    foot.appendChild(el('time', { datetime: hit.updated_at }, toRelativeTime(hit.updated_at)));
-    card.appendChild(foot);
+    const meta = el('span', { class: 'note-card-meta' });
+    meta.appendChild(el('time', { datetime: hit.updated_at }, toRelativeTime(hit.updated_at)));
+    card.appendChild(meta);
     const open = (): void => navigate('/mindmaps');
     card.addEventListener('click', open);
     card.addEventListener('keydown', (event) => {
@@ -866,18 +1000,18 @@ export function renderWorkspace(
   /** 渲染 Todo 搜索命中卡片 */
   const renderTodoHit = (hit: GlobalSearchResult['todos'][number]): HTMLElement => {
     const card = el('article', { class: 'note-card search-hit', role: 'button', tabindex: '0' });
-    const top = el('div', { class: 'note-card-top' });
-    top.appendChild(icon('todo', 15));
-    top.appendChild(el('span', { class: `note-card-title${hit.done ? ' is-done' : ''}` }, hit.title || '无标题'));
-    card.appendChild(top);
+    const head = el('div', { class: 'note-card-head' });
+    head.appendChild(icon('todo', 15));
+    head.appendChild(el('span', { class: `note-card-title${hit.done ? ' is-done' : ''}` }, hit.title || '无标题'));
+    card.appendChild(head);
     if (hit.snippet) {
-      const summary = el('p', { class: 'note-card-summary' });
+      const summary = el('span', { class: 'note-card-summary' });
       appendSafeSnippet(summary, hit.snippet);
       card.appendChild(summary);
     }
-    const foot = el('div', { class: 'note-card-foot' });
-    foot.appendChild(el('time', { datetime: hit.updated_at }, toRelativeTime(hit.updated_at)));
-    card.appendChild(foot);
+    const meta = el('span', { class: 'note-card-meta' });
+    meta.appendChild(el('time', { datetime: hit.updated_at }, toRelativeTime(hit.updated_at)));
+    card.appendChild(meta);
     const open = (): void => navigate('/todos');
     card.addEventListener('click', open);
     card.addEventListener('keydown', (event) => {
@@ -892,11 +1026,11 @@ export function renderWorkspace(
   /** 渲染标签搜索命中卡片 */
   const renderTagHit = (hit: GlobalSearchResult['tags'][number]): HTMLElement => {
     const card = el('article', { class: 'note-card search-hit', role: 'button', tabindex: '0' });
-    const top = el('div', { class: 'note-card-top' });
-    top.appendChild(icon('tag', 15));
-    top.appendChild(el('span', { class: 'note-card-title' }, `#${hit.name}`));
-    top.appendChild(el('span', { class: 'search-tag-count' }, `${hit.usage_count} 篇笔记`));
-    card.appendChild(top);
+    const head = el('div', { class: 'note-card-head' });
+    head.appendChild(icon('tag', 15));
+    head.appendChild(el('span', { class: 'note-card-title' }, `#${hit.name}`));
+    head.appendChild(el('span', { class: 'search-tag-count' }, `${hit.usage_count} 篇笔记`));
+    card.appendChild(head);
     const open = (): void => void selectTag(hit.pid);
     card.addEventListener('click', open);
     card.addEventListener('keydown', (event) => {
@@ -928,7 +1062,9 @@ export function renderWorkspace(
     }
 
     clear(editorHost);
-    editorHost.appendChild(el('div', { class: 'empty-hint' }, '正文加载中…'));
+    for (const host of Object.values(editorChrome)) clear(host);
+    editorWelcome.hidden = true;
+    editorPaneBody.hidden = false;
     workspaceLayout.classList.remove('show-list');
     try {
       const content = await noteContentGet(note.pid);
@@ -975,11 +1111,15 @@ export function renderWorkspace(
           await loadNotes();
         } : undefined,
         onMove: canManage ? () => moveNote(note) : undefined,
+        moveTargets: canManage
+          ? notebooks.filter((item) => item.shared_role === 'none' && item.pid !== note.notebook_pid)
+          : [],
+        onMoveTo: canManage ? (targetPid) => moveNoteTo(note, targetPid) : undefined,
         onPin: canManage ? () => {
           void pinNote(note);
         } : undefined,
         onTrash: canManage ? () => trashNote(note) : undefined,
-        isPinned: note.is_pinned,
+        isPinned: () => note.is_pinned,
         createdAt: note.created_at,
         notebookName: notebooks.find((item) => item.pid === note.notebook_pid)?.title,
         markdownLivePreview: workspacePreferences?.markdown_live_preview,
@@ -992,7 +1132,7 @@ export function renderWorkspace(
             showError(err);
           }
         },
-      });
+      }, editorChrome);
       if (sequence !== editorSequence) {
         await editor.destroy();
         return;
@@ -1336,6 +1476,24 @@ export function renderWorkspace(
     });
   };
 
+  const moveNoteTo = (note: Note, targetPid: string): void => {
+    void (async () => {
+      if (activeNotePid === note.pid && activeEditor && !(await activeEditor.flush())) {
+        toast('请先处理当前笔记的保存状态', 'error');
+        return;
+      }
+      try {
+        await noteMove(note.pid, targetPid);
+        note.notebook_pid = targetPid;
+        await refreshTree(targetPid);
+        await loadNotes();
+        toast('笔记已移动', 'success');
+      } catch (err) {
+        showError(err);
+      }
+    })();
+  };
+
   const moveNote = (note: Note): void => {
     const targets = notebooks.filter(
       (item) => item.shared_role === 'none' && item.pid !== note.notebook_pid,
@@ -1449,15 +1607,57 @@ export function renderWorkspace(
     });
   };
 
-  const createNote = async (): Promise<void> => {
-    const targetNotebookPid = selectedPid
-      ?? workspacePreferences?.default_notebook_pid
-      ?? workspacePreferences?.last_notebook_pid
-      ?? null;
-    if (!targetNotebookPid) {
-      toast('请先选择一个笔记本', 'error');
-      return;
+  /** 与 Web 端一致：多个笔记本且没有可用默认落点时，让用户明确选择 */
+  const pickNotebookForNewNote = (): Promise<string | null> => new Promise((resolve) => {
+    const form = el('form', { class: 'modal-form' });
+    const field = el('label', { class: 'field' });
+    field.appendChild(el('span', { class: 'field-label' }, '新建到'));
+    const select = el('select', { class: 'select' });
+    for (const notebook of notebooks.filter((item) => item.shared_role !== 'read')) {
+      select.appendChild(el('option', { value: notebook.pid }, notebook.title));
     }
+    field.appendChild(select);
+    const actions = el('div', { class: 'modal-actions' });
+    const cancel = el('button', { type: 'button' }, '取消');
+    const submit = el('button', { class: 'primary', type: 'submit' }, '新建');
+    actions.append(cancel, submit);
+    form.append(field, actions);
+
+    let settled = false;
+    const finish = (pid: string | null): void => {
+      if (settled) return;
+      settled = true;
+      close();
+      resolve(pid);
+    };
+    const close = openModal({
+      title: '选择笔记本',
+      content: form,
+      onClose: () => finish(null),
+    });
+    cancel.addEventListener('click', () => finish(null));
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      finish(select.value || null);
+    });
+  });
+
+  const createNote = async (): Promise<void> => {
+    // 解析顺序与 Web 端 resolveNewNoteNotebook 一致：
+    // 当前笔记本 → 上次使用 → 偏好默认 → 唯一可写笔记本 → 选择弹窗。
+    const exists = (pid?: string | null): boolean => Boolean(pid && notebooks.some((item) => item.pid === pid));
+    const writable = notebooks.filter((item) => item.shared_role !== 'read');
+    let targetNotebookPid = exists(selectedPid) ? selectedPid : null;
+    if (!targetNotebookPid && exists(workspacePreferences?.last_notebook_pid)) {
+      targetNotebookPid = workspacePreferences!.last_notebook_pid;
+    }
+    if (!targetNotebookPid && exists(workspacePreferences?.default_notebook_pid)) {
+      targetNotebookPid = workspacePreferences!.default_notebook_pid;
+    }
+    if (!targetNotebookPid && writable.length === 1) targetNotebookPid = writable[0].pid;
+    if (!targetNotebookPid) targetNotebookPid = await pickNotebookForNewNote();
+    if (!targetNotebookPid) return;
+
     const notebook = notebooks.find((item) => item.pid === targetNotebookPid);
     if (notebook?.shared_role === 'read') {
       toast('只读共享笔记本不能新建笔记', 'error');
@@ -1466,6 +1666,10 @@ export function renderWorkspace(
     try {
       const contentType = workspacePreferences?.default_editor ?? readDefaultEditor();
       const created = await noteCreate(targetNotebookPid, contentType);
+      if (workspacePreferences) {
+        workspacePreferences.last_notebook_pid = targetNotebookPid;
+        await saveWorkspacePreferences().catch(() => undefined);
+      }
       await Promise.all([loadNotes(), refreshTree()]);
       selectNote(created);
       toast('笔记已创建', 'success');
@@ -1476,22 +1680,20 @@ export function renderWorkspace(
 
   function renderEditorPlaceholder(note?: Note): void {
     clear(editorHost);
-    const welcome = el('div', { class: 'empty-state' });
-    const iconBox = el('div', { class: 'empty-state-icon' });
-    iconBox.appendChild(icon('notes', 24));
-    welcome.appendChild(iconBox);
-    if (note) {
-      welcome.append(
-        el('h3', {}, note.title.trim() || '无标题'),
-        el('p', { class: 'muted' }, note.content_type === 'markdown' ? 'Markdown 笔记' : '富文本笔记'),
-      );
-    } else {
-      welcome.append(
-        el('h3', {}, '欢迎使用 Leonote'),
-        el('p', { class: 'muted' }, '从左侧选择或新建一篇笔记开始记录。'),
+    for (const host of Object.values(editorChrome)) clear(host);
+    const inner = editorWelcome.querySelector<HTMLElement>('.welcome-inner');
+    if (inner) {
+      clear(inner);
+      inner.append(
+        icon('notes', 44),
+        el('h2', {}, note ? (note.title.trim() || '无标题') : '选择或新建一篇笔记'),
+        el('p', {}, note
+          ? (note.content_type === 'markdown' ? 'Markdown 笔记' : '富文本笔记')
+          : '左侧选择笔记本浏览笔记，或点击左上角“新建笔记”开始记录。'),
       );
     }
-    editorHost.appendChild(welcome);
+    editorWelcome.hidden = false;
+    editorPaneBody.hidden = true;
   }
 
   const createNotebook = (parent: Notebook | null): void => {
@@ -1734,6 +1936,8 @@ export function renderWorkspace(
   };
 
   const tree = new NotebookTreeView(treeBody, {
+    headerActions: [leftMultiSelectButton, newNotebookButton],
+    showShared: false,
     onSelect: selectNotebook,
     onCreate: createNotebook,
     onRename: renameNotebook,
@@ -1923,6 +2127,9 @@ export function renderWorkspace(
   newNoteButton.addEventListener('click', () => {
     void createNote();
   });
+  smallNewNoteButton.addEventListener('click', () => {
+    void createNote();
+  });
   search.addEventListener('input', () => {
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => {
@@ -1943,34 +2150,18 @@ export function renderWorkspace(
       search.select();
     }
   });
-  const sortDropdown = attachDropdown(sortButton, () => {
-    const item = (key: NotesSort, label: string) => ({
-      key,
-      label: `${label}${notesSort === key ? ' ✓' : ''}`,
-      onSelect: () => {
-        notesSort = key;
-        storageSet('leonote.notes.sort', key);
-        void saveWorkspacePreferences().catch(showError);
-        void loadNotes();
-      },
-    });
-    return [
-      item('updated_desc', '最近更新优先'),
-      item('updated_asc', '最早更新优先'),
-      item('created_desc', '最近创建优先'),
-      item('created_asc', '最早创建优先'),
-      item('title_asc', '标题升序'),
-      item('title_desc', '标题降序'),
-    ];
+  sortSelect.addEventListener('change', () => {
+    notesSort = sortSelect.value as NotesSort;
+    storageSet('leonote.notes.sort', notesSort);
+    void saveWorkspacePreferences().catch(showError);
+    void loadNotes();
   });
   const listResizer = attachPaneResizer(listSeparator, {
     min: LIST_MIN_W,
     def: 312,
     cssVar: '--list-w',
     container: workspaceLayout,
-    // 宽度写入 workspace-layout 的 --list-w，由 grid 轨道消费；
-    // 上限按容器宽度扣除右栏编辑区保底，避免把编辑区挤没。
-    maxOf: (containerWidth) => Math.max(LIST_MIN_W, containerWidth - EDITOR_MIN_W - 5),
+    maxOf: (containerWidth) => Math.max(LIST_MIN_W, containerWidth - EDITOR_MIN_W),
     storageKey: 'leonote.pane.list-width',
     ariaLabel: '调整笔记列表栏宽度',
   });
@@ -2077,7 +2268,7 @@ export function renderWorkspace(
     listResizer.destroy();
     splitResizer.destroy();
     shell.navResizer?.destroy();
-    sortDropdown.destroy();
+    exportDropdown.destroy();
     unsubscribeSync();
     unregisterWorkspaceActions();
     page.removeEventListener('click', interceptShareLinks);
@@ -2227,7 +2418,7 @@ function openNotebookCopyDialog(
   });
 }
 
-function openTagNameDialog(initialValue: string, onSubmit: (name: string) => void): void {
+function openTagNameDialog(initialValue: string, onSubmit: (name: string) => void, title = '重命名标签'): void {
   const form = el('form', { class: 'notebook-form' });
   const input = el('input', { class: 'input', maxlength: '64', required: 'true' });
   input.value = initialValue;
@@ -2236,7 +2427,7 @@ function openTagNameDialog(initialValue: string, onSubmit: (name: string) => voi
   const submit = el('button', { class: 'primary', type: 'submit' }, '保存');
   actions.append(cancel, submit);
   form.append(input, actions);
-  const close = openModal({ title: '重命名标签', content: form });
+  const close = openModal({ title, content: form });
   cancel.addEventListener('click', close);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
