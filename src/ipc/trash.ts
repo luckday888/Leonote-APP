@@ -23,8 +23,14 @@ export interface TrashEmptyResult {
   notebooks_skipped: number;
 }
 
-export function trashList(kind?: TrashKind): Promise<TrashItem[]> {
-  return call<TrashItem[]>('trash_list', { req: { kind: kind ?? null } });
+export interface TrashListResult {
+  /** 站点当前回收站保留天数（实时取站点设置） */
+  retention_days: number;
+  items: TrashItem[];
+}
+
+export function trashList(kind?: TrashKind): Promise<TrashListResult> {
+  return call<TrashListResult>('trash_list', { req: { kind: kind ?? null } });
 }
 
 export function trashRestore(kind: TrashKind, pid: string, targetNotebookPid?: string): Promise<{ restored: boolean }> {

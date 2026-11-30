@@ -132,15 +132,16 @@ export function renderTrash(root: HTMLElement, options: TrashViewOptions = {}): 
     clear(list);
     list.appendChild(el('div', { class: 'note-list-loading' }, '加载中…'));
     try {
-      const items = await trashList(kind);
+      const result = await trashList(kind);
       if (destroyed) return;
+      const items = result.items;
       clear(list);
       emptyButton.disabled = items.length === 0;
       const filtered = keyword
         ? items.filter((item) => (item.title || '').toLowerCase().includes(keyword.toLowerCase()))
         : items;
-      // 从条目推算站点保留天数（expires_at - deleted_at），与站点设置保持一致
-      const retentionDays = retentionDaysFrom(items);
+      // 保留天数直接取服务端返回的站点当前设置
+      const retentionDays = result.retention_days;
       retentionText.textContent = retentionDays > 0
         ? `当前站点保留策略为 ${retentionDays} 天。原笔记本已删除的笔记，还原时会要求选择新的目标笔记本。`
         : '原笔记本已删除的笔记，还原时会要求选择新的目标笔记本。';
@@ -323,14 +324,3 @@ function trashItemDesc(item: TrashItem): string {
   return label;
 }
 
-/** 从条目推算站点回收站保留天数（expires_at - deleted_at），无条目返回 0 */
-function retentionDaysFrom(items: TrashItem[]): number {
-  for (const item of items) {
-    const deleted = Date.parse(item.deleted_at);
-    const expires = Date.parse(item.expires_at);
-    if (Number.isFinite(deleted) && Number.isFinite(expires) && expires > deleted) {
-      return Math.round((expires - deleted) / 86400000);
-    }
-  }
-  return 0;
-}

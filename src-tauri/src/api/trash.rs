@@ -19,9 +19,12 @@ pub struct TrashItem {
     pub notebook_pid: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct TrashList {
-    items: Vec<TrashItem>,
+/// 回收站列表响应：站点当前保留天数 + 条目
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TrashListResult {
+    #[serde(default)]
+    pub retention_days: u32,
+    pub items: Vec<TrashItem>,
 }
 
 /// 回收站还原结果
@@ -57,13 +60,13 @@ pub struct TrashEmptyResult {
 
 impl ApiClient {
     /// 获取回收站条目，kind 为空时聚合全部类型
-    pub async fn trash_list(&self, kind: Option<&str>) -> Result<Vec<TrashItem>, ClientError> {
+    pub async fn trash_list(&self, kind: Option<&str>) -> Result<TrashListResult, ClientError> {
         let params = kind
             .filter(|value| !value.is_empty() && *value != "all")
             .map(|value| vec![("type".to_string(), value.to_string())])
             .unwrap_or_default();
         let path = query_path("/trash", &params)?;
-        Ok(self.get::<TrashList>(&path).await?.items)
+        self.get::<TrashListResult>(&path).await
     }
 
     /// 还原回收站对象，笔记可指定新的目标笔记本
