@@ -140,29 +140,6 @@
   overflow: auto;
 }
 
-.note-toc-panel {
-  display: grid;
-  min-width: 280px;
-  max-width: 460px;
-  gap: 3px;
-}
-
-.note-toc-item {
-  display: block;
-  width: 100%;
-  min-height: 34px;
-  overflow: hidden;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-subtle);
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.note-toc-item:hover { background: var(--bg-subtle); color: var(--text); }
-
 .note-info-grid {
   display: grid;
   grid-template-columns: 110px minmax(0,1fr);

@@ -13,8 +13,9 @@ import { RichTextEditor, type EditorHeading, type RichTextEditorOptions } from '
 import { MarkdownEditor } from './editor-markdown';
 import { htmlToMarkdown, markdownToHtml } from './editor-conversion';
 import { SaveStatus } from './save-status';
-import { openConfirm, openModal } from './modal';
+import { openConfirm } from './modal';
 import { openContextMenu } from './context-menu';
+import { markMenuClosed, markMenuOpened } from './menu-open-state';
 import { icon, iconButton } from './icons';
 
 interface TextEditor {
@@ -112,6 +113,9 @@ export class NoteEditor {
   private toolbarIconSize?: number;
   private markdownLivePreview?: boolean;
   private tocObserver?: ResizeObserver;
+  private tocButton?: HTMLButtonElement;
+  private tocPanel: HTMLElement | null = null;
+  private tocCleanup?: () => void;
 
   private constructor(
     private readonly container: HTMLElement,
@@ -147,6 +151,7 @@ export class NoteEditor {
     const attachmentButton = iconButton('paperclip', '上传附件', { className: 'icon-button small editor-upload', size: 15 });
     attachmentButton.disabled = !callbacks.onUploadAttachment;
     const tocButton = iconButton('toc', '笔记目录', { className: 'icon-button small editor-toc', size: 15 });
+    tocButton.setAttribute('aria-expanded', 'false');
     const infoButton = iconButton('info', '笔记信息', { className: 'icon-button small editor-upload', size: 15 });
     const saveButton = iconButton('save', '保存（Ctrl/⌘+S）', { className: 'icon-button small editor-upload', size: 15 });
     const historyButton = iconButton('history', '历史版本', { className: 'icon-button small editor-upload', size: 15 });
@@ -217,6 +222,7 @@ export class NoteEditor {
     instance = new NoteEditor(container, content, rich, richHost, callbacks, chrome);
     instance.titleInput = title;
     instance.page = page;
+    instance.tocButton = tocButton;
     instance.infoButton = infoButton;
     instance.status = status;
     instance.typeButtons = typeButtons;
@@ -259,7 +265,7 @@ export class NoteEditor {
     }
     uploadButton.addEventListener('click', () => instance.rich.pickImage());
     attachmentButton.addEventListener('click', () => instance.rich.pickAttachment());
-    tocButton.addEventListener('click', () => instance.openToc());
+    tocButton.addEventListener('click', () => instance.toggleToc());
     infoButton.addEventListener('click', () => instance.openInfo());
     saveButton.addEventListener('click', () => void instance.flush());
     historyButton.addEventListener('click', () => callbacks.onHistory?.());
@@ -338,6 +344,7 @@ export class NoteEditor {
     this.destroyed = true;
     this.switchSequence += 1;
     window.clearTimeout(this.saveTimer);
+    this.closeToc();
     this.tagPicker?.destroy();
     this.actionsDropdown?.destroy();
     this.tocObserver?.disconnect();
@@ -492,29 +499,73 @@ export class NoteEditor {
     }
   }
 
-  private openToc(): void {
-    const content = el('div', { class: 'note-toc-panel' });
+  private toggleToc(): void {
+    if (this.tocPanel) {
+      this.closeToc();
+      return;
+    }
+
+    // 与 Web 端 .le-toc-panel 一致：锚定目录按钮的轻量浮层，不占正文宽度。
+    const panel = el('div', { class: 'le-toc-panel', role: 'menu', 'aria-label': '笔记标题目录' });
+    const list = el('div', { class: 'le-toc-list', role: 'none' });
     const headings = this.rich.getHeadings();
     if (headings.length === 0) {
-      content.appendChild(el('p', { class: 'muted' }, '暂无标题'));
+      list.appendChild(el('p', { class: 'le-toc-empty' }, '暂无标题'));
     } else {
-      const close = openModal({ title: '笔记目录', content });
       headings.forEach((heading, index) => {
         const button = el('button', {
-          class: 'note-toc-item',
+          class: 'le-toc-item',
           type: 'button',
-          style: `padding-left:${12 + (heading.level - 1) * 16}px`,
+          role: 'menuitem',
+          style: `padding-left:${10 + (heading.level - 1) * 12}px`,
           title: heading.text,
         }, heading.text);
         button.addEventListener('click', () => {
-          close();
+          this.closeToc();
           this.rich.scrollToHeading(index);
         });
-        content.appendChild(button);
+        list.appendChild(button);
       });
-      return;
     }
-    openModal({ title: '笔记目录', content });
+    panel.appendChild(list);
+
+    const host = this.chrome?.tocHost ?? this.tocButton?.parentElement;
+    if (!host) return;
+    // 在浮层挂载前标记打开，避免把浮层自身滚动条计入底层滚动容器。
+    markMenuOpened();
+    host.appendChild(panel);
+    this.tocPanel = panel;
+    this.tocButton?.classList.add('is-active');
+    this.tocButton?.setAttribute('aria-expanded', 'true');
+
+    const onDocMousedown = (event: MouseEvent): void => {
+      const target = event.target;
+      if (target instanceof Node && (panel.contains(target) || this.tocButton?.contains(target))) return;
+      this.closeToc();
+    };
+    const onKeydown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      this.closeToc();
+      this.tocButton?.focus();
+    };
+    document.addEventListener('mousedown', onDocMousedown, true);
+    document.addEventListener('keydown', onKeydown, true);
+    this.tocCleanup = () => {
+      document.removeEventListener('mousedown', onDocMousedown, true);
+      document.removeEventListener('keydown', onKeydown, true);
+    };
+  }
+
+  private closeToc(): void {
+    if (!this.tocPanel) return;
+    this.tocPanel.remove();
+    this.tocPanel = null;
+    this.tocCleanup?.();
+    this.tocCleanup = undefined;
+    this.tocButton?.classList.remove('is-active');
+    this.tocButton?.setAttribute('aria-expanded', 'false');
+    markMenuClosed();
   }
 
   private openInfo(): void {
