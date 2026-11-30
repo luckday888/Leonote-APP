@@ -37,8 +37,8 @@ export interface PreferencesNotebookOption {
 }
 
 export interface PreferencesOptions {
-  /** 默认笔记本候选；主线程应先通过 notebookTree 获取本人笔记本。 */
-  notebooks: readonly PreferencesNotebookOption[];
+  /** 默认笔记本候选；可先传空，随后通过 view.setNotebooks 异步填充。 */
+  notebooks?: readonly PreferencesNotebookOption[];
   /** 本地保存或在线刷新成功后调用；refresh 表示整份远端偏好需要重新应用。 */
   onChange(preferences: Preferences, changed: PreferenceChange): void | Promise<void>;
   /** 额外错误通知；无论是否提供，表单内都会显示错误。 */
@@ -57,6 +57,8 @@ export interface PreferencesView {
   getPreferences(): Preferences;
   /** 主动在线刷新并触发 refresh 回调；失败时保留当前值。 */
   refresh(): Promise<Preferences>;
+  /** 异步填充默认笔记本候选（notebookTree 返回后调用，避免渲染前等待）。 */
+  setNotebooks(notebooks: readonly PreferencesNotebookOption[]): void;
   destroy(): void;
 }
 
@@ -109,24 +111,12 @@ const RICHTEXT_TOOL_META: Record<string, ToolbarToolMeta> = {
 
 /**
  * 渲染偏好页：通用（外观 / 笔记列表 / 刷新）或编辑器（编辑行为 / 富文本工具栏）。
+ * 先同步渲染完整 shell 骨架，再异步加载数据填充，避免切换时白屏闪烁。
  */
 export async function renderPreferences(
   root: HTMLElement,
   options: PreferencesOptions,
 ): Promise<PreferencesView> {
-  clear(root);
-  root.appendChild(el('p', { class: 'preferences-loading muted' }, '正在读取个人偏好…'));
-
-  let current = await preferencesGet();
-  let initialRefreshError: unknown = null;
-  if (options.refreshOnline) {
-    try {
-      current = await preferencesRefresh();
-    } catch (error) {
-      initialRefreshError = error;
-    }
-  }
-
   clear(root);
   const page = el('section', { class: 'preferences-view', 'aria-label': '个人偏好' });
   const preferenceSection = options.section ?? 'general';
@@ -327,6 +317,8 @@ export async function renderPreferences(
 
   let destroyed = false;
   let busy = false;
+  let current: Preferences | null = null;
+  let notebooks: readonly PreferencesNotebookOption[] = options.notebooks ?? [];
 
   const showError = (error: unknown): void => {
     const normalized = normalizeError(error);
@@ -346,7 +338,7 @@ export async function renderPreferences(
     defaultEditor.value = preferences.default_editor;
     notesSort.value = preferences.notes_sort;
     pageSize.value = String(preferences.page_size);
-    fillNotebookOptions(defaultNotebook, options.notebooks, preferences.default_notebook_pid);
+    fillNotebookOptions(defaultNotebook, notebooks, preferences.default_notebook_pid);
     markdownPreview.input.checked = preferences.markdown_live_preview;
     iconSize.value = String(preferences.richtext_toolbar_icon_size);
     iconSizeHint.textContent = `${preferences.richtext_toolbar_icon_size}px`;
@@ -562,27 +554,29 @@ export async function renderPreferences(
   const readInput = (): SavePreferencesInput => {
     // 两页字段分开渲染：通用页无图标大小/工具栏控件，编辑器页无分页控件。
     // 未渲染的字段回退用 current 现值，避免读空控件得到非法值导致整页保存失败。
-    const parsedPageSize = isEditor ? current.page_size : Number(pageSize.value);
+    // save/refresh 入口已保证 current 非空，此处断言。
+    const cur = current!;
+    const parsedPageSize = isEditor ? cur.page_size : Number(pageSize.value);
     if (!Number.isInteger(parsedPageSize) || parsedPageSize < 10 || parsedPageSize > 100) {
       throw validationError('每页笔记数必须是 10 到 100 的整数');
     }
-    const parsedIconSize = isEditor ? Number(iconSize.value) : current.richtext_toolbar_icon_size;
+    const parsedIconSize = isEditor ? Number(iconSize.value) : cur.richtext_toolbar_icon_size;
     if (!Number.isInteger(parsedIconSize) || parsedIconSize < 8 || parsedIconSize > 24) {
       throw validationError('工具栏图标大小必须是 8 到 24 的整数');
     }
     // 工具栏清单只在编辑器页编辑；通用页沿用后端缓存值，两页都归一化过滤非法项
-    const items = isEditor ? toolbarItems : normalizeRichToolbarItems(current.richtext_toolbar_items);
+    const items = isEditor ? toolbarItems : normalizeRichToolbarItems(cur.richtext_toolbar_items);
     if (items.some((item) => item !== RICHTEXT_TOOL_SEPARATOR && !RICHTEXT_TOOL_NAMES.includes(item))) {
       throw validationError('工具栏包含未知工具名，请从可用工具名列表中选择');
     }
     const activeTheme = [...themeButtons.entries()].find(([, button]) => button.classList.contains('active'));
     return {
-      default_editor: isEditor ? defaultEditor.value as DefaultEditor : current.default_editor,
-      theme: (activeTheme?.[0] ?? current.theme) as PreferenceTheme,
-      notes_sort: isEditor ? current.notes_sort : notesSort.value as PreferenceNotesSort,
+      default_editor: isEditor ? defaultEditor.value as DefaultEditor : cur.default_editor,
+      theme: (activeTheme?.[0] ?? cur.theme) as PreferenceTheme,
+      notes_sort: isEditor ? cur.notes_sort : notesSort.value as PreferenceNotesSort,
       page_size: parsedPageSize,
-      default_notebook_pid: isEditor ? current.default_notebook_pid : (defaultNotebook.value || null),
-      markdown_live_preview: isEditor ? markdownPreview.input.checked : current.markdown_live_preview,
+      default_notebook_pid: isEditor ? cur.default_notebook_pid : (defaultNotebook.value || null),
+      markdown_live_preview: isEditor ? markdownPreview.input.checked : cur.markdown_live_preview,
       richtext_toolbar_icon_size: parsedIconSize,
       richtext_toolbar_items: [...items],
     };
@@ -606,7 +600,7 @@ export async function renderPreferences(
   };
 
   const save = async (changed: PreferenceField, themeOverride?: PreferenceTheme): Promise<void> => {
-    if (destroyed || busy) return;
+    if (destroyed || busy || !current) return;
     if (themeOverride) {
       for (const [value, button] of themeButtons) {
         button.classList.toggle('active', value === themeOverride);
@@ -644,13 +638,13 @@ export async function renderPreferences(
   };
 
   const refresh = async (): Promise<Preferences> => {
-    if (destroyed || busy) return copyPreferences(current);
+    if (destroyed || busy || !current) return copyPreferences(current ?? ({} as Preferences));
     setBusy(true);
     errorBox.textContent = '';
     setStatus('正在从服务器刷新…', true);
     try {
       const refreshed = await preferencesRefresh();
-      if (destroyed) return copyPreferences(current);
+      if (destroyed) return copyPreferences(current!);
       current = refreshed;
       fillForm(refreshed);
       setStatus('偏好已刷新', true);
@@ -663,7 +657,7 @@ export async function renderPreferences(
     } finally {
       if (!destroyed) setBusy(false);
     }
-    return copyPreferences(current);
+    return copyPreferences(current!);
   };
 
   const bindChange = (control: HTMLElement, changed: PreferenceField): void => {
@@ -688,15 +682,34 @@ export async function renderPreferences(
     void save(isEditor ? 'default_editor' : 'notes_sort');
   });
 
-  fillForm(current);
-  if (initialRefreshError !== null) {
-    showError(initialRefreshError);
-    setStatus('在线刷新失败，当前显示本地偏好', false);
-  }
+  // 异步加载数据并填充表单；shell 已同步渲染完成，避免切换时白屏闪烁
+  void (async () => {
+    try {
+      current = await preferencesGet();
+      if (options.refreshOnline) {
+        try {
+          current = await preferencesRefresh();
+        } catch (error) {
+          if (!destroyed) {
+            showError(error);
+            setStatus('在线刷新失败，当前显示本地偏好', false);
+          }
+        }
+      }
+      if (destroyed || !current) return;
+      fillForm(current);
+    } catch (error) {
+      if (!destroyed) showError(error);
+    }
+  })();
 
   return {
-    getPreferences: () => copyPreferences(current),
+    getPreferences: () => copyPreferences(current ?? ({} as Preferences)),
     refresh,
+    setNotebooks: (next) => {
+      notebooks = next;
+      if (current) fillNotebookOptions(defaultNotebook, notebooks, current.default_notebook_pid);
+    },
     destroy: () => {
       destroyed = true;
       page.remove();

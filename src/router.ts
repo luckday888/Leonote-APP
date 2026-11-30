@@ -127,21 +127,15 @@ export function initRouter(session: SessionInfo): void {
     let cancelled = false;
     let cleanup: (() => void) | undefined;
     const viewRoot = el('div', { class: 'preferences-route-view' });
-    void (async () => {
-      const tree = await notebookTree();
-      if (cancelled) return;
-      clear(root);
-      root.appendChild(viewRoot);
-      // 异步加载只操作当前路由独占的节点，避免等待期间切换路由后清空新视图。
-      const view = await renderPreferences(viewRoot, {
-        notebooks: tree.notebooks
-          .filter((notebook) => notebook.shared_role === 'none' && !notebook.deleted_at)
-          .map((notebook) => ({ pid: notebook.pid, title: notebook.title })),
-        refreshOnline: true,
-        section,
-        onChange: (preferences) => setTheme(preferences.theme),
-        onError: () => undefined,
-      });
+    // 立即同步渲染 shell，避免等待 notebookTree 导致切换时白屏闪烁
+    clear(root);
+    root.appendChild(viewRoot);
+    void renderPreferences(viewRoot, {
+      refreshOnline: true,
+      section,
+      onChange: (preferences) => setTheme(preferences.theme),
+      onError: () => undefined,
+    }).then((view) => {
       if (cancelled) {
         view.destroy();
         return;
@@ -150,7 +144,18 @@ export function initRouter(session: SessionInfo): void {
         view.destroy();
         viewRoot.remove();
       };
-    })().catch((error: unknown) => {
+      // 默认笔记本候选异步填充，不阻塞 shell 渲染
+      void notebookTree()
+        .then((tree) => {
+          if (cancelled) return;
+          view.setNotebooks(
+            tree.notebooks
+              .filter((notebook) => notebook.shared_role === 'none' && !notebook.deleted_at)
+              .map((notebook) => ({ pid: notebook.pid, title: notebook.title })),
+          );
+        })
+        .catch(() => undefined);
+    }).catch((error: unknown) => {
       if (cancelled) return;
       clear(viewRoot);
       const message = el('p', { class: 'error settings-error' },
