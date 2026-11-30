@@ -406,7 +406,7 @@ export function createAdminStyles(): HTMLStyleElement {
 .adm-settings-wide .form-control,.adm-settings-wide .form-select{width:100%;height:38px;min-height:38px;box-sizing:border-box;padding:8px 12px;font-size:13.5px;line-height:20px;font-family:inherit;color:var(--text-primary);background:var(--bg-surface);border:1px solid var(--control-border);border-radius:var(--radius-sm);transition:border-color .18s ease,box-shadow .18s ease}
 .adm-settings-wide .form-control::placeholder{color:var(--text-faint)}
 .adm-settings-wide .form-control:focus,.adm-settings-wide .form-select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
-.adm-settings-wide .form-select{height:38px;min-height:38px;line-height:20px;padding-right:32px;cursor:pointer}
+.adm-settings-wide .form-select{height:38px;min-height:38px;line-height:36px;padding:0 32px 0 12px;cursor:pointer}
 .adm-settings-wide .form-control.is-invalid,.adm-settings-wide .form-select.is-invalid,.adm-settings-wide .is-invalid{border-color:var(--c-danger);box-shadow:0 0 0 3px var(--c-danger-weak)}
 /* Tab 栏 */
 .adm-settings-tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin-bottom:24px}
@@ -455,7 +455,7 @@ export function createAdminStyles(): HTMLStyleElement {
 /* 字节复合控件：大小输入框 + 单位下拉同高（38px），组合总宽与其它输入框一致（440px） */
 .adm-byte-input{display:flex;align-items:stretch;gap:8px;flex-wrap:nowrap;width:100%;max-width:440px}
 .adm-byte-input .form-control{flex:1 1 auto;min-width:0;max-width:none;width:auto;height:38px}
-.adm-byte-input .form-select{flex:0 0 auto;width:auto;min-width:80px;height:38px;line-height:20px}
+.adm-byte-input .form-select{flex:0 0 auto;width:auto;min-width:80px;height:38px;line-height:36px;padding:0 32px 0 12px}
 /* 扩展名芯片 */
 .adm-tag-box{display:flex;flex-wrap:wrap;gap:6px;border:1px solid var(--control-border);border-radius:var(--radius-sm);padding:6px 8px;min-height:38px;background:var(--bg-surface)}
 .adm-tag-box:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
