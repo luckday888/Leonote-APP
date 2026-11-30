@@ -402,6 +402,9 @@
 .filter-bar .select {
   height: 36px;
   min-height: 36px;
+  line-height: 34px;
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
 /* 回收站空态：去掉 data-list 白底与边框，直接显示在底色上 */
