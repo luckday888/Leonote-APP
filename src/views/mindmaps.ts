@@ -29,8 +29,6 @@ import {
   type MindmapDetail,
   type MindmapFolder,
 } from '../ipc/mindmaps';
-import { notebookCreate, notebookTree, type Notebook } from '../ipc/notebooks';
-import { tagCreate, tagsList, type Tag } from '../ipc/tags';
 import { MindmapEditor } from '../components/mindmap-editor';
 import {
   exportMindmapDataUrl,
@@ -68,8 +66,6 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   let folders: MindmapFolder[] = [];
   let allMindmaps: Mindmap[] = [];
   let mindmaps: Mindmap[] = [];
-  let notebooks: Notebook[] = [];
-  let tags: Tag[] = [];
   let selectedFolderPid: string | undefined;
   let activeEditor: MindmapEditor | null = null;
   let activeDetail: MindmapDetail | null = null;
@@ -78,42 +74,44 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   let editorSequence = 0;
   let syncTimer: number | undefined;
   const moreDropdowns: Dropdown[] = [];
-  const groupCollapsed = readJsonRecord('leonote.tree.groups');
-  const expandedFolders = readStringSet('leonote.mindmap.folders.expanded');
   const page = el('section', { class: 'mindmaps-page' });
   const style = el('style');
   style.textContent = VIEW_STYLE;
 
-  // 左栏对齐 Web 端：导航头 + 四个可折叠分组 + 分享 / 回收站顶级入口
-  const folderPane = el('aside', { class: 'app-secondary-nav mindmaps-folder-pane pane pane-tree', 'aria-label': '笔记本导航' });
-  const paneHead = el('div', { class: 'pane-head' });
-  paneHead.appendChild(el('span', { class: 'pane-title' }, '导航'));
-  const folderMultiSelectButton = iconButton('checks', '多选', { className: 'icon-btn', size: 15 });
-  folderMultiSelectButton.setAttribute('aria-pressed', 'false');
-  const navCollapseButton = iconButton('outline', '收起侧栏', { className: 'icon-btn', size: 15 });
-  paneHead.append(folderMultiSelectButton, navCollapseButton);
-  const folderSelectionBar = el('div', { class: 'selection-bar', hidden: 'true' });
-  const folderSelectionText = el('span', { class: 'selection-count', role: 'status', 'aria-atomic': 'true' }, '已选 0 项');
-  const folderClearSelectionButton = el('button', { class: 'btn btn-sm btn-ghost', type: 'button' }, '取消选择');
-  folderSelectionBar.append(folderSelectionText, folderClearSelectionButton);
-  const folderBody = el('nav', { class: 'tree-body', 'aria-label': '笔记本列表' });
-
-  const notebookGroup = buildTreeGroup('notebooks', 'notes', '笔记本', () => navigate('/'), () => {
-    void (async () => {
-      const titleValue = await openTextPrompt({
-        title: '新建笔记本', label: '笔记本名称', confirmText: '创建',
-      });
-      if (titleValue === null) return;
-      try {
-        await notebookCreate(titleValue.trim() || '未命名笔记本');
-        await loadNotebookRows();
-        toast('笔记本已创建', 'success');
-      } catch (error) {
-        showError(error);
-      }
-    })();
+  // 左栏严格按重设计原型 mindmapNav：全部导图 / 未分类 + 文件夹导航
+  const folderPane = el('aside', {
+    class: 'app-secondary-nav mindmaps-folder-pane',
+    'aria-label': '思维导图文件夹导航',
   });
-  const mindmapGroup = buildTreeGroup('mindmaps', 'mindmap', '头脑风暴', () => navigate('/mindmaps'), () => {
+  const quickSection = el('section', { class: 'nav-section' });
+  const allEntry = el('a', { class: 'nav-item active', href: '#/mindmaps' });
+  const allLabel = el('span', { class: 'nav-item-label' }, '全部导图');
+  const allCount = el('span', { class: 'nav-item-count' }, '0');
+  allEntry.append(icon('grid', 17), allLabel, allCount);
+  allEntry.addEventListener('click', (event) => {
+    event.preventDefault();
+    selectedFolderPid = undefined;
+    renderFolderTree();
+    void refreshMindmaps();
+  });
+  const uncategorizedEntry = el('button', { class: 'nav-item', type: 'button' });
+  const uncategorizedLabel = el('span', { class: 'nav-item-label' }, '未分类');
+  const uncategorizedCount = el('span', { class: 'nav-item-count' }, '0');
+  uncategorizedEntry.append(icon('folder', 16), uncategorizedLabel, uncategorizedCount);
+  uncategorizedEntry.addEventListener('click', () => {
+    selectedFolderPid = '';
+    renderFolderTree();
+    void refreshMindmaps();
+  });
+  quickSection.append(allEntry, uncategorizedEntry);
+
+  const folderSection = el('section', { class: 'nav-section' });
+  const folderHead = el('div', { class: 'nav-section-head' });
+  folderHead.append(el('span', { class: 'nav-section-title' }, '文件夹'));
+  const folderMultiSelectButton = iconButton('checks', '多选', { className: 'icon-button small', size: 15 });
+  folderMultiSelectButton.setAttribute('aria-pressed', 'false');
+  const newFolderButton = iconButton('plus', '新建导图文件夹', { className: 'icon-button small', size: 15 });
+  newFolderButton.addEventListener('click', () => {
     void (async () => {
       const titleValue = await openTextPrompt({
         title: '新建文件夹', label: '文件夹名称', confirmText: '创建',
@@ -121,30 +119,17 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
       if (titleValue !== null) await createFolder(titleValue.trim() || '未命名文件夹');
     })();
   });
-  const todoGroup = buildTreeGroup('todos', 'todo', 'Todo 事项', () => navigate('/todos'), () => navigate('/todos'));
-  const tagGroup = buildTreeGroup('tags', 'tag', '标签', () => navigate('/'), () => {
-    void (async () => {
-      const name = await openTextPrompt({ title: '新建标签', label: '标签名称', confirmText: '创建' });
-      if (name === null) return;
-      try {
-        await tagCreate(name.trim() || '未命名标签');
-        await loadTagRows();
-        toast('标签已创建', 'success');
-      } catch (error) {
-        showError(error);
-      }
-    })();
-  });
-  const sharedEntry = treeTopEntry('share', '分享', () => navigate('/shared'));
-  const trashEntry = treeTopEntry('trash', '回收站', () => navigate('/trash'));
+  folderHead.append(folderMultiSelectButton, newFolderButton);
+  const folderSelectionBar = el('div', { class: 'selection-bar', hidden: 'true' });
+  const folderSelectionText = el('span', { class: 'selection-count', role: 'status', 'aria-atomic': 'true' }, '已选 0 项');
+  const folderSelectAllButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '全选');
+  const folderInvertButton = el('button', { class: 'button button-secondary button-small', type: 'button' }, '反选');
+  folderSelectionBar.append(folderSelectionText, folderSelectAllButton, folderInvertButton);
   const folderTree = el('div', { class: 'mindmap-folder-tree' });
-  mindmapGroup.body.appendChild(folderTree);
-  folderBody.append(
-    notebookGroup.group, mindmapGroup.group, todoGroup.group, tagGroup.group, sharedEntry, trashEntry,
-  );
-  folderPane.append(paneHead, folderSelectionBar, folderBody);
+  folderSection.append(folderHead, folderSelectionBar, folderTree);
+  folderPane.append(quickSection, folderSection);
 
-  /** 左栏文件夹树选区控制器：与 Web 端 createSelection 行为一致 */
+  /** 左栏文件夹选区：与笔记 / Todo 左栏共用 TreeSelection 行为 */
   const folderSelection = new TreeSelection(folderTree, {
     pidAttribute: 'data-mindmap-folder-pid',
     onChange: (count) => {
@@ -164,9 +149,25 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
     renderFolderTree();
   }
   folderMultiSelectButton.addEventListener('click', () => setFolderMultiSelect(!folderSelection.isMultiSelect()));
-  folderClearSelectionButton.addEventListener('click', () => folderSelection.clear());
+  folderSelectAllButton.addEventListener('click', () => {
+    const pids = folders.map((folder) => folder.pid);
+    if (!pids.length) return;
+    folderSelection.selection.selectOnly(pids[0]);
+    for (const pid of pids.slice(1)) folderSelection.selection.selectRange(pids, pid);
+    folderSelectionText.textContent = `已选 ${folderSelection.selection.size()} 项`;
+  });
+  folderInvertButton.addEventListener('click', () => {
+    const selected = new Set(folderSelection.pids());
+    const next = folders.map((folder) => folder.pid).filter((pid) => !selected.has(pid));
+    folderSelection.selection.clear();
+    if (next.length) {
+      folderSelection.selection.selectOnly(next[0]);
+      for (const pid of next.slice(1)) folderSelection.selection.toggle(pid);
+    }
+    folderSelectionText.textContent = `已选 ${folderSelection.selection.size()} 项`;
+  });
 
-  // 中栏对齐 Web 端：返回 + 标题 + 多选 + 视图切换，列表顶部带新建按钮
+  // 中栏：返回 + 标题 + 多选 + 新建导图（原视图切换位置）
   const listPane = el('section', { class: 'mindmaps-list-pane pane pane-list', 'aria-label': '笔记列表' });
   const listHead = el('div', { class: 'pane-head pane-head-list' });
   const listBackButton = iconButton('chevronLeft', '返回笔记本', { className: 'icon-btn pane-back', size: 16 });
@@ -175,13 +176,11 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   const listTools = el('span', { class: 'pane-head-tools' });
   const listMultiSelectButton = iconButton('checks', '多选', { className: 'icon-btn', size: 15 });
   listMultiSelectButton.setAttribute('aria-pressed', 'false');
-  const viewToggle = el('span', { class: 'list-view-toggle', role: 'group', 'aria-label': '视图切换' });
-  const summaryView = iconButton('list', '摘要视图', { className: 'view-btn is-active', size: 14 });
-  const compactView = iconButton('grid', '列表视图', { className: 'view-btn', size: 14 });
-  summaryView.disabled = true;
-  compactView.disabled = true;
-  viewToggle.append(summaryView, compactView);
-  listTools.append(listMultiSelectButton, viewToggle);
+  const createMindmapIconButton = iconButton('plus', '新建思维导图', {
+    className: 'icon-btn mindmap-create-icon', size: 16,
+  });
+  createMindmapIconButton.addEventListener('click', () => void createMindmap());
+  listTools.append(listMultiSelectButton, createMindmapIconButton);
   listHead.append(listBackButton, listTitle, listTools);
   const listSelectionBar = el('div', { class: 'selection-bar', hidden: 'true' });
   const listSelectionText = el('span', { class: 'selection-count', role: 'status', 'aria-atomic': 'true' }, '已选 0 项');
@@ -199,6 +198,7 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   listMultiSelectButton.addEventListener('click', () => {
     const on = !listSelection.isMultiSelect();
     listSelection.setMultiSelect(on);
+    document.body.classList.toggle('list-multi-select', on);
     listMultiSelectButton.setAttribute('aria-pressed', String(on));
     listMultiSelectButton.setAttribute('aria-label', on ? '退出多选' : '多选');
     listMultiSelectButton.classList.toggle('active', on);
@@ -253,7 +253,6 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   shell.main.appendChild(listSeparator);
   shell.main.appendChild(editorPane);
   shell.element.classList.add('mindmaps-shell');
-  navCollapseButton.addEventListener('click', () => shell.toggleNav());
   // 中栏宽度写入 .mindmaps-shell 的 --mindmaps-list-w，由主区 grid 轨道消费
   const listResizer = attachPaneResizer(listSeparator, {
     min: MINDMAP_LIST_MIN_W,
@@ -345,17 +344,10 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   function renderFolderTree(): void {
     clear(folderTree);
     folderSelection.reset();
-    mindmapGroup.head.classList.toggle('is-active', selectedFolderPid === undefined);
-    folderTree.appendChild(simpleTreeRow('全部导图', 'mindmap', 'diagram-3', selectedFolderPid === undefined, () => {
-      selectedFolderPid = undefined;
-      renderFolderTree();
-      void refreshMindmaps();
-    }));
-    folderTree.appendChild(simpleTreeRow('未分类', 'inbox', 'inbox', selectedFolderPid === '', () => {
-      selectedFolderPid = '';
-      renderFolderTree();
-      void refreshMindmaps();
-    }));
+    allEntry.classList.toggle('active', selectedFolderPid === undefined);
+    uncategorizedEntry.classList.toggle('active', selectedFolderPid === '');
+    allCount.textContent = String(allMindmaps.length);
+    uncategorizedCount.textContent = String(allMindmaps.filter((mindmap) => !mindmap.folder_pid).length);
     const children = new Map<string, MindmapFolder[]>();
     const roots: MindmapFolder[] = [];
     const known = new Set(folders.map((folder) => folder.pid));
@@ -369,87 +361,52 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
       }
     }
     const visited = new Set<string>();
-    const appendBranch = (folder: MindmapFolder): void => {
+    const appendBranch = (container: HTMLElement, folder: MindmapFolder, nested: boolean): void => {
       if (visited.has(folder.pid)) return;
       visited.add(folder.pid);
-      folderTree.appendChild(folderEntry(folder));
-      if (expandedFolders.has(folder.pid)) {
-        for (const child of children.get(folder.pid) ?? []) appendBranch(child);
+      const row = el('div', { class: `nav-tree-row${nested ? ' nested' : ''}` });
+      const item = el('button', {
+        class: `nav-item${selectedFolderPid === folder.pid ? ' active' : ''}`,
+        type: 'button',
+      });
+      if (folderSelection.isMultiSelect()) {
+        row.appendChild(folderSelection.createCheckbox(folder.pid, `文件夹 ${folder.title || '未命名文件夹'}`));
       }
-    };
-    for (const folder of roots) appendBranch(folder);
-    for (const folder of folders) appendBranch(folder);
-  }
-
-  function folderEntry(folder: MindmapFolder): HTMLElement {
-    const children = folders.filter((item) => (item.parent_pid ?? '') === folder.pid);
-    const isOpen = expandedFolders.has(folder.pid);
-    const node = el('div', { class: 'mindmap-folder-node' });
-    const row = el('div', {
-      class: 'tree-item mindmap-folder-item multi-selectable'
-        + (selectedFolderPid === folder.pid ? ' is-active' : '')
-        + (folderSelection.selection.isSelected(folder.pid) && folderSelection.selection.size() > 1 ? ' is-multi-selected' : ''),
-      role: 'button',
-      tabindex: '0',
-      title: '单击打开，Ctrl/Cmd 或 Shift 多选，右键操作',
-      'aria-haspopup': 'menu',
-      'aria-expanded': children.length ? String(isOpen) : 'false',
-    });
-    folderSelection.registerRow(row, folder.pid);
-    if (folderSelection.isMultiSelect()) {
-      row.appendChild(folderSelection.createCheckbox(folder.pid, `文件夹 ${folder.title}`));
-    }
-    const caret = el('span', {
-      class: `tree-caret${children.length ? (isOpen ? ' is-open' : '') : ' is-leaf'}`,
-    });
-    if (children.length) {
-      caret.setAttribute('role', 'button');
-      caret.setAttribute('tabindex', '0');
-      caret.setAttribute('aria-label', isOpen ? '收起' : '展开');
-    }
-    caret.appendChild(icon(children.length ? 'chevronRight' : 'circle', 12));
-    if (children.length) {
-      caret.addEventListener('click', (event) => {
-        event.stopPropagation();
-        if (isOpen) expandedFolders.delete(folder.pid);
-        else expandedFolders.add(folder.pid);
-        writeStringSet('leonote.mindmap.folders.expanded', expandedFolders);
+      item.append(
+        icon('folder', 16),
+        el('span', { class: 'nav-item-label' }, folder.title || '未命名文件夹'),
+        el('span', { class: 'nav-item-count' }, String(folderTotalCount(folder.pid))),
+      );
+      item.addEventListener('click', (event) => {
+        const plain = folderSelection.handleClick(folder.pid, {
+          ctrl: event.ctrlKey, meta: event.metaKey, shift: event.shiftKey,
+        });
+        if (!plain) return;
+        selectedFolderPid = folder.pid;
         renderFolderTree();
+        void refreshMindmaps();
       });
-    }
-    row.append(caret, icon('folder', 14), el('span', { class: 'tree-name' }, folder.title || '未命名文件夹'));
-    row.appendChild(el('span', {
-      class: 'tree-count mindmap-folder-count',
-      title: `共 ${folderTotalCount(folder.pid)} 篇思维导图（含子文件夹）`,
-    }, String(folderTotalCount(folder.pid))));
-    row.addEventListener('click', (event) => {
-      const plain = folderSelection.handleClick(folder.pid, {
-        ctrl: event.ctrlKey, meta: event.metaKey, shift: event.shiftKey,
+      const more = iconButton('more', `${folder.title || '未命名文件夹'}文件夹操作`, {
+        className: 'icon-button small nav-item-more', size: 14,
       });
-      if (!plain) return;
-      selectedFolderPid = folder.pid;
-      renderFolderTree();
-      void refreshMindmaps();
-    });
-    row.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      selectedFolderPid = folder.pid;
-      renderFolderTree();
-      void refreshMindmaps();
-    });
-    row.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      const picked = selectedFolders();
-      openContextMenu(event, picked.length > 1 ? folderBatchMenu(picked) : folderMenuItems(folder));
-    });
-    node.appendChild(row);
-    if (children.length && isOpen) {
-      const childWrap = el('div', { class: 'tree-children is-open' });
-      for (const child of children) childWrap.appendChild(folderEntry(child));
-      node.appendChild(childWrap);
-    }
-    return node;
+      more.setAttribute('aria-expanded', 'false');
+      moreDropdowns.push(attachDropdown(more, () => folderMenuItems(folder)));
+      row.append(item, more);
+      row.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        const picked = selectedFolders();
+        openContextMenu(event, picked.length > 1 ? folderBatchMenu(picked) : folderMenuItems(folder));
+      });
+      folderSelection.registerRow(row, folder.pid);
+      container.appendChild(row);
+      const childRows = children.get(folder.pid) ?? [];
+      if (!childRows.length) return;
+      const childWrap = el('div', { class: 'nav-tree-children' });
+      for (const child of childRows) appendBranch(childWrap, child, true);
+      container.appendChild(childWrap);
+    };
+    for (const folder of roots) appendBranch(folderTree, folder, false);
+    for (const folder of folders) appendBranch(folderTree, folder, false);
   }
 
   function folderTotalCount(pid: string): number {
@@ -465,147 +422,6 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
       }
     }
     return allMindmaps.filter((mindmap) => mindmap.folder_pid !== null && descendants.has(mindmap.folder_pid)).length;
-  }
-
-  function simpleTreeRow(label: string, unusedIcon: string, iconName: string, active: boolean, onClick: () => void): HTMLElement {
-    const row = el('button', { class: `tree-item${active ? ' is-active' : ''}`, type: 'button' });
-    const caret = el('span', { class: 'tree-caret is-leaf' });
-    caret.appendChild(icon('circle', 12));
-    row.append(caret, icon(iconName, 14), el('span', { class: 'tree-name' }, label));
-    row.addEventListener('click', onClick);
-    void unusedIcon;
-    return row;
-  }
-
-  function treeTopEntry(iconName: string, label: string, onClick: () => void): HTMLElement {
-    const row = el('button', { class: 'tree-item tree-item-top', type: 'button' });
-    const caret = el('span', { class: 'tree-caret is-leaf' });
-    caret.appendChild(icon('circle', 12));
-    row.append(caret, icon(iconName, 14), el('span', { class: 'tree-name' }, label));
-    row.addEventListener('click', onClick);
-    return row;
-  }
-
-  const treeGroups: Array<{ name: string; head: HTMLElement; body: HTMLElement; caret: HTMLElement }> = [
-    notebookGroup, mindmapGroup, todoGroup, tagGroup,
-  ];
-  applyGroupState();
-
-  function applyGroupState(): void {
-    for (const group of treeGroups) {
-      const collapsed = groupCollapsed[group.name] !== false;
-      group.body.hidden = collapsed;
-      group.head.setAttribute('aria-expanded', String(!collapsed));
-      group.caret.classList.toggle('is-collapsed', collapsed);
-      if (!collapsed) mountGroup(group.name);
-    }
-  }
-
-  function setGroupCollapsed(name: string, collapsed: boolean): void {
-    groupCollapsed[name] = collapsed;
-    writeJsonRecord('leonote.tree.groups', groupCollapsed);
-    applyGroupState();
-  }
-
-  function mountGroup(name: string): void {
-    if (name === 'mindmaps') renderFolderTree();
-    if (name === 'notebooks') void loadNotebookRows();
-    if (name === 'todo') renderTodoRows();
-    if (name === 'tags') void loadTagRows();
-  }
-
-  function buildTreeGroup(
-    name: string,
-    headIcon: string,
-    label: string,
-    onNavigate: () => void,
-    onAdd: () => void,
-  ): { name: string; group: HTMLElement; head: HTMLElement; body: HTMLElement; caret: HTMLElement } {
-    const group = el('div', { class: 'tree-group', 'data-group': name });
-    const head = el('button', { class: 'tree-group-head', type: 'button' });
-    const caret = el('span', { class: 'tree-caret' });
-    caret.appendChild(icon('chevronDown', 13));
-    const tools = el('span', { class: 'tree-group-tools' });
-    const add = el('span', {
-      class: 'tree-group-add', role: 'button', tabindex: '0',
-      title: label === '头脑风暴' ? '新建文件夹' : `新建${label}`,
-      'aria-label': label === '头脑风暴' ? '新建文件夹' : `新建${label}`,
-    });
-    add.appendChild(icon('plus', 13));
-    add.addEventListener('click', (event) => {
-      event.stopPropagation();
-      onAdd();
-    });
-    add.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      event.stopPropagation();
-      onAdd();
-    });
-    tools.appendChild(add);
-    head.append(caret, icon(headIcon, 14), el('span', { class: 'tree-group-name' }, label), tools);
-    head.addEventListener('click', onNavigate);
-    caret.addEventListener('click', (event) => {
-      event.stopPropagation();
-      setGroupCollapsed(name, groupCollapsed[name] === false);
-    });
-    const body = el('div', { class: 'tree-group-body' });
-    group.append(head, body);
-    return { name, group, head, body, caret };
-  }
-
-  function renderTodoRows(): void {
-    if (todoGroup.body.childElementCount) return;
-    todoGroup.body.append(
-      simpleTreeRow('全部事项', 'todo', 'todo', false, () => navigate('/todos')),
-      simpleTreeRow('未分类', 'inbox', 'inbox', false, () => navigate('/todos')),
-    );
-  }
-
-  async function loadNotebookRows(): Promise<void> {
-    try {
-      const result = await notebookTree();
-      if (destroyed) return;
-      notebooks = result.notebooks;
-      clear(notebookGroup.body);
-      notebookGroup.body.appendChild(simpleTreeRow('全部笔记', 'notes', 'notes', false, () => navigate('/')));
-      const children = new Map<string, Notebook[]>();
-      for (const notebook of notebooks) {
-        const parent = notebook.parent_pid ?? '';
-        const siblings = children.get(parent) ?? [];
-        siblings.push(notebook);
-        children.set(parent, siblings);
-      }
-      const visited = new Set<string>();
-      const append = (notebook: Notebook): void => {
-        if (visited.has(notebook.pid)) return;
-        visited.add(notebook.pid);
-        const row = simpleTreeRow(notebook.title, 'folder', 'folder', false, () => navigate('/'));
-        row.appendChild(el('span', { class: 'tree-count' }, String(notebook.note_count)));
-        notebookGroup.body.appendChild(row);
-        for (const child of children.get(notebook.pid) ?? []) append(child);
-      };
-      for (const notebook of children.get('') ?? []) append(notebook);
-      for (const notebook of notebooks) append(notebook);
-    } catch (error) {
-      showError(error);
-    }
-  }
-
-  async function loadTagRows(): Promise<void> {
-    try {
-      const result = await tagsList();
-      if (destroyed) return;
-      tags = result;
-      clear(tagGroup.body);
-      for (const tag of tags) {
-        const row = simpleTreeRow(tag.name, 'tag', 'tag', false, () => navigate('/'));
-        row.appendChild(el('span', { class: 'tree-count' }, String(tag.usage_count)));
-        tagGroup.body.appendChild(row);
-      }
-    } catch (error) {
-      showError(error);
-    }
   }
 
   /** 导图文件夹行菜单：与 Web 端一致（新建、重命名、移动、复制、分享、导出、回收站） */
@@ -919,13 +735,6 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
     clear(listBody);
     listSelection.reset();
     const view = el('section', { class: 'mindmap-view', 'aria-label': '思维导图列表' });
-    const toolbar = el('div', { class: 'mindmap-toolbar' });
-    const newButton = el('button', { class: 'btn btn-primary btn-sm', type: 'button' });
-    newButton.append(icon('plus', 14), el('span', {}, '新建思维导图'));
-    newButton.addEventListener('click', () => void createMindmap());
-    toolbar.appendChild(newButton);
-    view.appendChild(toolbar);
-
     const items = el('div', { class: 'mindmap-items', 'aria-live': 'polite' });
     if (mindmaps.length === 0) {
       const empty = el('div', { class: 'mindmap-empty' });
@@ -936,9 +745,6 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
           ? '新建第一张思维导图，开始记录'
           : '在当前文件夹中新建第一张思维导图'),
       );
-      const emptyAction = el('button', { class: 'btn btn-primary btn-sm', type: 'button' }, '新建思维导图');
-      emptyAction.addEventListener('click', () => void createMindmap());
-      empty.appendChild(emptyAction);
       items.appendChild(empty);
     }
     for (const mindmap of mindmaps) {
@@ -1479,6 +1285,7 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
     window.clearTimeout(syncTimer);
     window.removeEventListener('beforeunload', beforeUnload);
     unsubscribeSync();
+    document.body.classList.remove('left-multi-select', 'list-multi-select');
     for (const dropdown of moreDropdowns) dropdown.destroy();
     moreDropdowns.length = 0;
     listResizer.destroy();
@@ -1530,40 +1337,6 @@ function openFolderNameDialog(
   input.select();
 }
 
-function readJsonRecord(key: string): Record<string, boolean> {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || '{}');
-    return value && typeof value === 'object' ? value as Record<string, boolean> : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeJsonRecord(key: string, value: Record<string, boolean>): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // 本地存储不可用时仅影响记忆，不影响当前会话
-  }
-}
-
-function readStringSet(key: string): Set<string> {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || '[]');
-    return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function writeStringSet(key: string, value: Set<string>): void {
-  try {
-    localStorage.setItem(key, JSON.stringify([...value]));
-  } catch {
-    // 本地存储不可用时仅影响记忆，不影响当前会话
-  }
-}
-
 function formatTime(value: string): string {
   const time = Date.parse(value);
   return Number.isFinite(time) ? new Date(time).toLocaleString('zh-CN') : value;
@@ -1582,67 +1355,49 @@ function asClientError(error: unknown): ClientError {
 }
 
 const VIEW_STYLE = `
-.mindmaps-shell{--mm-primary:#2563eb;--mm-primary-hover:#1d4ed8;--mm-primary-weak:#e8f0fe;--mm-primary-border:#93b4fd}
-html[data-theme="dark"] .mindmaps-shell{--mm-primary:#3b82f6;--mm-primary-hover:#60a5fa;--mm-primary-weak:#1e3a5f;--mm-primary-border:#3b82f6}
 .mindmaps-page{display:flex;flex-direction:column;height:100%;min-height:0;color:var(--text-primary);background:var(--bg-app)}
 .mindmaps-shell .app-main{display:grid;grid-template-columns:var(--mindmaps-list-w,320px) 5px minmax(0,1fr)}
-.mindmaps-shell .pane-tree,.mindmaps-shell .pane-list{min-width:0;min-height:0;border-right:1px solid var(--border);background:var(--bg-surface)}
-.mindmaps-shell .pane-tree{display:flex;flex-direction:column;width:var(--nav-w);flex:0 0 var(--nav-w);overflow:hidden;padding:0}
+.mindmaps-shell .mindmaps-folder-pane{display:block;width:var(--nav-w);flex:0 0 var(--nav-w);min-height:0;overflow-y:auto;padding:18px 12px;border-right:1px solid var(--border);background:var(--bg-subtle)}
+.mindmaps-shell .nav-section{margin-bottom:22px}
+.mindmaps-shell .nav-section-head{display:flex;align-items:center;min-height:30px;padding:0 7px;margin-bottom:5px}
+.mindmaps-shell .nav-section-title{flex:1;color:var(--text-muted);font-size:11px;font-weight:650;letter-spacing:.08em;text-transform:uppercase}
+.mindmaps-shell .nav-item{display:flex;align-items:center;gap:9px;width:100%;min-height:36px;padding:7px 9px;border:0;border-radius:7px;background:transparent;color:var(--text-secondary);text-align:left;transition:background var(--motion-fast),color var(--motion-fast)}
+.mindmaps-shell .nav-item:hover{background:var(--bg-hover);color:var(--text-primary)}
+.mindmaps-shell .nav-item.active{background:var(--bg-surface);color:var(--text-primary);box-shadow:var(--shadow-sm);font-weight:600}
+.mindmaps-shell .nav-item svg{color:var(--text-muted)}
+.mindmaps-shell .nav-item.active svg{color:var(--accent)}
+.mindmaps-shell .nav-item-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mindmaps-shell .nav-item-count{color:var(--text-muted);font-size:11px;font-variant-numeric:tabular-nums}
+.mindmaps-shell .nav-tree-row{display:flex;align-items:center;min-width:0}
+.mindmaps-shell .nav-tree-row .nav-item{flex:1;min-width:0}
+.mindmaps-shell .nav-item-more{width:26px;min-width:26px;min-height:28px;color:var(--text-muted)}
+.mindmaps-shell .nav-tree-children{position:relative;margin-left:16px;padding-left:5px}
+.mindmaps-shell .nav-tree-children::before{content:"";position:absolute;left:0;top:2px;bottom:8px;width:1px;background:var(--border)}
+.mindmaps-shell .nav-tree-children .nav-item{min-height:33px;font-size:13px}
+.mindmaps-shell .nav-tree-row.is-multi-selected .nav-item{background:var(--accent-soft);color:var(--accent);box-shadow:inset 2px 0 0 var(--accent)}
+
+.mindmaps-shell .pane-list{display:flex;flex-direction:column;overflow:hidden;background:var(--bg-app)}
 .mindmaps-shell .pane-head{display:flex;align-items:center;gap:6px;padding:12px 12px 8px;flex:none}
 .mindmaps-shell .pane-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:600;color:var(--text-muted)}
 .mindmaps-shell .icon-btn{width:28px;min-width:28px;height:28px;min-height:28px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--text-muted);display:inline-grid;place-items:center;cursor:pointer}
 .mindmaps-shell .icon-btn:hover:not(:disabled){background:var(--bg-subtle);color:var(--text)}
-.mindmaps-shell .icon-btn.active{background:var(--mm-primary-weak);color:var(--mm-primary)}
-.mindmaps-shell .selection-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;background:var(--bg-subtle);border-bottom:1px solid var(--border);font-size:12px;color:var(--text-muted)}
-.mindmaps-shell .selection-count{font-weight:600}
-.mindmaps-shell .btn.btn-sm{min-height:28px;padding:0 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-surface);color:var(--text);font-size:12px;cursor:pointer}
+.mindmaps-shell .icon-btn.active{background:var(--accent-soft);color:var(--accent)}
+.mindmaps-shell .selection-bar{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;margin:0 0 6px;padding:6px 9px;border:1px solid var(--accent-border);border-radius:7px;background:var(--accent-soft);font-size:12px;color:var(--accent)}
+.mindmaps-shell .selection-bar[hidden]{display:none}
+.mindmaps-shell .selection-count{flex:1;min-width:56px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.mindmaps-shell .btn.btn-sm,.mindmaps-shell .button.button-small{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:0 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-surface);color:var(--text);font-size:12px;white-space:nowrap;cursor:pointer}
 .mindmaps-shell .btn.btn-ghost{background:transparent;border-color:transparent;color:var(--text-muted)}
-.mindmaps-shell .tree-body{flex:1;min-height:0;overflow-y:auto;padding:0 8px 12px}
-.mindmaps-shell .tree-group{margin-bottom:2px}
-.mindmaps-shell .tree-group-head{width:100%;display:flex;align-items:center;gap:6px;min-height:32px;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:var(--text);font-size:12.5px;font-weight:600;text-align:left;cursor:pointer}
-.mindmaps-shell .tree-group-head:hover{background:var(--bg-subtle)}
-.mindmaps-shell .tree-group-head.is-active{background:var(--bg-subtle);color:var(--mm-primary)}
-.mindmaps-shell .tree-group-head.is-active .tree-group-icon{color:var(--mm-primary)}
-.mindmaps-shell .tree-group-caret{width:14px;display:grid;place-items:center;color:var(--text-faint);transition:transform .15s ease}
-.mindmaps-shell .tree-group-caret.is-collapsed{transform:rotate(-90deg)}
-.mindmaps-shell .tree-group-icon{flex:none;color:var(--text-muted)}
-.mindmaps-shell .tree-group-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mindmaps-shell .tree-group-tools{display:flex;align-items:center;gap:4px;opacity:0;transition:opacity .15s ease}
-.mindmaps-shell .tree-group-head:hover .tree-group-tools,.mindmaps-shell .tree-group-head:focus-within .tree-group-tools{opacity:1}
-.mindmaps-shell .tree-group-add{display:grid;place-items:center;width:20px;height:20px;border-radius:5px;color:var(--text-muted);cursor:pointer}
-.mindmaps-shell .tree-group-add:hover{color:var(--mm-primary);background:var(--mm-primary-weak)}
-.mindmaps-shell .tree-group-body{padding-left:16px}
-.mindmaps-shell .tree-item{width:100%;min-height:30px;display:flex;align-items:center;gap:6px;padding:5px 8px;border:0;border-radius:6px;background:transparent;color:var(--text);font-size:12.5px;text-align:left;cursor:pointer}
-.mindmaps-shell .tree-item:hover{background:var(--bg-subtle)}
-.mindmaps-shell .tree-item.is-active{background:var(--bg-subtle);color:var(--mm-primary);font-weight:600}
-.mindmaps-shell .tree-item.is-multi-selected{background:var(--mm-primary-weak);color:var(--mm-primary);box-shadow:inset 2px 0 0 var(--mm-primary)}
-.mindmaps-shell .tree-item-top{margin-top:2px}
-.mindmaps-shell .tree-caret{width:14px;display:grid;place-items:center;color:var(--text-faint);flex:none}
-.mindmaps-shell .tree-caret.is-leaf svg{opacity:.35}
-.mindmaps-shell .tree-caret.is-open{transform:rotate(90deg)}
-.mindmaps-shell .tree-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mindmaps-shell .tree-count{font-size:11.5px;color:var(--text-faint)}
-.mindmaps-shell .tree-children{padding-left:14px}
-.mindmaps-shell .multi-select-checkbox{width:14px;height:14px;margin:0;accent-color:var(--mm-primary)}
-.mindmaps-shell.nav-collapsed .pane-tree{visibility:visible;width:52px;flex-basis:52px;padding:0 4px;border-right:1px solid var(--border)}
-.mindmaps-shell.nav-collapsed .pane-title,.mindmaps-shell.nav-collapsed .tree-group-name,.mindmaps-shell.nav-collapsed .tree-group-tools,.mindmaps-shell.nav-collapsed .tree-group-caret,.mindmaps-shell.nav-collapsed .tree-caret,.mindmaps-shell.nav-collapsed .tree-name,.mindmaps-shell.nav-collapsed .tree-count,.mindmaps-shell.nav-collapsed .tree-group-body,.mindmaps-shell.nav-collapsed .selection-bar{display:none}
-.mindmaps-shell.nav-collapsed .pane-head,.mindmaps-shell.nav-collapsed .tree-group-head,.mindmaps-shell.nav-collapsed .tree-item{justify-content:center;padding-left:0;padding-right:0}
+body.left-multi-select .mindmaps-shell .app-secondary-nav .multi-select-checkbox,
+body.list-multi-select .mindmaps-shell .mindmap-card .multi-select-checkbox{display:inline-block}
 
-.mindmaps-shell .pane-list{display:flex;flex-direction:column;overflow:hidden;background:var(--bg-app)}
 .mindmaps-shell .pane-head-list{padding:12px 12px 8px;border-bottom:1px solid var(--border)}
 .mindmaps-shell .pane-head-tools{display:flex;align-items:center;gap:6px}
-.mindmaps-shell .list-view-toggle{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
-.mindmaps-shell .view-btn{border:0;border-right:1px solid var(--border);border-radius:0}
-.mindmaps-shell .view-btn:last-child{border-right:0}
-.mindmaps-shell .view-btn.is-active{background:var(--bg-subtle);color:var(--text)}
 .mindmaps-shell .list-body{flex:1;min-height:0;overflow:auto;padding:12px}
-.mindmaps-shell .mindmap-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap}
-.mindmaps-shell .btn.btn-primary{background:var(--mm-primary);border-color:var(--mm-primary);color:#fff}
-.mindmaps-shell .btn.btn-primary:hover{background:var(--mm-primary-hover);border-color:var(--mm-primary-hover)}
 .mindmaps-shell .mindmap-items{display:flex;flex-direction:column;gap:8px}
 .mindmaps-shell .mindmap-card{display:block;width:100%;padding:10px 11px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-surface);color:inherit;cursor:pointer;transition:border-color .15s ease,box-shadow .15s ease,background .15s ease}
 .mindmaps-shell .mindmap-card:hover{border-color:var(--border-strong);box-shadow:var(--shadow-xs)}
-.mindmaps-shell .mindmap-card.is-multi-selected{border-color:var(--mm-primary);background:var(--mm-primary-weak);box-shadow:0 0 0 1px var(--mm-primary-border)}
+.mindmaps-shell .mindmap-card.is-multi-selected{background:var(--accent-soft);border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.mindmaps-shell .mindmap-card.is-multi-selected .mindmap-card-title{color:var(--accent)}
 .mindmaps-shell .mindmap-card-thumb{position:relative;width:100%;height:96px;margin-bottom:8px;border-radius:var(--radius-sm);overflow:hidden;background:var(--bg-subtle)}
 .mindmaps-shell .mindmap-card-thumb-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--text-faint)}
 .mindmaps-shell .mindmap-card-top{display:flex;align-items:center;gap:6px;min-width:0}
