@@ -44,6 +44,9 @@ export interface TodosViewOptions {
 }
 
 const EXPANDED_STORAGE_KEY = 'leonote.todo.folders.expanded';
+const TODO_PAGE_SIZE = 50;
+const INITIAL_LOAD_COUNT = 30;
+const AUTO_LOAD_STEP = 10;
 
 /** 挂载完整 Todo 页面，返回销毁函数供主线程切换视图时清理 */
 export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): () => void {
@@ -150,8 +153,23 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   empty.hidden = true;
   const listBody = el('div', { class: 'todo-list-host', 'aria-live': 'polite' });
   const loadMoreWrap = el('div', { class: 'todo-load-more' });
-  const loadMoreButton = el('button', { class: 'button button-secondary', type: 'button' }, '加载更多');
-  loadMoreWrap.appendChild(loadMoreButton);
+  const loadMoreHint = el('span', { class: 'todo-load-hint' }, '向下滚动加载更多');
+  const pagination = el('div', { class: 'todo-pagination', hidden: 'true' });
+  const prevPageBtn = el('button', { class: 'button button-secondary button-small', type: 'button' }, '上一页');
+  const nextPageBtn = el('button', { class: 'button button-secondary button-small', type: 'button' }, '下一页');
+  const pageInput = el('input', {
+    type: 'number',
+    min: '1',
+    step: '1',
+    value: '1',
+    class: 'todo-page-input',
+    'aria-label': '页码',
+  }) as HTMLInputElement;
+  const pageTotalLabel = el('span', { class: 'todo-page-total' }, '/ 1 页');
+  const pageInfo = el('span', { class: 'todo-page-info' });
+  pageInfo.append(document.createTextNode('第 '), pageInput, document.createTextNode(' '), pageTotalLabel);
+  pagination.append(prevPageBtn, pageInfo, nextPageBtn);
+  loadMoreWrap.append(loadMoreHint, pagination);
 
   // 滚动容器只包事项区域，滚动条不会出现在标题、快速新建和工具行右侧
   const listScroll = el('div', { class: 'todo-list-scroll' });
@@ -204,8 +222,10 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   let selectedFolder = options.initialFolderPid === undefined ? '' : options.initialFolderPid;
   let status: TodoStatus = options.initialStatus ?? 'all';
   let quickFilter: 'none' | 'today' = 'none';
-  let visibleCount = 10;
+  let visibleCount = INITIAL_LOAD_COUNT;
   let visibleTotal = 0;
+  let currentPage = 1;
+  let autoLoading = false;
   let visibleTodos: Todo[] = [];
   let itemMultiSelect = false;
   let gridView = false;
@@ -265,12 +285,40 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     return button;
   }
 
+  function resetPaging(): void {
+    currentPage = 1;
+    visibleCount = INITIAL_LOAD_COUNT;
+    listScroll.scrollTop = 0;
+  }
+
+  function pageStart(): number {
+    return (currentPage - 1) * TODO_PAGE_SIZE;
+  }
+
+  function pageCount(): number {
+    return Math.max(1, Math.ceil(visibleTotal / TODO_PAGE_SIZE));
+  }
+
+  function jumpToPage(raw: string): void {
+    const max = pageCount();
+    const next = Number(raw);
+    if (!Number.isInteger(next) || next < 1 || next > max) {
+      toast(`请输入 1-${max} 之间的页码`, 'error');
+      pageInput.value = String(currentPage);
+      return;
+    }
+    currentPage = next;
+    visibleCount = TODO_PAGE_SIZE;
+    renderList();
+    listScroll.scrollTop = 0;
+  }
+
   function applyQuickFilter(folderPid: string | null, nextStatus: TodoStatus, filter: 'none' | 'today'): void {
     selectedFolder = folderPid;
     status = nextStatus;
     quickFilter = filter;
     statusSelect.value = nextStatus;
-    visibleCount = 10;
+    resetPaging();
     options.onFolderChange?.(folderPid);
     renderAll();
   }
@@ -660,6 +708,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     if (selectedFolder === pid) return;
     selectedFolder = pid;
     options.onFolderChange?.(pid);
+    resetPaging();
     renderAll();
   }
 
@@ -1142,6 +1191,13 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     const dueToday = visible.filter((todo) => !todo.done && isToday(todo)).length;
     headingSubtitle.textContent = `${open} 项待完成 · ${dueToday} 项今天到期`;
     visibleTotal = visible.length;
+    const totalPages = pageCount();
+    if (currentPage > totalPages) currentPage = totalPages;
+    const start = pageStart();
+    const pageTotal = Math.min(TODO_PAGE_SIZE, Math.max(0, visible.length - start));
+    const shown = Math.min(visibleCount, pageTotal);
+    const hasMoreInPage = shown < pageTotal;
+
     empty.hidden = visible.length > 0;
     empty.textContent = quickFilter === 'today'
       ? '今天没有到期事项'
@@ -1149,30 +1205,43 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
         ? '还没有已完成的事项'
         : '当前范围暂无事项，按 Enter 快速创建';
     listBody.hidden = visible.length === 0;
-    loadMoreWrap.hidden = visible.length === 0;
+    loadMoreWrap.hidden = visible.length === 0 || (!hasMoreInPage && totalPages <= 1);
+    loadMoreHint.hidden = !hasMoreInPage;
+    loadMoreHint.textContent = `向下滚动加载更多 · 已显示 ${shown}/${pageTotal}`;
+    pagination.hidden = hasMoreInPage || totalPages <= 1;
+    if (!pagination.hidden) {
+      if (document.activeElement !== pageInput) pageInput.value = String(currentPage);
+      pageInput.max = String(totalPages);
+      pageTotalLabel.textContent = `/ ${totalPages} 页`;
+      prevPageBtn.disabled = currentPage <= 1;
+      nextPageBtn.disabled = currentPage >= totalPages;
+    }
 
     const groups: TodoGroup[] = [
       { key: 'overdue', title: '已逾期', todos: [] },
       { key: 'today', title: '今天', todos: [] },
       { key: 'later', title: '稍后', todos: [] },
     ];
-    for (const todo of visible) {
-      if (!todo.due_at) {
-        groups[2].todos.push(todo);
-        continue;
-      }
+    const groupIndex = (todo: Todo): number => {
+      if (!todo.due_at) return 2;
       const value = dateValue(todo.due_at);
-      if (value < todayStart) groups[0].todos.push(todo);
-      else if (value < todayEnd) groups[1].todos.push(todo);
-      else groups[2].todos.push(todo);
-    }
-    let remaining = visibleCount;
+      if (value < todayStart) return 0;
+      if (value < todayEnd) return 1;
+      return 2;
+    };
+    for (const todo of visible) groups[groupIndex(todo)].todos.push(todo);
+
+    let cursor = 0;
+    let remaining = shown;
     const paged: TodoGroup[] = [];
     for (const group of groups) {
-      if (group.todos.length === 0) continue;
-      const slice = group.todos.slice(0, remaining);
+      const skip = Math.max(0, start - cursor);
+      const from = cursor + skip;
+      const take = Math.max(0, Math.min(remaining, group.todos.length - skip));
+      const slice = group.todos.slice(from, from + take);
       remaining -= slice.length;
-      paged.push({ ...group, total: group.todos.length, todos: slice });
+      cursor += group.todos.length;
+      if (slice.length > 0) paged.push({ ...group, total: group.todos.length, todos: slice });
     }
     visibleTodos = visible;
     for (const pid of itemSelection.pids()) {
@@ -1595,11 +1664,12 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
   statusSelect.addEventListener('change', () => {
     status = statusSelect.value as TodoStatus;
     quickFilter = 'none';
-    visibleCount = 10;
+    resetPaging();
     renderList();
   });
   sortSelect.addEventListener('change', () => {
     sort = sortSelect.value as TodoSort;
+    resetPaging();
     renderList();
   });
   headingNewTodoButton.addEventListener('click', () => openTodoEditor(null));
@@ -1622,14 +1692,24 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     event.preventDefault();
     void createQuickTodo();
   });
-  loadMoreButton.addEventListener('click', () => {
-    if (visibleCount >= visibleTotal) {
-      toast('没有更多事项了', 'info');
-      return;
-    }
-    visibleCount += 10;
+  listScroll.addEventListener('scroll', () => {
+    if (destroyed || autoLoading) return;
+    const distance = listScroll.scrollHeight - listScroll.scrollTop - listScroll.clientHeight;
+    if (distance > 24) return;
+    const pageTotal = Math.min(TODO_PAGE_SIZE, Math.max(0, visibleTotal - pageStart()));
+    if (visibleCount >= pageTotal) return;
+    autoLoading = true;
+    visibleCount = Math.min(visibleCount + AUTO_LOAD_STEP, pageTotal);
     renderList();
+    autoLoading = false;
   });
+  pageInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    jumpToPage(pageInput.value);
+  });
+  prevPageBtn.addEventListener('click', () => jumpToPage(String(currentPage - 1)));
+  nextPageBtn.addEventListener('click', () => jumpToPage(String(currentPage + 1)));
   newFolderButton.addEventListener('click', () => openFolderNameDialog(null, null));
   importInput.addEventListener('change', () => {
     const file = importInput.files?.[0];

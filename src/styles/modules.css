@@ -56,8 +56,76 @@
 
 .todo-load-more {
   display: flex;
-  justify-content: center;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-height: 38px;
   margin-top: 22px;
+}
+
+.todo-load-hint {
+  margin-right: auto;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.todo-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.todo-pagination .button {
+  min-width: 70px;
+}
+
+.todo-pagination .button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.todo-page-info {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.todo-page-input {
+  width: 50px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.todo-page-input:focus {
+  border-color: var(--focus-ring);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.todo-page-input::-webkit-inner-spin-button,
+.todo-page-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.todo-page-input[type=number] {
+  -moz-appearance: textfield;
+}
+
+.todo-page-total {
+  color: var(--text-muted);
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 .todo-item-actions {
