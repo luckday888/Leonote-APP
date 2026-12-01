@@ -4,125 +4,11 @@
  * ============================================================ */
 
 /* ---------- Design Tokens ---------- */
+/* 桌面端 tokens.css 已提供完整语义色；这里只补编辑器用到的别名，
+   避免动态加载时把全局配色覆盖成 Web 端蓝色。 */
 :root {
-  /* 品牌与语义色 */
-  --c-primary: #2563eb;
-  --c-primary-hover: #1d4ed8;
-  --c-primary-active: #1e40af;
-  --c-on-primary: #ffffff;
-  --c-primary-weak: #eff6ff;
-  --c-primary-border: #bfdbfe;
-
-  --c-success: #16a34a;
-  --c-success-weak: #f0fdf4;
-  --c-warning: #b45309;
-  --c-warning-weak: #fffbeb;
-  --c-danger: #dc2626;
-  --c-danger-hover: #b91c1c;
-  --c-danger-weak: #fef2f2;
-
-  /* 中性色（亮） */
-  --bg-app: #f8fafc;
-  --bg-surface: #ffffff;
-  --bg-subtle: #f1f5f9;
-  --bg-hover: #f8fafc;
-  --bg-active: #eff6ff;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --text: #1e293b;
-  --text-subtle: #475569;
-  --text-muted: #64748b;
-  --text-faint: #94a3b8;
-
-  --c-prose-bg: #ffffff;
-
-  /* 阴影 */
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, .06);
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, .10), 0 1px 2px rgba(15, 23, 42, .06);
-  --shadow-pop: 0 12px 32px rgba(15, 23, 42, .16), 0 4px 8px rgba(15, 23, 42, .08);
-
-  /* 尺寸 */
-  --topbar-h: 56px;
-  --tree-w: 248px;
-  --list-w: 320px;
-  --radius: 10px;
-  --radius-sm: 8px;
-  --radius-lg: 14px;
-
-  /* 字体 */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, "Courier New", monospace;
-}
-
-[data-theme="dark"] {
-  --c-primary: #3b82f6;
-  --c-primary-hover: #60a5fa;
-  --c-primary-active: #2563eb;
-  --c-on-primary: #ffffff;
-  --c-primary-weak: #172554;
-  --c-primary-border: #1e3a8a;
-
-  --c-success: #22c55e;
-  --c-success-weak: #052e16;
-  --c-warning: #f59e0b;
-  --c-warning-weak: #271a02;
-  --c-danger: #f87171;
-  --c-danger-hover: #ef4444;
-  --c-danger-weak: #450a0a;
-
-  --bg-app: #0f172a;
-  --bg-surface: #1e293b;
-  --bg-subtle: #172033;
-  --bg-hover: #243043;
-  --bg-active: #172554;
-  --border: #334155;
-  --border-strong: #475569;
-  --text: #e2e8f0;
-  --text-subtle: #cbd5e1;
-  --text-muted: #94a3b8;
-  --text-faint: #64748b;
-
-  --c-prose-bg: #1e293b;
-
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, .4);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, .5);
-  --shadow-pop: 0 12px 32px rgba(0, 0, 0, .55), 0 4px 8px rgba(0, 0, 0, .4);
-}
-
-/* 首屏防闪烁：服务端渲染 data-theme="system"，业务 JS 加载前先按系统偏好着色；
-   JS applyTheme 后会把 data-theme 改写为解析值 light/dark，组件级暗态随之生效。 */
-@media (prefers-color-scheme: dark) {
-  [data-theme="system"] {
-    --c-primary: #3b82f6;
-    --c-primary-hover: #60a5fa;
-    --c-primary-active: #2563eb;
-    --c-on-primary: #ffffff;
-    --c-primary-weak: #172554;
-    --c-primary-border: #1e3a8a;
-    --c-success: #22c55e;
-    --c-success-weak: #052e16;
-    --c-warning: #f59e0b;
-    --c-warning-weak: #271a02;
-    --c-danger: #f87171;
-    --c-danger-hover: #ef4444;
-    --c-danger-weak: #450a0a;
-    --bg-app: #0f172a;
-    --bg-surface: #1e293b;
-    --bg-subtle: #172033;
-    --bg-hover: #243043;
-    --bg-active: #172554;
-    --border: #334155;
-    --border-strong: #475569;
-    --text: #e2e8f0;
-    --text-subtle: #cbd5e1;
-    --text-muted: #94a3b8;
-    --text-faint: #64748b;
-    --c-prose-bg: #1e293b;
-    --shadow-xs: 0 1px 2px rgba(0, 0, 0, .4);
-    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .5);
-    --shadow-pop: 0 12px 32px rgba(0, 0, 0, .55), 0 4px 8px rgba(0, 0, 0, .4);
-  }
+  --bg-active: var(--bg-hover);
+  --c-prose-bg: var(--bg-surface);
 }
 
 /* ---------- 基底 ---------- */
@@ -131,8 +17,9 @@ html, body { height: 100%; }
 body {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.55;
+
   color: var(--text);
   background: var(--bg-app);
   -webkit-font-smoothing: antialiased;
