@@ -964,3 +964,25 @@ body.left-multi-select .app-secondary-nav .nav-tree-children::before { display: 
 body.left-multi-select .app-secondary-nav .nav-tree-row .nav-item {
   padding-left: calc(9px + var(--tree-depth, 0) * 14px);
 }
+
+/* Ctrl 多选（未进入多选模式）时，选中高亮也要从侧栏第一列开始：
+   用负 margin 抵消树容器逐层累加的缩进，等额 padding 保持文字与复选框原位 */
+.app-secondary-nav .nav-tree-row.is-multi-selected {
+  /* 笔记本行默认 width:100%，负 margin 时需改回 auto 才能同时对齐左右边界 */
+  width: auto;
+  margin-left: calc(var(--tree-depth, 0) * -14px);
+  padding-left: calc(var(--tree-depth, 0) * 14px);
+}
+
+/* 选中行的内部按钮不再叠一层缩进的灰底/阴影，整行统一显示橙色高亮 */
+.app-secondary-nav .nav-tree-row.is-multi-selected .nav-item,
+.app-secondary-nav .nav-tree-row.is-multi-selected .nav-item:hover,
+.app-secondary-nav .nav-tree-row.is-multi-selected .nav-item.active {
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+}
+
+.app-secondary-nav .nav-tree-row.is-multi-selected .nav-item svg {
+  color: var(--accent);
+}

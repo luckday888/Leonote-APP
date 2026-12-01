@@ -371,10 +371,11 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
       }
     }
     const visited = new Set<string>();
-    const appendBranch = (container: HTMLElement, folder: MindmapFolder, nested: boolean): void => {
+    const appendBranch = (container: HTMLElement, folder: MindmapFolder, depth: number): void => {
       if (visited.has(folder.pid)) return;
       visited.add(folder.pid);
-      const row = el('div', { class: `nav-tree-row${nested ? ' nested' : ''}` });
+      const row = el('div', { class: `nav-tree-row${depth > 0 ? ' nested' : ''}` });
+      row.style.setProperty('--tree-depth', String(depth));
       const item = el('button', {
         class: `nav-item${selectedFolderPid === folder.pid ? ' active' : ''}`,
         type: 'button',
@@ -412,11 +413,11 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
       const childRows = children.get(folder.pid) ?? [];
       if (!childRows.length) return;
       const childWrap = el('div', { class: 'nav-tree-children' });
-      for (const child of childRows) appendBranch(childWrap, child, true);
+      for (const child of childRows) appendBranch(childWrap, child, depth + 1);
       container.appendChild(childWrap);
     };
-    for (const folder of roots) appendBranch(folderTree, folder, false);
-    for (const folder of folders) appendBranch(folderTree, folder, false);
+    for (const folder of roots) appendBranch(folderTree, folder, 0);
+    for (const folder of folders) appendBranch(folderTree, folder, 0);
   }
 
   function folderTotalCount(pid: string): number {
@@ -1384,7 +1385,10 @@ const VIEW_STYLE = `
 .mindmaps-shell .nav-tree-children{position:relative;margin-left:16px;padding-left:5px}
 .mindmaps-shell .nav-tree-children::before{content:"";position:absolute;left:0;top:2px;bottom:8px;width:1px;background:var(--border)}
 .mindmaps-shell .nav-tree-children .nav-item{min-height:33px;font-size:13px}
-.mindmaps-shell .nav-tree-row.is-multi-selected .nav-item{background:var(--accent-soft);color:var(--accent);box-shadow:inset 2px 0 0 var(--accent)}
+.mindmaps-shell .nav-tree-row.is-multi-selected{background:var(--accent-soft);color:var(--accent);box-shadow:inset 2px 0 0 var(--accent);margin-left:calc(var(--tree-depth,0) * -21px);padding-left:calc(var(--tree-depth,0) * 21px)}
+.mindmaps-shell .nav-tree-row.is-multi-selected .nav-item,
+.mindmaps-shell .nav-tree-row.is-multi-selected .nav-item:hover{background:transparent;color:inherit}
+.mindmaps-shell .nav-tree-row.is-multi-selected .nav-item svg{color:var(--accent)}
 
 .mindmaps-shell .pane-list{display:flex;flex-direction:column;overflow:hidden;background:var(--bg-app)}
 .mindmaps-shell .pane-head{display:flex;align-items:center;gap:6px;padding:12px 12px 8px;flex:none}
