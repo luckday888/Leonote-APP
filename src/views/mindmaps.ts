@@ -37,6 +37,7 @@ import {
 } from '../components/mindmap-export';
 import { buildZip, dataUrlToBytes } from '../core/zip';
 import { openShareForTarget } from '../components/share-dialog';
+import { openShareLinkDialog } from '../components/share-link';
 import { openConfirm, openModal, openTextPrompt } from '../components/modal';
 import { toast } from '../components/toast';
 import { icon, iconButton } from '../components/icons';
@@ -78,7 +79,7 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
   const style = el('style');
   style.textContent = VIEW_STYLE;
 
-  // 左栏严格按重设计原型 mindmapNav：全部导图 / 未分类 + 文件夹导航
+  // 左栏快捷区：全部导图 / 未分类 / 共享入口，下方接文件夹导航
   const folderPane = el('aside', {
     class: 'app-secondary-nav mindmaps-folder-pane',
     'aria-label': '思维导图文件夹导航',
@@ -103,7 +104,16 @@ export function renderMindmaps(root: HTMLElement, options: MindmapsViewOptions =
     renderFolderTree();
     void refreshMindmaps();
   });
-  quickSection.append(allEntry, uncategorizedEntry);
+  const sharedEntry = el('a', { class: 'nav-item', href: '#/shared' });
+  sharedEntry.append(icon('users', 17), el('span', { class: 'nav-item-label' }, '共享给我'));
+  sharedEntry.addEventListener('click', (event) => {
+    event.preventDefault();
+    navigate('/shared');
+  });
+  const shareLinkEntry = el('button', { class: 'nav-item', type: 'button' });
+  shareLinkEntry.append(icon('external', 17), el('span', { class: 'nav-item-label' }, '打开共享链接'));
+  shareLinkEntry.addEventListener('click', () => openShareLinkDialog());
+  quickSection.append(allEntry, uncategorizedEntry, sharedEntry, shareLinkEntry);
 
   const folderSection = el('section', { class: 'nav-section' });
   const folderHead = el('div', { class: 'nav-section-head' });
