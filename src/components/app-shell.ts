@@ -1,6 +1,5 @@
 // 应用外壳：一级模块栏 + 顶栏 + 可选二级导航
-// 对齐原型 appRail / appShell：一级模块固定为 笔记 / Todo / 导图 / 导入 / 管理（管理员可见），底部为 偏好 / 账号
-// 分享与回收站不再占用一级模块入口，改由笔记二级导航进入
+// 一级模块为 笔记 / 导图 / Todo / 分享 / 管理（管理员可见）/ 回收站，底部为 偏好 / 账号
 
 import { el } from '../core/dom';
 import { icon } from './icons';
@@ -12,7 +11,7 @@ import { attachPaneResizer, type PaneResizer } from './pane-resizer';
 import { storageGet, storageSet } from '../core/storage';
 import { setTheme } from '../core/theme';
 
-/** 保留 trash / shared 作为视图的 active 值：它们在笔记二级导航中高亮，一级模块栏归入笔记 */
+/** 保留 import / trash 等视图的 active 值；一级模块栏按实际入口高亮 */
 export type ModuleId = 'notes' | 'todos' | 'mindmaps' | 'import' | 'shared' | 'admin' | 'trash' | 'preferences' | 'account';
 
 export interface ModuleEntry {
@@ -31,12 +30,12 @@ const NAV_FORCE_COLLAPSE_W = 1080;
 /** 左栏折叠状态的本地存储键 */
 const NAV_COLLAPSED_KEY = 'leonote.pane.nav-collapsed';
 
-/** 一级模块顺序对齐原型 appRail：笔记 / Todo / 导图 / 导入 / 管理 */
+/** 一级模块顺序：笔记 / 导图 / Todo / 分享 / 管理 / 回收站 */
 export const PRIMARY_MODULES: ModuleEntry[] = [
   { id: 'notes', label: '笔记', path: '/', icon: 'notes' },
-  { id: 'todos', label: 'Todo', path: '/todos', icon: 'todo' },
   { id: 'mindmaps', label: '导图', path: '/mindmaps', icon: 'mindmap' },
-  { id: 'import', label: '导入', path: '/import', icon: 'import' },
+  { id: 'todos', label: 'Todo', path: '/todos', icon: 'todo' },
+  { id: 'shared', label: '分享', path: '/shared', icon: 'share' },
   { id: 'admin', label: '管理', path: '/admin/users', icon: 'shield' },
   { id: 'trash', label: '回收站', path: '/trash', icon: 'trash' },
 ];
@@ -105,16 +104,11 @@ export interface AppShell {
   toggleNav(): void;
 }
 
-/** 将笔记二级导航中的页面归入「笔记」一级模块高亮 */
-function railActiveId(active: ModuleId): ModuleId {
-  return active === 'shared' ? 'notes' : active;
-}
-
 /** 构建一级模块栏 */
 function buildRail(options: AppShellOptions, navToggle: NavToggle): HTMLElement {
   const rail = el('aside', { class: 'module-rail', 'aria-label': '主导航' });
   const isAdmin = options.isAdmin ?? Boolean(getSession().user?.is_admin);
-  const active = railActiveId(options.active);
+  const active = options.active;
 
   const brand = el('a', {
     class: 'rail-brand',
