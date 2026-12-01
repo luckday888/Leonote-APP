@@ -40,6 +40,11 @@ export class NoteListView {
   get count(): number {
     return this.notes.length;
   }
+
+  /** 当前已加载的笔记，供宿主视图统计未分类等快捷入口 */
+  get items(): readonly Note[] {
+    return this.notes;
+  }
   private selectedPid: string | null = null;
   private hasMore = false;
   private loading = false;

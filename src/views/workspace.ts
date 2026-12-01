@@ -119,24 +119,39 @@ export function renderWorkspace(
   // 二级导航：全局入口 + 笔记本树 + 标签（两区之间可拖拽调整高度）
   const secondaryNav = el('aside', { class: 'app-secondary-nav', 'aria-label': '笔记导航' });
   const globalNav = el('section', { class: 'nav-section' });
-  const navLink = (label: string, iconName: string, path: string, active: boolean): HTMLElement => {
+  const navLink = (
+    label: string,
+    iconName: string,
+    path: string,
+    active: boolean,
+    onActivate?: () => void,
+  ): HTMLElement => {
     const link = el('a', { class: `nav-item${active ? ' active' : ''}`, href: `#${path}` });
     if (active) link.setAttribute('aria-current', 'page');
     link.appendChild(icon(iconName, 17));
     link.appendChild(el('span', { class: 'nav-item-label' }, label));
     link.addEventListener('click', (event) => {
       event.preventDefault();
-      navigate(path);
+      if (onActivate) onActivate();
+      else navigate(path);
     });
     return link;
   };
+  const setNavLinkActive = (link: HTMLElement, active: boolean): void => {
+    link.classList.toggle('active', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  };
   const allNotesCount = el('span', { class: 'nav-item-count' }, '0');
+  const uncategorizedCount = el('span', { class: 'nav-item-count' }, '0');
   const sharedCount = el('span', { class: 'nav-item-count' }, '0');
-  const allNotesLink = navLink('全部笔记', 'notes', '/', true);
+  const allNotesLink = navLink('全部笔记', 'notes', '/', false, () => selectNotebook(null));
+  const uncategorizedLink = navLink('未分类', 'folder', '/', true, () => selectNotebook(''));
   allNotesLink.appendChild(allNotesCount);
+  uncategorizedLink.appendChild(uncategorizedCount);
   const sharedLink = navLink('共享给我', 'users', '/shared', false);
   sharedLink.appendChild(sharedCount);
-  globalNav.append(allNotesLink, sharedLink);
+  globalNav.append(allNotesLink, uncategorizedLink, sharedLink);
   const openShareLinkNav = el('button', { class: 'nav-item', type: 'button' });
   openShareLinkNav.appendChild(icon('external', 17));
   openShareLinkNav.appendChild(el('span', { class: 'nav-item-label' }, '打开分享链接'));
@@ -311,7 +326,7 @@ export function renderWorkspace(
 
   let notebooks: Notebook[] = [];
   let tags: Tag[] = [];
-  let selectedPid: string | null = null;
+  let selectedPid: string | null = '';
   let selectedTagPid: string | null = null;
   let searchQuery = '';
   let searchType: SearchType = 'all';
@@ -564,9 +579,20 @@ export function renderWorkspace(
   const updateListTitle = (): void => {
     const selected = notebooks.find((item) => item.pid === selectedPid);
     const tag = tags.find((item) => item.pid === selectedTagPid);
-    listTitle.textContent = tag ? `# ${tag.name}` : (selected?.title ?? WORKSPACE_TEXT.allNotes);
+    const title = tag
+      ? `# ${tag.name}`
+      : selectedPid === ''
+        ? '未分类'
+        : (selected?.title ?? WORKSPACE_TEXT.allNotes);
+    listTitle.textContent = title;
+    listBody.setAttribute('aria-label', title);
     listCount.textContent = `${noteList.count} 篇`;
     allNotesCount.textContent = String(noteList.count);
+    uncategorizedCount.textContent = String(selectedPid === ''
+      ? noteList.count
+      : noteList.items.filter((note) => !note.notebook_pid).length);
+    setNavLinkActive(allNotesLink, selectedPid === null);
+    setNavLinkActive(uncategorizedLink, selectedPid === '');
     sharedCount.textContent = String(notebooks
       .filter((item) => item.shared_role !== 'none')
       .reduce((sum, item) => sum + (item.note_count ?? 0), 0));

@@ -54,9 +54,10 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
 
   const quickSection = el('section', { class: 'nav-section' });
   const allShortcut = navShortcut('全部事项', 'inbox', () => applyQuickFilter(null, 'all', 'none'));
+  const uncategorizedShortcut = navShortcut('未分类', 'folder', () => applyQuickFilter('', 'all', 'none'));
   const todayShortcut = navShortcut('今天', 'calendar', () => applyQuickFilter(null, 'open', 'today'));
   const doneShortcut = navShortcut('已完成', 'check', () => applyQuickFilter(null, 'done', 'none'));
-  quickSection.append(allShortcut, todayShortcut, doneShortcut);
+  quickSection.append(allShortcut, uncategorizedShortcut, todayShortcut, doneShortcut);
 
   const folderSection = el('section', { class: 'nav-section' });
   const sidebarHead = el('div', { class: 'nav-section-head' });
@@ -200,7 +201,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
 
   let folders: TodoFolder[] = [];
   let todos: Todo[] = [];
-  let selectedFolder = options.initialFolderPid ?? null;
+  let selectedFolder = options.initialFolderPid === undefined ? '' : options.initialFolderPid;
   let status: TodoStatus = options.initialStatus ?? 'all';
   let quickFilter: 'none' | 'today' = 'none';
   let visibleCount = 10;
@@ -695,12 +696,14 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     renderList();
   }
 
-  /** 左栏快捷区：全部事项 / 今天 / 已完成，计数随事项变化 */
+  /** 左栏快捷区：全部事项 / 未分类 / 今天 / 已完成，计数随事项变化 */
   function renderQuickNav(): void {
     const todayStart = startOfToday();
     const todayEnd = todayStart + 24 * 60 * 60 * 1000;
     const total = todos.length;
     const open = todos.filter((todo) => !todo.done).length;
+    const uncategorized = todos.filter((todo) => todo.folder_pid === null);
+    const uncategorizedOpen = uncategorized.filter((todo) => !todo.done).length;
     const today = todos.filter((todo) => {
       if (!todo.due_at || todo.done) return false;
       const value = dateValue(todo.due_at);
@@ -708,23 +711,27 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     }).length;
     const counts: Record<string, number> = {
       '全部事项': open,
+      '未分类': uncategorizedOpen,
       '今天': today,
       '已完成': todos.length - open,
     };
     const totalText: Record<string, string> = {
       '全部事项': `${open}/${total}`,
+      '未分类': `${uncategorizedOpen}/${uncategorized.length}`,
       '今天': String(today),
       '已完成': String(todos.length - open),
     };
-    for (const row of [allShortcut, todayShortcut, doneShortcut]) {
+    for (const row of [allShortcut, uncategorizedShortcut, todayShortcut, doneShortcut]) {
       const label = row.querySelector('.nav-item-label')?.textContent ?? '';
       const count = row.querySelector('.nav-item-count');
       if (count) count.textContent = totalText[label] ?? String(counts[label] ?? 0);
       const active = label === '全部事项'
         ? selectedFolder === null && quickFilter === 'none' && status === 'all'
-        : label === '今天'
-          ? quickFilter === 'today'
-          : status === 'done' && quickFilter === 'none' && selectedFolder === null;
+        : label === '未分类'
+          ? selectedFolder === '' && quickFilter === 'none' && status === 'all'
+          : label === '今天'
+            ? quickFilter === 'today'
+            : status === 'done' && quickFilter === 'none' && selectedFolder === null;
       row.classList.toggle('active', active);
       if (active) row.setAttribute('aria-current', 'page');
       else row.removeAttribute('aria-current');
@@ -736,9 +743,7 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     dropdowns = [];
     clear(folderTreeNode);
     folderSelection.reset();
-    // 未分类排在“文件夹”区首位，自定义文件夹依次排在它下面
-    folderTreeNode.appendChild(folderShortcut('未分类', ''));
-
+    // 自定义文件夹按层级展示；未分类已移至顶部快捷区
     const byPid = new Map(folders.map((folder) => [folder.pid, folder]));
     const children = folderChildren(folders);
     const roots = folders.filter((folder) => !folder.parent_pid || !byPid.has(folder.parent_pid));
@@ -1081,28 +1086,6 @@ export function renderTodos(root: HTMLElement, options: TodosViewOptions = {}): 
     };
     walk(null, 0);
     return items;
-  }
-
-  function folderShortcut(label: string, pid: string | null): HTMLElement {
-    const row = el('div', { class: 'nav-tree-row' });
-    const button = el('button', {
-      class: `nav-item${selectedFolder === pid ? ' active' : ''}`,
-      type: 'button',
-      role: 'treeitem',
-      'aria-selected': String(selectedFolder === pid),
-    });
-    const own = todos.filter((todo) => todo.folder_pid === null);
-    button.append(
-      icon('folder', 16),
-      el('span', { class: 'nav-item-label' }, label),
-      el('span', { class: 'nav-item-count' }, `${own.filter((todo) => !todo.done).length}/${own.length}`),
-    );
-    button.addEventListener('click', () => {
-      quickFilter = 'none';
-      setSelectedFolder(pid);
-    });
-    row.appendChild(button);
-    return row;
   }
 
   function folderCounts(pid: string): { open: number; total: number } {
