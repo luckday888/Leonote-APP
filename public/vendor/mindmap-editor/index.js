@@ -6,11 +6,13 @@ import { toastError } from '../core/messages.js';
 import { downloadAttachment, openExternal } from '../api/mindmapAttachments.js';
 import { buildToolbar } from './toolbar.js';
 import { buildAdaptConfig } from './appearance.js';
-import { isDark, themeMeta, getMindMapCtor } from './helpers.js';
-import { openImport } from './import.js';
+import { isDark, themeMeta, getMindMapCtor, plainTextFromHTML } from './helpers.js';
+import { openImport, importFile } from './import.js';
+import { SETTINGS_KEYS, DEFAULT_SETTINGS } from './sidebar-settings.js';
+import { NODE_ICON_EXT_LIST } from './nodeIconsExt.js';
 import { openExportMenu as openExportMenuImpl } from './exporter.js';
 import { insertImage, removeImage } from './image.js';
-import { openSidebar } from './sidebar.js';
+import { openSidebar, openIconSidebar, openOutlineSidebar } from './sidebar.js';
 import { openHyperlinkDialog, openNoteDialog, openTagDialog, openAttachmentDialog } from './content-dialogs.js';
 import { addGeneralization, removeGeneralization } from './generalization.js';
 import { enterAssociativeLine, cancelAssociativeLine, guardAssociativeLineOverlap } from './associativeLine.js';
@@ -19,8 +21,8 @@ import { openBatchInsert } from './batchInsert.js';
 import { openNodeTreePicker } from './nodeTreePicker.js';
 import { enterPainter, exitPainter } from './painter.js';
 import { openNodeMenu, openCanvasMenu } from './contextmenu.js';
-import { initOutline, toggleOutline, destroyOutline } from './outline.js';
-import { toggleDemonstrate, destroyDemonstrate } from './demonstrate.js';
+import { initOutline, attachOutlineContainer, detachOutline, destroyOutline } from './outline.js';
+import { toggleDemonstrate } from './demonstrate.js';
 import { createDialog, addDialogActions } from './dialog.js';
 import { createRichTextToolbar } from './richtext-toolbar.js';
 import { openFormulaDialog } from './formulaDialog.js';
@@ -97,20 +99,45 @@ export function createMindmapEditor(opts) {
   let currentPid = null;
   let currentFolderPid = null;
   let dirty = false;
-  let revision = 0;
-  let savePromise = null;
-  let autoSaveTimer = null;
+  let lastSaveFailed = false;
+  let readyPromise = null;
+  let saving = false;
+  // ---- 自动保存 ----
+  // 面板内（节点样式 / 图标 / 全局样式 / 设置）的任何改动都只标脏，
+  // 刷新页面就会回到改动前的状态。这里统一做防抖自动保存，与笔记编辑器一致。
+  const AUTOSAVE_DELAY = 1500;
+  let autosaveTimer = null;
+  // 保存进行中又发生改动：本次保存完成后立刻再存一次，避免丢掉飞行期间的修改
+  let queuedSave = false;
+  // 改动序号：每次标脏自增。保存开始时记下当前值，结束后若序号变了，
+  // 说明保存飞行期间又有新改动，需要重新标脏并补存一次。
+  let changeSeq = 0;
   // 最近一次选中的节点（点击工具条按钮时 canvas 外的点击会清除库的激活态，
   // 保留最近一次选中节点，使内容组按钮仍可对该节点操作）
   let lastActiveNode = null;
   // 已打开的侧栏 handle（销毁编辑器实例时同步关闭，避免残留侧栏持有已销毁的 ctx）
   let sidebarHandle = null;
+  // 当前打开的侧栏类型：'node'（节点面板）/ 'icon'（图标与贴纸）/ null（未打开）
+  let sidebarKind = null;
+  // 本次关闭是否为「切换到另一个面板」（true 时不还原画布宽度，避免宽度来回闪）
+  let sidebarSwitching = false;
   // 格式刷激活态（与 toolbar 格式刷按钮同步）
   let painterActive = false;
+  // 设置面板的配置快照（持久化进 data.config.settings；与 userThemeConfig 不同，
+  // 这些是库实例级 opt，不参与主题模板合并，故单独持有，避免被 syncAppearance 覆盖）
+  let userSettings = {};
+  // 滚动条挂载状态
+  let scrollbarOn = false;
+  let scrollbarUnsub = null;
+  // 拖拽文件导入开关
+  let dragImportOn = false;
+  let dragListeners = null;
+  // 设置面板重挂载句柄（切换滚轮行为等需要重建控件时使用）
+  let settingsRemount = null;
   // 行内富文本格式条（richtext-toolbar.js 创建，随导图实例销毁）
   let richtextToolbar = null;
-  // 节点富文本编辑开关；随导图 data.config 一起保存，缺省为开启。
-  let richTextEnabled = true;
+  // 实例销毁标志：销毁后不再触发库的 resize 等操作
+  let destroyed = false;
 
   // ---------- DOM 结构（顶栏 + 工具条在画布外）----------
 
@@ -153,12 +180,13 @@ export function createMindmapEditor(opts) {
     openImport: () => openImport(importCtx()),
     fullscreen,
     toggleReadonly,
-    toggleMouseAction,
     openShortcut,
     insertImage: () => insertImage(importCtx()),
     removeImage: () => removeImage(importCtx()),
     openFormulaDialog: () => openFormulaDialog(importCtx()),
     openIconPanel,
+    openNodePanel,
+    openOutlinePanel,
     openHyperlinkDialog: () => openHyperlinkDialog(importCtx()),
     openNoteDialog: () => openNoteDialog(importCtx()),
     openTagDialog: () => openTagDialog(importCtx()),
@@ -179,7 +207,6 @@ export function createMindmapEditor(opts) {
     setPainterActive,
     isPainterActive: () => painterActive,
     moveToNode: () => openNodeTreePicker(importCtx(), lastActiveNode),
-    toggleOutline: () => toggleOutline(),
     toggleDemonstrate: () => toggleDemonstrate(importCtx()),
   });
 
@@ -237,10 +264,284 @@ export function createMindmapEditor(opts) {
       data.config = data.config || {};
       data.config.outerFramePaddingX = mindMap.opt.outerFramePaddingX;
       data.config.outerFramePaddingY = mindMap.opt.outerFramePaddingY;
-      // 富文本开关随导图保存：显式 false 才关闭，缺省视为开启。
-      data.config.enableRichTextEdit = richTextEnabled;
+      // 设置面板的交互配置（随导图保存，init 时恢复）
+      if (Object.keys(userSettings).length > 0) {
+        data.config.settings = { ...userSettings };
+      }
+      // 库把 smmVersion 打在 root 节点（getCopyData 返回的渲染树副本），
+      // 但 getData(true) 里 root 是包装后的字段；若后端把 smmVersion 落到
+      // 顶层 data.smmVersion，加载时 init 只取 doc.root，root 上缺失该字段，
+      // RichText 插件会判定为旧版数据并剥掉全部内联格式（下划线等丢失）。
+      // 这里把顶层 smmVersion 归一化回 root，确保重载后格式不丢。
+      if (data.smmVersion !== undefined && data.root && data.root.smmVersion === undefined) {
+        data.root.smmVersion = data.smmVersion;
+      }
+      delete data.smmVersion;
     }
     return data;
+  }
+
+  // ---------- 设置面板：配置快照与生效 ----------
+
+  // 读取设置快照（侧栏渲染用）
+  function getSettings() {
+    return userSettings;
+  }
+
+  // 写入设置快照并标记脏（不负责生效）
+  function setSetting(key, value) {
+    userSettings = { ...userSettings, [key]: value };
+    markDirty();
+  }
+
+  // ---------- 节点富文本编辑：对齐原项目 Setting.vue 的动态装卸 RichText 插件 ----------
+  // 原项目不静态注册 RichText，而是按设置项 openNodeRichText 动态 addPlugin/removePlugin；
+  // 插件类挂在构造器 .RichText 上，工具条生命周期与插件实例严格绑定。
+
+  // 挂载/重建行内格式条（依赖 richText 实例，插件缺失时 createRichTextToolbar 返回 null）
+  function mountRichTextToolbar() {
+    if (richtextToolbar) { richtextToolbar.destroy(); richtextToolbar = null; }
+    try {
+      richtextToolbar = createRichTextToolbar(mindMap);
+    } catch (err) {
+      // 工具条失败不应拖垮插件挂载与编辑器主流程
+      richtextToolbar = null;
+      toastError(err, '富文本格式条初始化失败');
+    }
+  }
+
+  // 开启富文本：动态注册 RichText 插件并确保行内格式条挂载。
+  // 幂等：插件已注册时不重复 addPlugin，但若格式条缺失（首次创建失败/被销毁）则补建，
+  // 保证「插件在 ↔ 工具条在」始终一致，避免出现插件挂载了却没有浮动工具条的状态。
+  function addRichTextPlugin() {
+    if (!mindMap) return;
+    const Ctor = getMindMapCtor();
+    if (!Ctor || !Ctor.RichText) return;
+    if (!mindMap.richText) {
+      mindMap.addPlugin(Ctor.RichText);
+    }
+    if (!richtextToolbar) mountRichTextToolbar();
+  }
+
+  // 关闭富文本：先退出正在进行的文本编辑，再移除插件与格式条
+  function removeRichTextPlugin() {
+    if (!mindMap || !mindMap.richText) return;
+    const Ctor = getMindMapCtor();
+    if (!Ctor || !Ctor.RichText) return;
+    if (mindMap.renderer && mindMap.renderer.textEdit) {
+      mindMap.renderer.textEdit.hideEditTextBox();
+    }
+    mindMap.removePlugin(Ctor.RichText);
+    if (richtextToolbar) { richtextToolbar.destroy(); richtextToolbar = null; }
+  }
+
+  // 把一项设置写进库实例：updateConfig 后按需重绘
+  function applySetting(key, value) {
+    setSetting(key, value);
+    if (!mindMap) return;
+    switch (key) {
+      case 'openRealtimeRenderOnNodeTextEdit':
+        // 库在 after_update_config 中自行切换 node_text_edit_change 监听
+        mindMap.updateConfig({ openRealtimeRenderOnNodeTextEdit: !!value });
+        break;
+      case 'rainbowLines': {
+        const cfg = mindMap.opt.rainbowLinesConfig || {};
+        // 彩虹线条插件自带更新入口，会同步 opt 与渲染
+        if (mindMap.rainbowLines && typeof mindMap.rainbowLines.updateRainLinesConfig === 'function') {
+          mindMap.rainbowLines.updateRainLinesConfig({
+            open: !!value,
+            colorsList: Array.isArray(cfg.colorsList) ? cfg.colorsList : [],
+          });
+        } else {
+          mindMap.updateConfig({ rainbowLinesConfig: { ...cfg, open: !!value } });
+          mindMap.render();
+        }
+        break;
+      }
+      case 'openPerformance':
+      case 'enableFreeDrag':
+      case 'enableAutoEnterTextEditWhenKeydown':
+      case 'mousewheelAction':
+      case 'mousewheelZoomActionReverse':
+      case 'createNewNodeBehavior':
+      case 'alwaysShowExpandBtn':
+      case 'enableInheritAncestorLineStyle':
+      case 'imgTextMargin':
+      case 'textContentMargin':
+        mindMap.updateConfig({ [key]: value });
+        if (key === 'alwaysShowExpandBtn' || key === 'enableInheritAncestorLineStyle'
+          || key === 'imgTextMargin' || key === 'textContentMargin') {
+          mindMap.reRender();
+        }
+        break;
+      case 'isShowScrollbar':
+        setScrollbarVisible(!!value);
+        break;
+      case 'enableRichTextEdit':
+        // 富文本开关：动态装卸 RichText 插件（确认弹窗在设置面板层处理，
+        // 取消时面板会回滚开关，不会进到这里）
+        if (value) addRichTextPlugin();
+        else removeRichTextPlugin();
+        break;
+      case 'enableDragImport':
+        setDragImportEnabled(!!value);
+        break;
+      default:
+        break;
+    }
+    // 滚轮行为决定「缩放方向」项是否显示，需要重建当前设置面板。
+    // 延迟到事件回调结束后再重建，避免在下拉控件自身的事件处理中移除其 DOM。
+    if (key === 'mousewheelAction' && settingsRemount) {
+      const remount = settingsRemount;
+      setTimeout(() => { remount(); }, 0);
+    }
+  }
+
+  // 恢复设置：init 时把快照逐项写进库实例；快照里没有的键用 DEFAULT_SETTINGS 兜底，
+  // 保证新建导图（无快照）时面板显示与库实例实际生效一致。
+  function restoreSettings() {
+    // 富文本开关优先独立处理：它决定插件与浮动工具条的挂载，不能被其它设置项的
+    // 异常中断；显式 false 才关闭，默认/无快照一律开启。
+    const richTextOn = userSettings.enableRichTextEdit !== false;
+    try {
+      if (richTextOn) addRichTextPlugin();
+      else removeRichTextPlugin();
+    } catch (err) {
+      toastError(err, '富文本编辑器初始化失败');
+    }
+    SETTINGS_KEYS.forEach((key) => {
+      // 富文本已在上面单独处理，跳过避免重复
+      if (key === 'enableRichTextEdit') return;
+      try {
+        if (Object.prototype.hasOwnProperty.call(userSettings, key)) {
+          applySetting(key, userSettings[key]);
+        } else if (Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, key)) {
+          applySetting(key, DEFAULT_SETTINGS[key]);
+        }
+      } catch (err) {
+        // 单项设置失败不影响其余设置恢复
+        toastError(err, '设置项恢复失败：' + key);
+      }
+    });
+  }
+
+  // ---------- 画布滚动条（原生 DOM 叠层，驱动库的 scrollbar 插件）----------
+
+  let scrollbarEl = null;
+  let scrollbarV = null;
+  let scrollbarH = null;
+  let scrollbarVInner = null;
+  let scrollbarHInner = null;
+
+  function buildScrollbar() {
+    if (scrollbarEl) return;
+    scrollbarVInner = el('div', { class: 'mindmap-scrollbar-inner' });
+    scrollbarHInner = el('div', { class: 'mindmap-scrollbar-inner' });
+    scrollbarV = el('div', { class: 'mindmap-scrollbar is-vertical' }, [scrollbarVInner]);
+    scrollbarH = el('div', { class: 'mindmap-scrollbar is-horizontal' }, [scrollbarHInner]);
+    scrollbarEl = el('div', { class: 'mindmap-scrollbar-wrap', hidden: true }, [scrollbarV, scrollbarH]);
+    canvas.appendChild(scrollbarEl);
+
+    scrollbarVInner.addEventListener('mousedown', (e) => {
+      if (mindMap && mindMap.scrollbar) mindMap.scrollbar.onMousedown(e, 'vertical');
+    });
+    scrollbarV.addEventListener('click', (e) => {
+      if (mindMap && mindMap.scrollbar) mindMap.scrollbar.onClick(e, 'vertical');
+    });
+    scrollbarHInner.addEventListener('mousedown', (e) => {
+      if (mindMap && mindMap.scrollbar) mindMap.scrollbar.onMousedown(e, 'horizontal');
+    });
+    scrollbarH.addEventListener('click', (e) => {
+      if (mindMap && mindMap.scrollbar) mindMap.scrollbar.onClick(e, 'horizontal');
+    });
+    // 内层元素阻断点击冒泡，避免拖拽结束后再触发一次「点击跳转」
+    scrollbarVInner.addEventListener('click', (e) => e.stopPropagation());
+    scrollbarHInner.addEventListener('click', (e) => e.stopPropagation());
+  }
+
+  // 把滚动条容器尺寸告知插件（插件据此换算拖拽位移）
+  function syncScrollbarWrapSize() {
+    if (!mindMap || !mindMap.scrollbar || !scrollbarV || !scrollbarH) return;
+    const v = scrollbarV.getBoundingClientRect();
+    const h = scrollbarH.getBoundingClientRect();
+    if (!v.height || !h.width) return;
+    mindMap.scrollbar.setScrollBarWrapSize(h.width, v.height);
+  }
+
+  function setScrollbarVisible(on) {
+    if (!mindMap || !mindMap.scrollbar) return;
+    scrollbarOn = !!on;
+    buildScrollbar();
+    scrollbarEl.hidden = !scrollbarOn;
+    if (scrollbarOn) {
+      syncScrollbarWrapSize();
+      updateScrollbar();
+      // 库每次视图变换/渲染后都会派发 scrollbar_change，这里只需订阅一次
+      if (!scrollbarUnsub) {
+        scrollbarUnsub = (data) => {
+          if (!scrollbarOn) return;
+          if (data.vertical) {
+            scrollbarVInner.style.top = data.vertical.top + '%';
+            scrollbarVInner.style.height = data.vertical.height + '%';
+          }
+          if (data.horizontal) {
+            scrollbarHInner.style.left = data.horizontal.left + '%';
+            scrollbarHInner.style.width = data.horizontal.width + '%';
+          }
+        };
+        mindMap.on('scrollbar_change', scrollbarUnsub);
+      }
+    } else if (scrollbarUnsub) {
+      mindMap.off('scrollbar_change', scrollbarUnsub);
+      scrollbarUnsub = null;
+    }
+  }
+
+  // 主动刷新一次滚动条（尺寸变化后插件不会自动重算）
+  function updateScrollbar() {
+    if (!mindMap || !mindMap.scrollbar || !scrollbarOn) return;
+    if (typeof mindMap.scrollbar.updateScrollbar === 'function') mindMap.scrollbar.updateScrollbar();
+  }
+
+  // ---------- 拖拽文件导入 ----------
+
+  function setDragImportEnabled(on) {
+    dragImportOn = !!on;
+    if (!canvas) return;
+    if (dragImportOn && !dragListeners) {
+      let highlighted = false;
+      const onOver = (e) => {
+        if (!e.dataTransfer) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        if (!highlighted) {
+          highlighted = true;
+          canvas.classList.add('is-drop-target');
+        }
+      };
+      const onLeave = () => {
+        highlighted = false;
+        canvas.classList.remove('is-drop-target');
+      };
+      const onDrop = (e) => {
+        e.preventDefault();
+        highlighted = false;
+        canvas.classList.remove('is-drop-target');
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!f) return;
+        importFile(f, importCtx());
+      };
+      canvas.addEventListener('dragover', onOver, true);
+      canvas.addEventListener('dragleave', onLeave, true);
+      canvas.addEventListener('drop', onDrop, true);
+      dragListeners = { onOver, onLeave, onDrop };
+    } else if (!dragImportOn && dragListeners) {
+      canvas.removeEventListener('dragover', dragListeners.onOver, true);
+      canvas.removeEventListener('dragleave', dragListeners.onLeave, true);
+      canvas.removeEventListener('drop', dragListeners.onDrop, true);
+      dragListeners = null;
+      canvas.classList.remove('is-drop-target');
+    }
   }
 
   // ---------- 工具条回调（分派给库）----------
@@ -273,84 +574,6 @@ export function createMindmapEditor(opts) {
       console.warn('mindmap command failed', cmd, err);
       return;
     }
-    markDirty();
-  }
-
-  // ---------- 节点富文本编辑：按开关动态装卸 RichText 插件 ----------
-  // 库不静态注册 RichText，插件类挂在构造器 .RichText 上，由应用层 addPlugin/removePlugin；
-  // 浮动格式条的生命周期与插件实例严格绑定，避免出现「插件在、工具条不在」的状态。
-
-  // 库内 package.json 的 version（bundle 内置），用于补齐数据版本标记。
-  // 库 RichText 插件初始化时用 renderer.renderTree 顶层的 smmVersion 判断数据是否旧版：
-  // 缺失或低于 0.13.0 就判定为旧版数据，给富文本节点打 resetRichText 并剥除内联格式。
-  // 渲染树由 opt.data 深拷贝而来，顶层会保留该字段；这里兜底补齐，
-  // 否则重新加载导图会丢失加粗/下划线等内联格式。bundle 升级时需同步此值。
-  const SMM_VERSION = '0.14.0-fix.3';
-
-  // 给渲染树与原始数据补齐版本标记，避免被库判为旧版数据。
-  function markDataVersion() {
-    if (!mindMap) return;
-    const tree = mindMap.renderer && mindMap.renderer.renderTree;
-    if (tree && !tree.smmVersion) tree.smmVersion = SMM_VERSION;
-    const optData = mindMap.opt && mindMap.opt.data;
-    if (optData && !optData.smmVersion) optData.smmVersion = SMM_VERSION;
-  }
-
-  // 挂载/重建行内格式条（依赖 richText 实例，插件缺失时 createRichTextToolbar 返回 null）
-  function mountRichTextToolbar() {
-    if (richtextToolbar) { richtextToolbar.destroy(); richtextToolbar = null; }
-    try {
-      richtextToolbar = createRichTextToolbar(mindMap);
-    } catch (err) {
-      // 工具条失败不应拖垮插件挂载与编辑器主流程
-      richtextToolbar = null;
-      toastError(err, '富文本格式条初始化失败');
-    }
-  }
-
-  // 开启富文本：动态注册 RichText 插件并确保行内格式条挂载。
-  function addRichTextPlugin() {
-    if (!mindMap) return;
-    const Ctor = getMindMapCtor();
-    if (!Ctor || !Ctor.RichText) return;
-    if (!mindMap.richText) {
-      // 版本标记必须在插件初始化之前补齐：插件 init 读不到就会剥除内联格式。
-      markDataVersion();
-      mindMap.addPlugin(Ctor.RichText);
-    }
-    if (!richtextToolbar) mountRichTextToolbar();
-  }
-
-  // 关闭富文本：先退出正在进行的文本编辑，再移除插件与格式条
-  function removeRichTextPlugin() {
-    if (!mindMap || !mindMap.richText) return;
-    const Ctor = getMindMapCtor();
-    if (!Ctor || !Ctor.RichText) return;
-    if (mindMap.renderer && mindMap.renderer.textEdit) {
-      mindMap.renderer.textEdit.hideEditTextBox();
-    }
-    mindMap.removePlugin(Ctor.RichText);
-    if (richtextToolbar) { richtextToolbar.destroy(); richtextToolbar = null; }
-  }
-
-  // 应用富文本开关状态：显式 false 才关闭，缺省一律开启。
-  function applyRichTextEnabled(enabled) {
-    richTextEnabled = enabled !== false;
-    try {
-      if (richTextEnabled) addRichTextPlugin();
-      else removeRichTextPlugin();
-    } catch (err) {
-      toastError(err, '富文本编辑器初始化失败');
-    }
-  }
-
-  function isRichTextEnabled() {
-    return richTextEnabled;
-  }
-
-  // 切换富文本开关：改动插件与格式条，并把状态写进导图 data.config 随导图保存。
-  function setRichTextEnabled(enabled) {
-    applyRichTextEnabled(enabled);
     markDirty();
   }
 
@@ -560,124 +783,118 @@ export function createMindmapEditor(opts) {
     input.focus();
   }
 
-  // ---------- 小地图（库 MiniMap 插件） ----------
+  // ---------- 小地图（镜像主画布可见区域） ----------
   //
-  // 库插件能力：
-  //   calculationMiniMap(w,h) → {svgHTML, viewBoxStyle, miniMapBoxScale, ...}
-  //     viewBoxStyle 是内容区域在小地图坐标系里的四边（left/top/right/bottom）
-  //   onMousedown/onMousemove/onMouseup            拖小地图本体 → 平移主画布
-  //   onViewBoxMousedown/onViewBoxMousemove        拖视口框 → 平移主画布
-  //   'mini_map_view_box_position_change' 事件     拖动视口框时回传框的新四边
+  // 小地图实时显示主画布当前可见区域的缩小版：主画布拖动/缩放，小地图内容同步
+  // 移动。实现方式是克隆主画布 <svg>（其内部 <g> 已带当前 transform），按
+  // 「小地图宽 / 主画布宽」等比缩小。只克隆 DOM，不调用库 calculationMiniMap，
+  // 因此没有 getSvgData 的视图重入风险。
   //
-  // 视口框的语义：表示当前画布视口在小地图中的位置。内容完全落在视口内时，
-  // 库算出的四边会重合（宽高为 0），故加最小尺寸兜底，保证框可见。
-  const MINI_MAP_MIN_VIEWBOX = 12; // 视口框最小边长（px）
-
+  // 交互：拖动小地图本体 → 库 miniMap.onMousedown/onMousemove 平移主画布。
   let miniMapBox = null;
-  let miniMapViewbox = null; // 视口框元素
   let miniMapSvgWrap = null; // SVG 容器
   let miniMapBoxSize = { width: 180, height: 180 };
   let miniMapUnbind = null; // 解绑函数
 
-  // 更新视口框：入参为库给的四边（left/top/right/bottom，px）
-  function applyMiniMapViewBox(style) {
-    if (!miniMapViewbox) return;
-    const left = parseFloat(style.left) || 0;
-    const top = parseFloat(style.top) || 0;
-    const right = parseFloat(style.right) || 0;
-    const bottom = parseFloat(style.bottom) || 0;
-    let width = right - left;
-    let height = bottom - top;
-    // 宽高为 0 说明内容全在视口内，给出最小可见尺寸
-    if (width < MINI_MAP_MIN_VIEWBOX) {
-      width = MINI_MAP_MIN_VIEWBOX;
-    }
-    if (height < MINI_MAP_MIN_VIEWBOX) {
-      height = MINI_MAP_MIN_VIEWBOX;
-    }
-    miniMapViewbox.style.left = left + 'px';
-    miniMapViewbox.style.top = top + 'px';
-    miniMapViewbox.style.width = width + 'px';
-    miniMapViewbox.style.height = height + 'px';
-  }
-
-  // 重新计算小地图：画布缩放/平移/内容变化后调用，刷新 SVG 与视口框
+  // 重新镜像小地图：主画布拖动/缩放/内容重绘后调用。
+  // 只克隆主画布 DOM，不调用库的 calculationMiniMap，因此无 getSvgData 重入风险。
+  // 用 requestAnimationFrame 调度（见 bindMiniMapInteraction），拖动中每帧最多一次。
   function refreshMiniMap() {
-    if (!miniMapBox || !mindMap || !mindMap.miniMap) return;
+    if (!miniMapBox) return;
     try {
-      const data = mindMap.miniMap.calculationMiniMap(
-        miniMapBoxSize.width, miniMapBoxSize.height
-      );
-      applyMiniMapSvg(data);
-      applyMiniMapViewBox(data.viewBoxStyle || {});
+      applyMiniMapSvg();
     } catch (err) {
-      // 刷新失败不打断交互（如画布尚未布局完成）
       console.warn('mindmap minimap refresh failed', err);
     }
   }
 
-  // 写入小地图 SVG：库给出的是内容原始尺寸的 SVG，需按 miniMapBoxScale 缩放，
-  // 并按 miniMapBoxLeft/Top 居中定位，才能与 viewBoxStyle 的坐标系对齐。
-  function applyMiniMapSvg(data) {
-    if (!miniMapSvgWrap) return;
-    miniMapSvgWrap.innerHTML = data.svgHTML || '';
-    const svg = miniMapSvgWrap.querySelector('svg');
-    if (!svg) return;
-    const origW = parseFloat(svg.getAttribute('width')) || 0;
-    const origH = parseFloat(svg.getAttribute('height')) || 0;
-    const scale = data.miniMapBoxScale || 1;
-    if (!origW || !origH) return;
-    svg.style.position = 'absolute';
-    svg.style.left = (data.miniMapBoxLeft || 0) + 'px';
-    svg.style.top = (data.miniMapBoxTop || 0) + 'px';
-    svg.style.width = origW * scale + 'px';
-    svg.style.height = origH * scale + 'px';
+  // 写入小地图 SVG：只显示主画布当前窗口可视的内容（窗口外节点被裁掉）。
+  //
+  // 做法：克隆主画布 <svg>，清掉内部 <g> 的 transform，把该 transform 折算成 svg 的
+  // viewBox = 主画布窗口可视的内容坐标范围。同时把小地图框的宽高比调整为与可视区
+  // 一致，并用 preserveAspectRatio="none" 让 viewBox 精确填满框。这样：
+  //   - 可视区内的节点等比缩小显示在框内；
+  //   - 超出可视区（主画布窗口外）的节点，映射后落在框外，被 overflow:hidden 裁掉。
+  //
+  // 关键约束：小地图框宽高比必须等于可视区宽高比。否则（如框是方形而可视区是宽
+  // 矩形）用 meet 居中缩放后，窗口外节点会重新落回框内，导致小地图显示整个导图而
+  // 非可视区。也不能用 CSS transform:scale() 缩放整个 svg——scale 会连同 overflow
+  // 裁剪窗口一起缩放，窗口外节点同样不被裁剪。
+  function applyMiniMapSvg() {
+    if (!miniMapSvgWrap || !mindMap || !mindMap.el) return;
+    const mainSvg = mindMap.el.querySelector('svg');
+    if (!mainSvg) return;
+    const mainW = mainSvg.clientWidth || mainSvg.getBoundingClientRect().width;
+    const mainH = mainSvg.clientHeight || mainSvg.getBoundingClientRect().height;
+    if (!mainW || !mainH) return;
+
+    // 主画布内容 transform（scale + translate），来自库的 draw
+    const t = mindMap.draw.transform();
+    const sx = t.scaleX || 1, sy = t.scaleY || 1;
+    const tx = t.translateX || 0, ty = t.translateY || 0;
+    // 主画布窗口可视像素 (0,0,mainW,mainH) 对应的内容坐标范围：
+    //   内容坐标 = (像素 - translate) / scale
+    const vbX = -tx / sx;
+    const vbY = -ty / sy;
+    const vbW = mainW / sx;
+    const vbH = mainH / sy;
+
+    // 小地图框宽高比 = 可视区宽高比，宽度固定，高度按比例算
+    const boxW = miniMapBoxSize.width;
+    const boxH = Math.max(1, Math.round(boxW * vbH / vbW));
+    if (miniMapBox) miniMapBox.style.height = boxH + 'px';
+
+    // 克隆主画布 SVG，清掉内部 <g> 的 transform，改用 viewBox 限定可视范围
+    const clone = mainSvg.cloneNode(true);
+    clone.removeAttribute('id');
+    const g = clone.querySelector('g');
+    if (g) g.removeAttribute('transform');
+    clone.setAttribute('viewBox', `${vbX} ${vbY} ${vbW} ${vbH}`);
+    clone.setAttribute('width', String(boxW));
+    clone.setAttribute('height', String(boxH));
+    clone.setAttribute('preserveAspectRatio', 'none');
+    clone.style.position = 'absolute';
+    clone.style.left = '0';
+    clone.style.top = '0';
+    clone.style.width = boxW + 'px';
+    clone.style.height = boxH + 'px';
+    clone.style.overflow = 'hidden';
+    miniMapSvgWrap.innerHTML = '';
+    miniMapSvgWrap.appendChild(clone);
   }
 
-  // 绑定小地图交互：拖小地图本体平移画布、拖视口框平移画布
-  // 返回解绑函数，统一清理 DOM 事件与库事件监听
+  // 绑定小地图交互：拖小地图本体平移主画布（镜像模式，无视口框）。
+  // 返回解绑函数，统一清理 DOM 事件与库事件监听。
   function bindMiniMapInteraction(box) {
     const mini = mindMap.miniMap;
-    // 拖视口框
-    miniMapViewbox.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      mini.onViewBoxMousedown(e);
-    });
-    // 拖小地图本体
+    // 拖小地图本体 → 库 translateXTo 平移主画布 → 触发 view_data_change → 重新镜像
     box.addEventListener('mousedown', (e) => {
-      if (e.target === miniMapViewbox || miniMapViewbox.contains(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       mini.onMousedown(e);
     });
-    const onMove = (e) => {
-      mini.onMousemove(e);
-      mini.onViewBoxMousemove(e);
-    };
-    const onUp = (e) => {
-      mini.onMouseup(e);
-    };
+    const onMove = (e) => { mini.onMousemove(e); };
+    const onUp = (e) => { mini.onMouseup(e); };
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
 
-    // 库拖动视口框时回传新四边，据此同步矩形位置
-    const onViewBoxChange = (style) => applyMiniMapViewBox(style || {});
-    mindMap.on('mini_map_view_box_position_change', onViewBoxChange);
-
-    // 画布缩放/平移后视口框要跟着变；内容重绘后小地图内容也要重算
-    const onViewChange = () => refreshMiniMap();
-    mindMap.on('scale', onViewChange);
-    mindMap.on('translate', onViewChange);
-    mindMap.on('node_tree_render_end', onViewChange);
+    // 主画布任何视图变化（拖拽/缩放/平移）或内容重绘后，重新镜像小地图。
+    // 监听 view_data_change：库主画布拖拽只 emit 它，不 emit translate/scale。
+    // 用 requestAnimationFrame 调度：拖动中每帧最多重镜像一次，避免频繁克隆卡顿。
+    let raf = 0;
+    const schedule = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; refreshMiniMap(); });
+    };
+    mindMap.on('view_data_change', schedule);
+    mindMap.on('node_tree_render_end', schedule);
 
     return () => {
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
-      mindMap.off('mini_map_view_box_position_change', onViewBoxChange);
-      mindMap.off('scale', onViewChange);
-      mindMap.off('translate', onViewChange);
-      mindMap.off('node_tree_render_end', onViewChange);
+      mindMap.off('view_data_change', schedule);
+      mindMap.off('node_tree_render_end', schedule);
     };
   }
 
@@ -691,7 +908,6 @@ export function createMindmapEditor(opts) {
       miniMapBox.remove();
       miniMapBox = null;
     }
-    miniMapViewbox = null;
     miniMapSvgWrap = null;
     if (ctrl.minimap) ctrl.minimap.classList.remove('is-on');
   }
@@ -711,20 +927,19 @@ export function createMindmapEditor(opts) {
       const boxHeight = Math.max(100, Math.min(180, Math.round(rect.height * 0.25)));
       miniMapBoxSize = { width: boxWidth, height: boxHeight };
 
-      const data = mindMap.miniMap.calculationMiniMap(boxWidth, boxHeight);
       const svgWrap = el('div', { class: 'mindmap-minimap-svg' });
-      const viewbox = el('div', { class: 'mindmap-minimap-viewbox' });
       const box = el('div', {
         class: 'mindmap-minimap-box',
         style: `width:${boxWidth}px;height:${boxHeight}px;`,
-      }, [svgWrap, viewbox]);
+      }, [svgWrap]);
 
-      canvas.appendChild(box);
+      // 小地图挂在库挂载点（canvas）之外的 editorMain：镜像要克隆主画布 SVG，
+      // 若小地图在 canvas 内会被一起克隆进去造成自我嵌套。editorMain 是 canvas
+      // 的父级且 position:relative，小地图绝对定位即可。
+      editorMain.appendChild(box);
       miniMapBox = box;
       miniMapSvgWrap = svgWrap;
-      miniMapViewbox = viewbox;
-      applyMiniMapSvg(data);
-      applyMiniMapViewBox(data.viewBoxStyle || {});
+      applyMiniMapSvg();
       miniMapUnbind = bindMiniMapInteraction(box);
 
       if (ctrl.minimap) ctrl.minimap.classList.add('is-on');
@@ -736,18 +951,30 @@ export function createMindmapEditor(opts) {
   // ---------- 保存状态 ----------
 
   function markDirty() {
-    revision += 1;
     dirty = true;
+    changeSeq++;
     saveDot.classList.remove('is-saved');
     saveDot.classList.add('is-saving');
     saveDot.style.animation = 'save-pulse 1.2s ease-in-out infinite';
     saveText.textContent = '未保存';
     saveBtn.classList.remove('is-saved');
-    if (autoSaveTimer) clearTimeout(autoSaveTimer);
-    autoSaveTimer = setTimeout(() => {
-      autoSaveTimer = null;
-      void requestSave();
-    }, 1500);
+    scheduleAutosave();
+  }
+
+  // 调度一次防抖自动保存
+  function scheduleAutosave(delay) {
+    if (destroyed) return;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(runAutosave, delay == null ? AUTOSAVE_DELAY : delay);
+  }
+
+  // 执行自动保存：保存中则排队，保存完再补一次
+  async function runAutosave() {
+    clearTimeout(autosaveTimer);
+    if (destroyed || !mindMap) return;
+    if (saving) { queuedSave = true; return; }
+    if (!dirty) return;
+    await requestSave({ auto: true });
   }
 
   function markSaved() {
@@ -779,41 +1006,52 @@ export function createMindmapEditor(opts) {
     saveBtn.classList.remove('is-saved');
   }
 
-  async function requestSave() {
-    if (!mindMap) return false;
-    if (savePromise) return savePromise;
-    const savingRevision = revision;
-    savePromise = (async () => {
-      try {
-        const data = collectData();
-        const title = (titleInput.value || '').trim() || '无标题';
-        markSaving();
-        if (onSave) {
-          await onSave({
-            title,
-            data: JSON.stringify(data || {}),
-            folderPid: currentFolderPid,
-            thumbnail: await buildThumbnail(),
-          });
-        }
-        if (revision === savingRevision) markSaved();
-        return true;
-      } catch (error) {
-        dirty = true;
-        markSaveFailed();
-        toastError(error);
-        return false;
-      } finally {
-        savePromise = null;
-        if (dirty && !autoSaveTimer) {
-          autoSaveTimer = setTimeout(() => {
-            autoSaveTimer = null;
-            void requestSave();
-          }, 1500);
-        }
+  // 保存导图。opts.auto=true 时为自动保存：跳过缩略图生成（PNG 导出较慢），
+  // 并在保存完成后补跑排队中的保存。
+  async function requestSave(opts) {
+    if (!mindMap) return;
+    const isAuto = !!(opts && opts.auto);
+    const data = collectData();
+    const title = (titleInput.value || '').trim() || '无标题';
+    const seqAtStart = changeSeq;
+    markSaving();
+    saving = true;
+    let failed = false;
+    try {
+      if (onSave) {
+        await onSave({
+          title,
+          data: JSON.stringify(data || {}),
+          folderPid: currentFolderPid,
+          thumbnail: isAuto ? '' : await buildThumbnail(),
+          // 标记自动保存：外层据此跳过成功提示（自动保存频繁，静默更合适）
+          auto: isAuto,
+        });
       }
-    })();
-    return savePromise;
+    } catch (err) {
+      failed = true;
+      console.warn('mindmap save failed', err);
+    } finally {
+      saving = false;
+      lastSaveFailed = failed;
+    }
+    if (destroyed) return;
+    // 外层保存成功后会调 markSaved() 清掉 dirty；若保存期间又有新改动，
+    // 这里按序号差把它重新标脏并补存一次，避免丢掉飞行期间的修改。
+    if (!failed && changeSeq !== seqAtStart) {
+      dirty = true;
+      queuedSave = false;
+      scheduleAutosave(0);
+      return;
+    }
+    if (queuedSave) {
+      queuedSave = false;
+      if (dirty && !failed) { scheduleAutosave(0); return; }
+    }
+    if (failed) {
+      markSaveFailed();
+      return;
+    }
   }
 
   // 生成缩略图：导出 PNG 后在离屏 canvas 缩放到宽 320px 并以 JPEG 0.7 压缩，
@@ -821,16 +1059,13 @@ export function createMindmapEditor(opts) {
   const THUMBNAIL_WIDTH = 320;
   async function buildThumbnail() {
     if (!mindMap || typeof mindMap.export !== 'function') return '';
-    // 大纲、隐藏或零尺寸画布不能执行 SVG/PNG 测量，正文保存仍继续并沿用旧缩略图。
-    if (canvas.hidden || !canvas.offsetWidth || !canvas.offsetHeight) return '';
     try {
       const pngURL = await mindMap.export('png', false, '', false);
       if (!pngURL || typeof pngURL !== 'string') return '';
       const img = await loadImage(pngURL);
-      if (!img.width || !img.height) return '';
       const ratio = img.height / img.width;
       const w = THUMBNAIL_WIDTH;
-      const h = Math.max(1, Math.round(w * ratio));
+      const h = Math.max(1, Math.round(img.width * ratio));
       const cv = document.createElement('canvas');
       cv.width = w;
       cv.height = h;
@@ -896,11 +1131,33 @@ export function createMindmapEditor(opts) {
       // painter 模块需要它来同步格式刷激活态；缺了会导致「再次点击无法退出刷模式」。
       setPainterActive,
       isPainterActive: () => painterActive,
-      // 节点富文本编辑开关（设置面板读写）
-      isRichTextEnabled,
-      setRichTextEnabled,
       // 侧栏顶部偏移（避免遮挡工具栏）
       getSidebarTop,
+      // 侧栏关闭回调：还原画布宽度并清空当前面板记录
+      // （关闭按钮 / ESC / 外部点击三条路径都会走这里）。
+      // sidebarSwitching 为 true 表示本次是「切换到另一个面板」，
+      // 此时不还原画布宽度（紧接着会打开新面板并再次收窄），避免宽度来回闪。
+      onSidebarClose: () => {
+        const switching = sidebarSwitching;
+        sidebarKind = null;
+        sidebarHandle = null;
+        if (!switching) syncSidebarLayout(false);
+      },
+      // 大纲面板打开时把侧栏内容区交给 outline.js 渲染，关闭时解绑监听
+      onOutlineAttach: (contentEl) => attachOutlineContainer(contentEl),
+      onOutlineDetach: () => detachOutline(),
+      // 设置面板读写快照
+      getSettings,
+      setSetting,
+      applySetting,
+      // 设置面板重挂载（切换滚轮行为后需要重建控件）
+      remountSettings: () => { if (settingsRemount) settingsRemount(); },
+      setSettingsRemount: (fn) => { settingsRemount = fn; },
+      // 写作模式（原项目禅模式）：由工作区统一持有状态与开关
+      isWritingMode: () => (opts.isWritingMode ? opts.isWritingMode() : false),
+      toggleWritingMode: () => {
+        if (opts.toggleWritingMode) opts.toggleWritingMode();
+      },
     };
   }
 
@@ -923,27 +1180,70 @@ export function createMindmapEditor(opts) {
   }
 
   // ---------- 视图辅助：全屏/只读/鼠标动作/速查 ----------
+  //
+  // Tauri WebKit 中原生 Fullscreen API 会让画布变黑，改用窗口内全屏：
+  // 把库画布容器固定到整个窗口，叠加退出按钮，Esc 或再次点击按钮退出。
+  let fullscreenShowActive = false;
+  let fullscreenHost = null;
+  let fullscreenExitButton = null;
+
+  function scheduleCanvasResize() {
+    setTimeout(() => {
+      if (!mindMap || typeof mindMap.resize !== 'function') return;
+      if (!canvas.offsetWidth || !canvas.offsetHeight) return;
+      mindMap.resize();
+    }, 80);
+  }
+
+  function exitWindowedFullscreen() {
+    if (!fullscreenShowActive) return;
+    fullscreenShowActive = false;
+    if (fullscreenHost) fullscreenHost.classList.remove('mindmap-demo-windowed');
+    document.body.classList.remove('mindmap-demo-active');
+    if (fullscreenExitButton) {
+      fullscreenExitButton.remove();
+      fullscreenExitButton = null;
+    }
+    fullscreenHost = null;
+    if (ctrl.fullscreenShow) ctrl.fullscreenShow.classList.remove('is-on');
+    if (mindMap) mindMap.setMode(readonly ? 'readonly' : 'edit');
+    scheduleCanvasResize();
+  }
+
+  function enterWindowedFullscreen() {
+    if (fullscreenShowActive) {
+      exitWindowedFullscreen();
+      return;
+    }
+    if (!mindMap) return;
+    if (miniMapBox) closeMiniMap();
+    fullscreenHost = mindMap.el || canvas;
+    fullscreenHost.classList.add('mindmap-demo-windowed');
+    document.body.classList.add('mindmap-demo-active');
+    mindMap.setMode('readonly');
+    fullscreenExitButton = el('button', {
+      class: 'mindmap-fullscreen-exit', type: 'button', 'aria-label': '退出全屏',
+    }, '退出全屏');
+    fullscreenExitButton.addEventListener('click', exitWindowedFullscreen);
+    document.body.appendChild(fullscreenExitButton);
+    fullscreenShowActive = true;
+    if (ctrl.fullscreenShow) ctrl.fullscreenShow.classList.add('is-on');
+    scheduleCanvasResize();
+  }
+
+  function onFullscreenEscape(event) {
+    if (event.key === 'Escape' && fullscreenShowActive) {
+      event.preventDefault();
+      exitWindowedFullscreen();
+    }
+  }
+  document.addEventListener('keydown', onFullscreenEscape);
 
   async function fullscreen(mode) {
     if (!mindMap) return;
-    try {
-      if (mode === 'show') {
-        // 全屏查看：画布区域全屏 + 只读
-        mindMap.setMode('readonly');
-        await canvas.requestFullscreen();
-      } else {
-        await document.body.requestFullscreen();
-      }
-      // 全屏后 resize 一次（库画布尺寸需跟上）
-      setTimeout(() => {
-        if (!mindMap || typeof mindMap.resize !== 'function') return;
-        // 容器隐藏时尺寸为 0，此时 resize 会让库测量到零宽高并抛错。
-        if (!canvas.offsetWidth || !canvas.offsetHeight) return;
-        mindMap.resize();
-      }, 300);
-    } catch (err) {
-      toastError('全屏失败');
-    }
+    // 全屏编辑入口暂未在工具栏展示；沿用窗口内全屏，不触碰原生 Fullscreen API。
+    void mode;
+    enterWindowedFullscreen();
   }
 
   let readonly = false;
@@ -957,16 +1257,99 @@ export function createMindmapEditor(opts) {
     if (ctrl.readonly) ctrl.readonly.classList.toggle('is-on', readonly);
   }
 
-  function toggleMouseAction() {
-    if (!mindMap) return;
-    const next = !mindMap.opt.useLeftKeySelectionRightKeyDrag;
-    mindMap.updateConfig({ useLeftKeySelectionRightKeyDrag: next });
-    if (ctrl.mouseAction) ctrl.mouseAction.classList.toggle('is-on', next);
+  // 侧栏是 fixed 浮层，不占布局空间，会盖住画布右侧 320px，
+  // 导致该区域内的节点收不到右键事件（菜单不弹出）、也无法操作。
+  // 这里给画布容器让出等宽的右侧空间（宽度见 CSS .has-sidebar），
+  // 并让库重新测量尺寸重排节点。
+  function syncSidebarLayout(open) {
+    if (!editorMain) return;
+    editorMain.classList.toggle('has-sidebar', !!open);
+    if (destroyed) return;
+    if (!mindMap || typeof mindMap.resize !== 'function') return;
+    // 等布局生效后再测量：容器宽度变化需要一帧
+    requestAnimationFrame(() => {
+      if (destroyed || !mindMap) return;
+      if (!canvas.offsetWidth || !canvas.offsetHeight) return;
+      mindMap.resize();
+    });
   }
 
-  // 打开侧栏（图标/设置面板）
-  function openIconPanel() {
+  // 页面即将隐藏（切后台 / 刷新 / 关闭）时立即保存一次，
+  // 避免防抖窗口（1.5s）内的改动随页面一起丢失。
+  // visibilitychange 比 beforeunload 可靠：此时 fetch 仍能正常发出。
+  function onVisibilityChange() {
+    if (document.visibilityState !== 'hidden') return;
+    if (!dirty || saving || !mindMap) return;
+    // 直接发保存请求，不等待
+    const data = collectData();
+    const title = (titleInput.value || '').trim() || '无标题';
+    if (onSave) {
+      Promise.resolve(onSave({
+        title,
+        data: JSON.stringify(data || {}),
+        folderPid: currentFolderPid,
+        thumbnail: '',
+        auto: true,
+      })).catch(() => { /* 页面正在卸载，失败无需提示 */ });
+    }
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  // 打开节点面板（设置 / 全局样式 / 节点样式）
+  // 按钮为切换式：面板已开则关闭，未开则打开（点一次弹、再点一次收）；
+  // 切换到另一个面板时先关掉当前这个，避免叠出多个侧栏。
+  function openNodePanel() {
+    if (sidebarKind === 'node') {
+      closeSidebar(false);
+      return;
+    }
+    closeSidebar(true);
+    settingsRemount = null; // 丢弃上一个侧栏留下的句柄，再让新侧栏注册
+    sidebarKind = 'node';
     sidebarHandle = openSidebar(importCtx());
+    syncSidebarLayout(true);
+  }
+
+  // 打开「图标 / 贴纸」侧栏（工具栏【图标】按钮触发，对齐参考项目 NodeIconSidebar.vue）
+  function openIconPanel() {
+    if (sidebarKind === 'icon') {
+      closeSidebar(false);
+      return;
+    }
+    closeSidebar(true);
+    settingsRemount = null;
+    sidebarKind = 'icon';
+    sidebarHandle = openIconSidebar(importCtx());
+    syncSidebarLayout(true);
+  }
+
+  // 打开「大纲」侧栏（工具栏【大纲】按钮触发）。
+  // 与节点面板/图标面板一致为切换式：面板已开则关、未开则开。
+  function openOutlinePanel() {
+    if (sidebarKind === 'outline') {
+      closeSidebar(false);
+      return;
+    }
+    closeSidebar(true);
+    settingsRemount = null;
+    sidebarKind = 'outline';
+    sidebarHandle = openOutlineSidebar(importCtx());
+    syncSidebarLayout(true);
+  }
+
+  // 关闭当前侧栏（若已打开）。switching 为 true 表示「接下来要打开另一个面板」，
+  // 此时不还原画布宽度（紧接着会打开新面板并再次收窄），避免宽度来回闪。
+  function closeSidebar(switching) {
+    if (sidebarHandle && typeof sidebarHandle.close === 'function') {
+      sidebarSwitching = !!switching;
+      try {
+        sidebarHandle.close();
+      } catch { /* 忽略 */ } finally {
+        sidebarSwitching = false;
+      }
+    }
+    sidebarHandle = null;
+    sidebarKind = null;
   }
 
   function openShortcut() {
@@ -1050,10 +1433,8 @@ export function createMindmapEditor(opts) {
       const walk = (node) => {
         if (!node) return;
         nodes++;
-        const parsed = new DOMParser().parseFromString(
-          String(node.data && node.data.text) || '', 'text/html',
-        );
-        words += (parsed.documentElement.textContent || '').length;
+        // 节点文本可能是富文本 HTML，来源为本地编辑与导入，不可直接赋给 innerHTML。
+        words += plainTextFromHTML(String((node.data && node.data.text) || '')).length;
         (node.children || []).forEach(walk);
       };
       walk(data);
@@ -1080,7 +1461,11 @@ export function createMindmapEditor(opts) {
     mindMap.on('node_attachmentClick', (node) => {
       const url = node && node.getData ? (node.getData('attachmentUrl') || '') : '';
       if (!url) return;
-      const name = (node.getData('attachmentName') || '导图附件');
+      if (/^https?:\/\//i.test(url)) {
+        openExternal(url);
+        return;
+      }
+      const name = node.getData('attachmentName') || '导图附件';
       void downloadAttachment(url, name);
     });
 
@@ -1117,10 +1502,10 @@ export function createMindmapEditor(opts) {
       // 当前节点），删除后落回相邻节点时也能拿到有效节点而非已删除的旧节点。
       const current = node || list[list.length - 1] || null;
       if (current) lastActiveNode = current;
-      // 依赖选中节点的操作才置灰：节点组、内容组（图片/公式/超链接/备注/标签/
-      // 附件/概要/关联线/外框）、编辑组（批量插入/格式刷/移动到）均需节点上下文。
+      // 依赖选中节点的操作才置灰：节点组、内容组（图标与贴纸/图片/超链接/备注/
+      // 标签/附件/概要/关联线/外框）、编辑组（批量插入/格式刷/移动到）均需节点上下文。
       for (const c of [ctrl.addChild, ctrl.addSibling, ctrl.deleteNode, ctrl.moveUp, ctrl.moveDown,
-        ctrl.image, ctrl.formula, ctrl.hyperlink, ctrl.note, ctrl.tag, ctrl.attachment,
+        ctrl.iconPanel, ctrl.image, ctrl.formula, ctrl.hyperlink, ctrl.note, ctrl.tag, ctrl.attachment,
         ctrl.generalization, ctrl.associativeLine, ctrl.outerFrame,
         ctrl.batchInsert, ctrl.painter, ctrl.moveTo]) {
         if (c) c.disabled = !enabled;
@@ -1129,7 +1514,7 @@ export function createMindmapEditor(opts) {
       // 视图/辅助/导入导出与节点无关，始终可用
       for (const c of [ctrl.undo, ctrl.redo, ctrl.fit, ctrl.zoomOut, ctrl.zoomIn, ctrl.reset,
         ctrl.search, ctrl.minimap, ctrl.export, ctrl.import, ctrl.fullscreenShow, ctrl.fullscreenEdit,
-        ctrl.readonly, ctrl.mouseAction, ctrl.shortcut, ctrl.icon]) {
+        ctrl.readonly, ctrl.shortcut, ctrl.icon]) {
         if (c) c.disabled = false;
       }
       // 布局/主题始终可用（无节点时也可切整体布局/主题）
@@ -1182,17 +1567,8 @@ export function createMindmapEditor(opts) {
     const layout = doc.layout || 'logicalStructure';
     const themeTemplate = (doc.theme && doc.theme.template) || 'default';
     userThemeConfig = (doc.theme && doc.theme.config) || {};
-    // 库把 smmVersion 打在 root 节点（getCopyData 返回的渲染树副本），
-    // 但 getData(true) 里 root 是包装后的字段；若 smmVersion 落到顶层，
-    // 加载时 init 只取 doc.root，root 上缺失该字段，RichText 插件会判定为
-    // 旧版数据并剥掉全部内联格式（下划线等丢失）。这里归一化回 root。
-    if (doc.smmVersion !== undefined && rootNode.smmVersion === undefined) {
-      rootNode.smmVersion = doc.smmVersion;
-    }
-    delete doc.smmVersion;
-    // 老数据（其它客户端创建）可能完全没有版本标记，补齐后 RichText 插件
-    // 不会把富文本节点判为旧版数据而剥除内联格式。
-    if (!rootNode.smmVersion) rootNode.smmVersion = SMM_VERSION;
+    // 恢复设置面板快照（随导图保存在 data.config.settings）
+    userSettings = (doc.config && doc.config.settings) || {};
     try {
       canvas.style.backgroundColor = '';
       mindMap = new MindMap({
@@ -1206,17 +1582,31 @@ export function createMindmapEditor(opts) {
         readOnly: false,
         fit: false,
         initRootNodePosition: ['center', 'center'],
-        openPerformance: true,
+        // 扩展图标（参考项目 web/src/config/icon.js 的 6 组）：与库内置清单合并，
+        // type 命名与内置不同，故不会覆盖内置图标。
+        iconList: NODE_ICON_EXT_LIST,
+        // 性能模式需在构造时确定（后改无效），优先取导图里保存的设置
+        openPerformance: userSettings.openPerformance === undefined
+          ? true
+          : !!userSettings.openPerformance,
         // 撤销历史栈深度取站点设置 mindmap.max_history_count。
         maxHistoryCount: Number(clientConfig.max_history_count) > 0
           ? Number(clientConfig.max_history_count)
           : undefined,
         // katex 公式字体同源（见 vendor README）
         katexFontPath: opts.katexFontPath || '/vendor/katex/0.16.11/dist/',
-        // 超链接由桌面桥交给系统浏览器，避免 WebView 内导航或泄露会话上下文。
+        // 超链接跳转：库默认用 SVG <a target="_blank">，浏览器对该属性支持不一致
+        // （点击无反应）。这里接管为原生 a 标签点击，走浏览器默认导航，
+        // 语义一致（新标签页）且各浏览器可靠，也不易被弹窗拦截器拦。
         customHyperlinkJump: (url) => {
           if (!url) return;
-          openExternal(url);
+          const a = document.createElement('a');
+          a.href = url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
         },
       });
       bindStats();
@@ -1234,15 +1624,18 @@ export function createMindmapEditor(opts) {
       // 叠加外观适配（notRender=true，避免二次整树渲染）；随后首次 render 会应用
       syncAppearance(true);
       mindMap.render();
+      // 恢复设置面板配置（富文本开关在此内优先处理：决定 RichText 插件与浮动工具条挂载）
+      restoreSettings();
       // 库的关联线插件在起点为空时仍会调用 checkOverlapNode（读 .uid 抛错），
       // 初始化时统一打空值保护，覆盖所有触发路径。
       guardAssociativeLineOverlap(mindMap.associativeLine);
-      // 富文本开关：决定 RichText 插件与浮动格式条是否挂载。缺省为开启。
-      applyRichTextEnabled(doc.config ? doc.config.enableRichTextEdit : undefined);
+      // RichText 插件不静态注册：restoreSettings 按 enableRichTextEdit 设置项
+      // 动态 addPlugin/removePlugin，并在挂载插件时创建行内格式条。
       // 数据变更统一标脏：文本编辑结束（库内部 SET_NODE_TEXT）、行内格式、公式等
       // 不经过工具条 exec() 的库命令也走 data_change，必须接到自动保存，
-      // 否则双击改文字的内容永远不会落库。
-      mindMap.on('data_change', markDirty);
+      // 否则双击改文字的内容永远不会落库。程序化恢复（演示退出还原快照）
+      // 多触发一次保存无害（数据与服务器一致时外层照常落库）。
+      mindMap.on('data_change', () => markDirty());
       bindNodeActive();
       bindNodeContentEvents();
       initOutline(importCtx());
@@ -1289,9 +1682,11 @@ export function createMindmapEditor(opts) {
           isRightDragging = true;
         }
       };
-      canvas.addEventListener('mousemove', onCanvasMouseMove);
+      canvas.addEventListener('mousemove', onCanvasMouseMove, true);
 
-      // 右键释放：若未拖动则立即显示菜单；拖动则不弹（框选手势）
+      // 右键释放：若未拖动则立即显示菜单；拖动则不弹（框选手势）。
+      // 必须用捕获阶段：库的节点事件在冒泡阶段会 stopPropagation，
+      // 冒泡监听收不到 mouseup，右键菜单就完全不弹。
       const onCanvasMouseUp = (e) => {
         if (!(e.button === 2)) return;
         if (!rightDownPos) return;
@@ -1304,7 +1699,7 @@ export function createMindmapEditor(opts) {
         }
         cancelRightDrag();
       };
-      canvas.addEventListener('mouseup', onCanvasMouseUp);
+      canvas.addEventListener('mouseup', onCanvasMouseUp, true);
 
       // contextmenu：只阻止浏览器原生右键菜单，不立即弹自绘菜单。
       // 自绘菜单在 mouseup 中根据是否拖动决定是否弹出。
@@ -1320,41 +1715,56 @@ export function createMindmapEditor(opts) {
         // 隐藏期间无需调整，等重新显示时 ResizeObserver 会再次触发。
         if (!canvas.offsetWidth || !canvas.offsetHeight) return;
         mindMap.resize();
+        syncScrollbarWrapSize();
       });
       resizeObserver.observe(canvas);
     } catch (err) {
       toastError(err, '编辑器初始化失败');
-      throw err;
     }
   }
 
-  const ready = init();
+  readyPromise = init();
 
   // ---------- 对外 API ----------
 
   return {
     container,
-    ready() { return ready; },
     destroy() {
-      if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }
+      destroyed = true;
+      // 取消待执行的自动保存，避免销毁后仍发请求
+      if (autosaveTimer) { clearTimeout(autosaveTimer); autosaveTimer = null; }
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (searchPanel) { searchPanel.remove(); searchPanel = null; }
       if (miniMapBox) { miniMapBox.remove(); miniMapBox = null; }
       if (statsEl) { statsEl.remove(); statsEl = null; }
       if (statsTimer) { clearTimeout(statsTimer); statsTimer = null; }
       // 悬停说明浮层挂在 body 上，不随容器清空，需单独移除避免切导图后残留。
       if (ctrl.outerFrameTipEl) { ctrl.outerFrameTipEl.remove(); ctrl.outerFrameTipEl = null; }
-      // 富文本格式条与各级弹层同样挂在 body 上，需显式销毁并解绑 document 监听。
+      // 行内格式条挂 body，需随实例销毁
       if (richtextToolbar) { richtextToolbar.destroy(); richtextToolbar = null; }
       // 断开画布尺寸观察器并解绑全屏监听，避免离开路由后残留叠加。
       if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null; }
       document.removeEventListener('fullscreenchange', onFullscreenChange);
-      destroyDemonstrate();
       destroyOutline();
       // 关闭已打开的侧栏：侧栏 ctx 依赖当前实例的 mindMap，实例销毁后侧栏会读到 null 导致面板清空。
       if (sidebarHandle && typeof sidebarHandle.close === 'function') {
         try { sidebarHandle.close(); } catch { /* 忽略 */ }
       }
       sidebarHandle = null;
+      sidebarKind = null;
+      // 卸载设置面板挂载的滚动条订阅与拖拽导入监听
+      if (scrollbarUnsub && mindMap) {
+        try { mindMap.off('scrollbar_change', scrollbarUnsub); } catch { /* 忽略 */ }
+      }
+      scrollbarUnsub = null;
+      if (scrollbarEl) { scrollbarEl.remove(); scrollbarEl = null; }
+      if (dragListeners && canvas) {
+        canvas.removeEventListener('dragover', dragListeners.onOver, true);
+        canvas.removeEventListener('dragleave', dragListeners.onLeave, true);
+        canvas.removeEventListener('drop', dragListeners.onDrop, true);
+        dragListeners = null;
+      }
+      settingsRemount = null;
       if (mindMap) {
         try { mindMap.destroy(); } catch { /* 忽略 */ }
         mindMap = null;
@@ -1362,8 +1772,9 @@ export function createMindmapEditor(opts) {
       clear(container);
       if (typeof onDestroy === 'function') onDestroy();
     },
-    save() { return requestSave(); },
+    ready() { return readyPromise || Promise.resolve(); },
     hasUnsavedChanges() { return dirty; },
+    save() { return requestSave().then(() => !lastSaveFailed); },
     markSaved,
     markSaving,
     markSaveFailed,

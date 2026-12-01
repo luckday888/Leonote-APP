@@ -46,8 +46,12 @@ export function openImport(ctx) {
   input.click();
 }
 
-async function handleFile(file, ctx) {
-  const limit = maxImportBytes(ctx);
+// 直接以 File 对象导入（供拖拽导入复用同一套校验、解析、确认与保存流程）
+export async function importFile(file, ctx) {
+  return handleFile(file, ctx);
+}
+
+async function handleFile(file, ctx) {  const limit = maxImportBytes(ctx);
   if (file.size > limit) {
     toastError('文件超过 ' + Math.round(limit / (1024 * 1024)) + ' MiB，无法导入');
     return;

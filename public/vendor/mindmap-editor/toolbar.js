@@ -6,7 +6,7 @@ import { OUTER_FRAME_TIP } from './outerFrame.js';
 
 // 预览图路径前缀与映射（图片来自 simple-mind-map 原项目导图缩略图）
 // 静态资源走 /static/v1/ 版本前缀
-const PREVIEW_BASE = '/static/v1/img/mindmap/';
+const PREVIEW_BASE = '/vendor/mindmap-img/mindmap/';
 const LAYOUT_PREVIEW = {
   logicalStructure: 'logicalStructure.jpg',
   logicalStructureLeft: 'logicalStructureLeft.jpg',
@@ -48,8 +48,8 @@ function btn(cls, label, aria, onclick, disabled = false) {
     class: 'mindmap-tb-btn ' + (cls || ''),
     type: 'button', title: label, 'aria-label': aria,
     disabled,
+    onclick,
   });
-  if (typeof onclick === 'function') b.addEventListener('click', onclick);
   return b;
 }
 
@@ -367,6 +367,9 @@ export function buildToolbar(host, ctx) {
   sep(host);
 
   // 内容组：图片/超链接/备注/标签/附件/概要/关联线/外框（需选中节点）
+  // 【图标】按钮打开「图标 / 贴纸」侧栏（对齐参考项目 NodeIconSidebar.vue），
+  // 放在插入图片之前；图标与贴纸都作用于选中节点，故未选中时置灰不可点。
+  ctrl.iconPanel = btn('bi-stars', '图标', '图标与贴纸', () => ctx.openIconPanel(), true);
   ctrl.image = btn('bi-image', '插入图片', '插入图片', () => ctx.insertImage(), true);
   ctrl.formula = btn('bi-calculator', '公式', '插入公式', () => ctx.openFormulaDialog(), true);
   ctrl.hyperlink = btn('bi-link', '超链接', '超链接', () => ctx.openHyperlinkDialog(), true);
@@ -382,7 +385,7 @@ export function buildToolbar(host, ctx) {
   ctrl.outerFrame.setAttribute('data-title', '外框');
   const outerFrameTip = attachHoverTip(ctrl.outerFrame, OUTER_FRAME_TIP);
   ctrl.outerFrameTipEl = outerFrameTip.pop;
-  group(host, ctrl.image, ctrl.formula, ctrl.hyperlink, ctrl.note, ctrl.tag, ctrl.attachment, ctrl.generalization, ctrl.associativeLine, outerFrameTip.wrap);
+  group(host, ctrl.iconPanel, ctrl.image, ctrl.formula, ctrl.hyperlink, ctrl.note, ctrl.tag, ctrl.attachment, ctrl.generalization, ctrl.associativeLine, outerFrameTip.wrap);
   sep(host);
 
   // 编辑操作组：批量插入/格式刷/移动到指定节点（需选中节点）
@@ -401,21 +404,20 @@ export function buildToolbar(host, ctx) {
   group(host, ctrl.batchInsert, ctrl.painter, ctrl.moveTo);
   sep(host);
 
-  // 视图辅助组：全屏/只读/鼠标动作/速查/节点图标
+  // 视图辅助组：全屏/只读/速查/节点图标
   ctrl.fullscreenShow = btn('bi-aspect-ratio', '全屏查看', '全屏查看', () => ctx.fullscreen('show'), false);
   // 全屏编辑按钮暂不在工具栏展示：按钮对象与 fullscreen('edit') 功能代码保留，
   // 需要时把 ctrl.fullscreenEdit 加回下面的 group(...) 即可恢复入口。
   ctrl.fullscreenEdit = btn('bi-arrows-fullscreen', '全屏编辑', '全屏编辑', () => ctx.fullscreen('edit'), false);
   ctrl.readonly = btn('bi-lock', '只读模式', '只读模式', () => ctx.toggleReadonly(), false);
-  ctrl.mouseAction = btn('bi-arrow-left-right', '鼠标动作', '鼠标动作', () => ctx.toggleMouseAction(), false);
   ctrl.shortcut = btn('bi-keyboard', '快捷键', '快捷键', () => ctx.openShortcut(), false);
   // 节点图标入口移到此处（原「背景与设置」按钮位置）。
   // 「背景与设置」不再单独占工具栏按钮，改从节点面板的「设置」分段进入，
   // 故此按钮不能依赖选中节点（否则无节点时打不开面板，也就进不了设置）。
   // 面板内真正操作节点时（选图标/改样式）才提示需先选中节点。
-  ctrl.icon = btn('bi-tag', '节点图标', '节点图标', () => ctx.openIconPanel(), false);
-  // group(host, ctrl.fullscreenShow, ctrl.fullscreenEdit, ctrl.readonly, ctrl.mouseAction, ctrl.shortcut, ctrl.settings);
-  group(host, ctrl.fullscreenShow, ctrl.readonly, ctrl.mouseAction, ctrl.shortcut, ctrl.icon);
+  ctrl.icon = btn('bi-tag', '节点面板', '节点面板', () => ctx.openNodePanel(), false);
+  // group(host, ctrl.fullscreenShow, ctrl.fullscreenEdit, ctrl.readonly, ctrl.shortcut, ctrl.settings);
+  group(host, ctrl.fullscreenShow, ctrl.readonly, ctrl.shortcut, ctrl.icon);
   sep(host);
 
   // 导入导出组
@@ -424,7 +426,7 @@ export function buildToolbar(host, ctx) {
   group(host, ctrl.import, ctrl.export);
 
   // 大纲/演示组
-  ctrl.outline = btn('bi-list-ul', '大纲', '大纲视图', () => ctx.toggleOutline(), false);
+  ctrl.outline = btn('bi-list-ul', '大纲', '大纲', () => ctx.openOutlinePanel(), false);
   ctrl.demonstrate = btn('bi-play-btn', '演示', '演示模式', () => ctx.toggleDemonstrate(), false);
   group(host, ctrl.outline, ctrl.demonstrate);
 

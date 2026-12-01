@@ -1,5 +1,6 @@
 // outline.js：思维导图大纲视图（渲染/编辑/双向同步）。
-// 大纲模式隐藏 #mindmap-canvas（不 destroy 实例），切回时 mindMap.render() 恢复。
+// 大纲以弹出侧栏面板形式呈现（非整屏切换）：面板打开时把大纲树渲染进侧栏内容区，
+// 关闭时解绑 data_change 监听并清空容器引用。
 // 导图→大纲：data_change 节流 300ms 全量重绘；
 // 大纲→导图：失焦 SET_NODE_TEXT；Enter=INSERT_CHILD_NODE、Shift+Enter=INSERT_NODE、
 // Delete 空文本=REMOVE_NODE、拖拽=MOVE_NODE_TO。
@@ -18,60 +19,53 @@ let mindMap = null;
 let ctx = null;
 let dragState = null;
 
-// 挂载大纲容器到 editorMain；ctx 需提供 getMindMap()、markDirty()
+// 初始化大纲模块；ctx 需提供 getMindMap()、markDirty()。
+// 仅保存引用，不创建容器——容器由侧栏面板在打开时提供（attachOutlineContainer）。
 export function initOutline(editCtx) {
   ctx = editCtx;
   mindMap = ctx.getMindMap();
-  if (!mindMap) return;
-  outlineEl = el('div', { id: 'mindmap-outline', class: 'mindmap-outline', hidden: true });
-  const editorMain = mindMap.el.parentElement;
-  if (editorMain) editorMain.appendChild(outlineEl);
-  document.addEventListener('fullscreenchange', onFullscreenChange);
 }
 
-// 全屏切换后重绘大纲（容器尺寸变化会影响换行）。
-function onFullscreenChange() {
-  if (!document.fullscreenElement && active) {
-    setTimeout(() => renderOutline(), 200);
-  }
+// 挂载大纲容器（面板打开时传入侧栏内容区）并渲染。
+// 容器内会 append 大纲树；面板关闭时调用 detachOutline 解绑。
+export function attachOutlineContainer(container) {
+  if (!mindMap || !container) return;
+  detachOutline();
+  outlineEl = container;
+  outlineEl.classList.add('mindmap-outline');
+  active = true;
+
+  // 顶部统计条：节点总数 / 层级深度，帮助快速把握导图规模
+  statEl = el('div', { class: 'mindmap-outline-stat' });
+  treeEl = el('div', { class: 'mindmap-outline-tree' });
+  outlineEl.appendChild(statEl);
+  outlineEl.appendChild(treeEl);
+
+  renderOutline();
+  mindMap.on('data_change', onDataChange);
 }
 
-// 销毁大纲视图：解绑全局监听并移除容器（编辑器销毁时调用）。
-export function destroyOutline() {
-  document.removeEventListener('fullscreenchange', onFullscreenChange);
+// 脱离大纲容器（面板关闭时调用）：解绑监听并清空容器引用。
+export function detachOutline() {
   if (outlineTimer) { clearTimeout(outlineTimer); outlineTimer = null; }
   if (mindMap) {
     try { mindMap.off('data_change', onDataChange); } catch (e) { /* 忽略 */ }
   }
-  if (outlineEl) { outlineEl.remove(); outlineEl = null; }
+  if (outlineEl) {
+    while (outlineEl.firstChild) outlineEl.removeChild(outlineEl.firstChild);
+  }
+  outlineEl = null;
   treeEl = null;
   statEl = null;
   active = false;
   dragState = null;
-  mindMap = null;
-  ctx = null;
 }
 
-// 切换大纲/导图模式
-export function toggleOutline() {
-  if (!mindMap) return;
-  active = !active;
-  if (outlineEl) outlineEl.hidden = !active;
-  const canvas = document.querySelector('#mindmap-canvas');
-  if (active) {
-    // 先渲染再隐藏画布：画布隐藏后尺寸为 0，库在隐藏态测量会抛错。
-    if (typeof mindMap.render === 'function') mindMap.render();
-    if (canvas) canvas.hidden = true;
-    renderOutline();
-    mindMap.on('data_change', onDataChange);
-  } else {
-    mindMap.off('data_change', onDataChange);
-    // 切回导图：画布此前是隐藏的（尺寸为 0），先取消隐藏再渲染，
-    // 否则库测量到零宽高会抛错。
-    const canvas = document.querySelector('#mindmap-canvas');
-    if (canvas) canvas.hidden = false;
-    if (typeof mindMap.render === 'function') mindMap.render();
-  }
+// 销毁大纲视图（编辑器销毁时调用）。
+export function destroyOutline() {
+  detachOutline();
+  mindMap = null;
+  ctx = null;
 }
 
 // 导图→大纲：data_change 节流重绘
@@ -105,19 +99,17 @@ function markDirty() {
 
 // 渲染大纲树：walk renderTree → <ul> 嵌套
 function renderOutline() {
-  if (!mindMap || !outlineEl) return;
+  if (!mindMap || !outlineEl || !treeEl) return;
   const renderTree = mindMap.renderer && mindMap.renderer.renderTree;
   if (!renderTree) return;
-  // 统计条与大纲树分层渲染：统计条常驻顶部，重绘时只换内容不换容器。
-  if (!statEl || !treeEl) {
-    statEl = el('div', { class: 'mindmap-outline-stat' });
-    treeEl = el('div', { class: 'mindmap-outline-tree' });
-    outlineEl.appendChild(statEl);
-    outlineEl.appendChild(treeEl);
-  }
   treeEl.innerHTML = '';
-  renderStat(countStats(renderTree));
-  treeEl.appendChild(buildUl(renderTree));
+  const tree = renderTree;
+  if (!tree) {
+    renderStat({ count: 0, depth: 0 });
+    return;
+  }
+  renderStat(countStats(tree));
+  treeEl.appendChild(buildUl(tree));
 }
 
 // 统计节点总数与最大层级深度，用于顶部统计条
@@ -138,10 +130,10 @@ function renderStat(stats) {
   if (!statEl) return;
   statEl.innerHTML = '';
   const item = (label, value) => {
-    const box = el('div', { class: 'mindmap-outline-stat-item' });
-    box.appendChild(el('span', { class: 'mindmap-outline-stat-value', text: String(value) }));
-    box.appendChild(el('span', { class: 'mindmap-outline-stat-label', text: label }));
-    return box;
+    return el('div', { class: 'mindmap-outline-stat-item' }, [
+      el('span', { class: 'mindmap-outline-stat-value', text: String(value) }),
+      el('span', { class: 'mindmap-outline-stat-label', text: label }),
+    ]);
   };
   statEl.appendChild(item('节点', stats.count));
   statEl.appendChild(item('层级', stats.depth));
@@ -166,10 +158,10 @@ function buildLi(treeNode, depth) {
 
   const row = el('div', {
     class: 'mindmap-outline-row' + (isGeneralization ? ' is-generalization' : ''),
-    draggable: !isGeneralization ? 'true' : 'false',
+    draggable: 'false',
   });
 
-  // 展开箭头：有子节点时显示 chevron 图标，无子节点时留同宽占位以保持文本对齐
+  // 展开箭头：有子节点时显示 chevron，无子节点时留同宽占位以保持文本对齐
   const toggle = hasChildren
     ? el('button', {
       class: 'mindmap-outline-toggle',
@@ -191,8 +183,9 @@ function buildLi(treeNode, depth) {
   const txt = el('span', {
     class: 'mindmap-outline-text' + (isGeneralization ? ' is-generalization' : ''),
     contenteditable: isGeneralization ? 'false' : 'true',
-    text,
+    'data-placeholder': '未命名节点',
   });
+  if (text) txt.textContent = text;
   txt.addEventListener('blur', () => {
     const newText = txt.textContent.trim();
     if (newText === text) return;
@@ -239,12 +232,12 @@ function buildLi(treeNode, depth) {
     renderOutline();
   });
 
-  // 拖拽柄：把本行节点拖到另一行节点下（防环由选择器侧保证）
+  // 拖拽柄：按下 ⠿ 才允许本行可拖，松开/拖完自动恢复不可拖，
+// 避免文本区、删除钮等区域误触发整行拖拽。
   const handle = el('span', {
     class: 'mindmap-outline-drag', 'aria-label': '拖拽移动', title: '拖拽调整层级',
   }, [icon('grip-vertical', 'mindmap-outline-drag-icon')]);
   handle.addEventListener('mousedown', (e) => {
-    e.preventDefault();
     e.stopPropagation();
     row.draggable = true;
   });
@@ -301,13 +294,12 @@ function buildLi(treeNode, depth) {
   });
 
   if (expanded && children.length > 0) {
-    const childrenUl = el('ul');
+    const childrenUl = el('ul', { class: 'mindmap-outline-list' });
     children.forEach((c) => childrenUl.appendChild(buildLi(c, depth + 1)));
     li.appendChild(childrenUl);
   }
   return li;
 }
-
 // 判断 target 是否在 node 的子树内（node 含自身）：用于防环。
 function isDescendant(node, target) {
   if (!node || !target) return false;

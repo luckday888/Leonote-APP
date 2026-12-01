@@ -181,16 +181,23 @@ export function colorPicker(opts) {
 
   const wrapper = el('div', { class: 'mindmap-color-picker' }, [swatch, pop]);
 
-  // 外部点击关闭
+  // 外部点击关闭。用捕获阶段：各触发按钮都 stopPropagation，
+  // 冒泡阶段收不到，会导致「点开另一个控件时上一个弹层不消失」。
   const onDocumentClick = (e) => {
     if (open && !wrapper.contains(e.target)) close();
   };
-  document.addEventListener('click', onDocumentClick);
+  document.addEventListener('click', onDocumentClick, true);
+  // 焦点移出同样关闭（键盘 Tab、程序化 focus 等不伴随点击的场景）
+  const onFocusIn = (e) => {
+    if (open && !wrapper.contains(e.target)) close();
+  };
+  document.addEventListener('focusin', onFocusIn, true);
 
   // 监听 wrapper 被移除时自动清理文档监听器
   const observer = new MutationObserver(() => {
     if (!document.body.contains(wrapper)) {
-      document.removeEventListener('click', onDocumentClick);
+      document.removeEventListener('click', onDocumentClick, true);
+      document.removeEventListener('focusin', onFocusIn, true);
       observer.disconnect();
     }
   });

@@ -8,13 +8,13 @@
 
 import { el } from '../core/dom.js';
 import { toastError } from '../core/messages.js';
+import { openDemonstrateModeDialog } from './demonstrate-dialog.js';
 
 let demoOverlay = null;
 let demoActive = false;
 let mindMap = null;
 let demoPlugin = null;
 let fallbackHost = null;
-// 演示期间屏蔽原生全屏退出：WebKitGTK 的退出全屏在 Tauri 窗口里会结束进程。
 let restoreFullscreenExit = null;
 
 // 打开/关闭演示模式；ctx 需提供 getMindMap()、markDirty()
@@ -26,39 +26,32 @@ export function toggleDemonstrate(ctx) {
   if (demoActive) {
     exitDemonstrate();
   } else {
-    enterDemonstrate(ctx);
+    // 先弹模式选择框，按用户选择决定是否开启填空模式，再进入演示。
+    openDemonstrateModeDialog().then((withBlank) => {
+      // 弹框期间用户可能已切换导图，重新校验实例仍有效
+      if (!mindMap || !mindMap.demonstrate) return;
+      enterDemonstrate(withBlank);
+    });
   }
 }
 
-// 进入演示：通过自绘确认框选择填空模式，避免同步窗口确认框阻塞桌面事件循环。
-function enterDemonstrate(ctx) {
-  const choice = typeof ctx.confirmDialog === 'function'
-    ? ctx.confirmDialog('是否开启填空模式？（带下划线的文本将按回车依次揭示）')
-    : Promise.resolve(false);
-  Promise.resolve(choice).then((withBlank) => {
-    try {
-      // 库的 Demonstrate 插件监听 after_update_config 并合并 demonstrateConfig。
-      mindMap.updateConfig({ demonstrateConfig: { openBlankMode: !!withBlank } });
-      demoActive = true;
-      mindMap.setMode('readonly');
-      mindMap.on('exit_demonstrate', onDemoExit);
-      // 桌面 WebKit 的原生全屏会退出进程；仅演示使用窗口内固定定位画布。
-      installWindowedDemonstrate();
-      // 插件公开 enter() 会调 webkitRequestFullScreen 并绑定 fullscreenchange，
-      // 二者在桌面 WebKit 都会导致进程退出；这里只走 _enter() 完成初始化。
-      if (typeof demoPlugin._enter !== 'function') {
-        throw new Error('演示插件不支持窗口内演示');
-      }
-      demoPlugin._enter();
-      renderDemoUI();
-      document.addEventListener('click', onDemoClick);
-    } catch (err) {
-      demoActive = false;
-      try { mindMap.setMode('edit'); } catch { /* 忽略回滚异常 */ }
-      removeDemoUI();
-      toastError(err, '演示模式启动失败');
-    }
-  }).catch((err) => toastError(err, '演示模式启动失败'));
+// 进入演示：withBlank 决定是否开启填空模式，再进只读态并进入演示。
+function enterDemonstrate(withBlank) {
+  try {
+    // 库的 Demonstrate 插件监听 after_update_config 并合并 demonstrateConfig，
+    // 此处即写 openBlankMode 开关。
+    mindMap.updateConfig({ demonstrateConfig: { openBlankMode: withBlank } });
+  } catch (e) { /* 配置失败时按库默认继续 */ }
+  demoActive = true;
+  mindMap.setMode('readonly');
+  // 库在退出演示时统一 emit exit_demonstrate，UI 清理挂这里，避免 Esc 退出残留遮罩。
+  mindMap.on('exit_demonstrate', onDemoExit);
+  installWindowedDemonstrate();
+  // 桌面 WebKit 不触碰原生全屏，只调用插件内部初始化。
+  if (typeof demoPlugin._enter === 'function') demoPlugin._enter();
+  else demoPlugin.enter();
+  renderDemoUI();
+  document.addEventListener('click', onDemoClick);
 }
 
 function installWindowedDemonstrate() {
@@ -184,15 +177,6 @@ function removeDemoUI() {
   }
   document.removeEventListener('click', onDemoClick);
   removeWindowedDemonstrate();
-}
-
-// 编辑器销毁时仅清理桌面演示状态，不再操作已销毁的插件实例。
-export function destroyDemonstrate() {
-  demoActive = false;
-  if (mindMap) mindMap.off('exit_demonstrate', onDemoExit);
-  removeDemoUI();
-  demoPlugin = null;
-  mindMap = null;
 }
 
 // 点击画布翻到下一页（库的 keydown 已处理键盘翻页）。

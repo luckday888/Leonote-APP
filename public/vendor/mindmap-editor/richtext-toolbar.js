@@ -34,6 +34,9 @@ function tbtn(iconCls, title) {
 function popList(items, onPick) {
   let open = false;
   const pop = el('div', { class: 'mindmap-rt-pop', role: 'listbox', hidden: true });
+  // 弹层自身（冒泡阶段）拦截 mousedown 默认行为，防止点选项时 quill 失焦丢选区。
+  // 不在 document 捕获阶段拦截，避免破坏 quill 的原生 Range 操作。
+  pop.addEventListener('mousedown', (e) => { e.preventDefault(); });
   items.forEach((it) => {
     const item = el('div', {
       class: 'mindmap-rt-pop-item', role: 'option', 'data-value': it.value,
@@ -84,6 +87,8 @@ function popList(items, onPick) {
 function colorPop(title, onPick) {
   let open = false;
   const pop = el('div', { class: 'mindmap-rt-pop mindmap-rt-color-pop', role: 'dialog', hidden: true });
+  // 同 popList：弹层自身拦截 mousedown 默认行为，防止点色块时 quill 失焦丢选区
+  pop.addEventListener('mousedown', (e) => { e.preventDefault(); });
   const grid = el('div', { class: 'mindmap-rt-color-grid' });
   INLINE_COLOR_LIST.forEach((c) => {
     const cell = el('button', {
@@ -148,6 +153,10 @@ export function createRichTextToolbar(mm) {
   // 若直接据此隐藏工具条/关弹层，根节点的二级菜单会一闪即关（子节点无自动全选故不受影响）。
   let interacting = false;
   let unlockTimer = null;
+  // mousedown 落在工具条/弹层上的标记：用于在 click 阶段识别「这次点击源自 UI」。
+  // 弹层选项的 mousedown 会立刻 close() 把弹层隐藏，随后的 click 找不到弹层元素，
+  // 事件落到 body 上，库的 body_click 又会把编辑框关掉。
+  let uiPointerDown = false;
   const popEls = []; // 弹层元素在创建后注册进来
   const isUiTarget = (node) => {
     if (!node) return false;
@@ -159,6 +168,7 @@ export function createRichTextToolbar(mm) {
     if (isUiTarget(e.target)) {
       e.preventDefault();
       interacting = true;
+      uiPointerDown = true;
       if (unlockTimer) clearTimeout(unlockTimer);
     }
   }
@@ -168,13 +178,50 @@ export function createRichTextToolbar(mm) {
       unlockTimer = setTimeout(() => { interacting = false; }, 0);
     }
   }
+  // 捕获阶段拦截 click：源自工具条/弹层的点击一律不冒泡到 body。
+  // 库在 document.body 上监听 click 并派发 body_click，TextEdit 收到后调用
+  // hideEditTextBox() → richText.hideEditText()：编辑框被隐藏（display:none）、
+  // this.node 置 null、quill 失焦 → 选区消失，且 SET_NODE_TEXT 同步的是加格式前的
+  // html，格式落不到导图节点上。根节点双击会自动全选并补发一次 selection-change(null)，
+  // 这条关闭链路在根节点必然触发。
+  function onDocClick(e) {
+    if (!uiPointerDown) return;
+    uiPointerDown = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }
   document.addEventListener('mousedown', onDocMouseDown, true);
   document.addEventListener('mouseup', onDocMouseUp, true);
+  document.addEventListener('click', onDocClick, true);
 
   // 当前格式快照（formatInfo），用于按钮激活态与弹出面板回显
   let curFormat = {};
 
   const rt = () => mm.richText;
+
+  // 把编辑框当前内容写回节点数据，让导图节点立即显示新格式。
+  // 必须显式写回的原因：库的 MindMapNode.createNodeData 重建文本时调用
+  // createTextNode()（不带参数），createRichTextNode 会退回用 node.data.text
+  // 渲染，从而覆盖掉 onNodeTextEditChange 里按新文本创建的内容。
+  // 只有把格式写进 data.text，节点才会真正渲染出该格式。
+  // 库本身在 hideEditText 时通过 SET_NODE_TEXT 做同样的事；这里提前做，
+  // 让节点在编辑过程中就显示格式，且不依赖用户点画布空白结束编辑。
+  function commitToNode() {
+    const r = rt();
+    const node = r && r.node;
+    if (!node) return;
+    const html = r.getEditText();
+    if (!html) return;
+    try {
+      mm.execCommand('SET_NODE_TEXT', node, html, true);
+    } catch { /* 节点已销毁时忽略 */ }
+  }
+
+  // 应用行内格式：先写入 quill，再把结果同步到节点数据。
+  function applyFormat(config) {
+    rt().formatText(config);
+    commitToNode();
+  }
 
   // 切换型格式：点击 = 取反当前态
   function toggleBtn(iconCls, title, key) {
@@ -184,7 +231,7 @@ export function createRichTextToolbar(mm) {
       e.preventDefault();
       e.stopPropagation();
       const next = !curFormat[key];
-      rt().formatText({ [key]: next });
+      applyFormat({ [key]: next });
       // 立即刷新激活态（selection-change 会随后再次回写，双保险）
       curFormat[key] = next;
       syncActive();
@@ -203,14 +250,14 @@ export function createRichTextToolbar(mm) {
       value: f.value, text: f.name,
       style: 'font-family:' + f.value,
     })),
-    (v) => rt().formatText({ font: v }),
+    (v) => applyFormat({ font: v }),
   );
   const fontBtn = tbtn('bi-fonts', '字体');
   fontBtn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); fontPop.toggle(fontBtn); });
 
   const sizePop = popList(
     FONT_SIZE_LIST.map((n) => ({ value: String(n), text: String(n) })),
-    (v) => rt().formatText({ size: v + 'px' }),
+    (v) => applyFormat({ size: v + 'px' }),
   );
   const sizeBtn = tbtn('bi-type-h2', '字号');
   sizeBtn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); sizePop.toggle(sizeBtn); });
@@ -221,20 +268,20 @@ export function createRichTextToolbar(mm) {
       { value: 'center', text: '居中对齐' },
       { value: 'right', text: '右对齐' },
     ],
-    (v) => rt().formatText({ align: v }),
+    (v) => applyFormat({ align: v }),
   );
   const alignBtn = tbtn('bi-text-left', '对齐');
   alignBtn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); alignPop.toggle(alignBtn); });
 
   // 颜色：字体色 / 背景色。原项目空色值传 hex '#fff'/透明即恢复默认；
   // quill 里 color/background 传 false 即清除该格式，等价「恢复默认」。
-  const colorSet = (key) => (v) => rt().formatText({ [key]: v || false });
+  const colorSet = (key) => (v) => applyFormat({ [key]: v || false });
   const colorPopEl = colorPop('字体颜色', colorSet('color'));
-  const colorBtn = tbtn('bi-palette', '字体颜色');
+  const colorBtn = tbtn('bi-type', '字体颜色');
   colorBtn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); colorPopEl.toggle(colorBtn); });
 
   const bgPopEl = colorPop('背景色', colorSet('background'));
-  const bgBtn = tbtn('bi-highlighter', '背景色');
+  const bgBtn = tbtn('bi-paint-bucket', '背景色');
   bgBtn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); bgPopEl.toggle(bgBtn); });
 
   // 清除格式
@@ -243,6 +290,7 @@ export function createRichTextToolbar(mm) {
     e.preventDefault();
     e.stopPropagation();
     rt().removeFormat();
+    commitToNode();
   });
 
   [boldBtn, italicBtn, underlineBtn, strikeBtn, fontBtn, sizeBtn, alignBtn, colorBtn, bgBtn, clearBtn]
@@ -286,6 +334,7 @@ export function createRichTextToolbar(mm) {
       try { mm.off('rich_text_selection_change', onSelectionChange); } catch { /* 忽略 */ }
       document.removeEventListener('mousedown', onDocMouseDown, true);
       document.removeEventListener('mouseup', onDocMouseUp, true);
+      document.removeEventListener('click', onDocClick, true);
       if (unlockTimer) clearTimeout(unlockTimer);
       [fontPop, sizePop, alignPop, colorPopEl, bgPopEl].forEach((p) => p.el.remove());
       bar.remove();

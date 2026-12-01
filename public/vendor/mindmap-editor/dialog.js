@@ -122,12 +122,13 @@ export function addDialogActions(dlg, actions) {
   return bar;
 }
 
-// 通用确认弹框：返回 Promise<boolean>，true 表示确认。
+// 通用确认弹框（Promise 风格）：确定 resolve(true)，取消/×/Esc resolve(false)。
+// 用于富文本开关等需要二次确认、取消时回滚控件状态的场景。
 export function confirmDialog({ title, message, confirmText = '确定', cancelText = '取消' } = {}) {
   return new Promise((resolve) => {
     const dlg = createDialog({ title: title || '请确认' });
     if (message) {
-      dlg.content.appendChild(el('p', { class: 'mindmap-dialog-hint', text: message }));
+      dlg.content.appendChild(el('p', { class: 'mindmap-confirm-message', text: message }));
     }
     const finish = (ok) => { dlg.close(); resolve(ok); };
     addDialogActions(dlg, [
@@ -186,6 +187,9 @@ export function createSidebar(opts = {}) {
     panel.remove();
     window.removeEventListener('resize', onResize);
     unregister();
+    // 关闭回调：放在 close 内部，保证所有关闭路径（关闭按钮 / ESC / 外部点击）
+    // 都会触发，调用方才能同步清理由它引入的副作用（如画布宽度收窄）。
+    if (typeof opts.onClose === 'function') opts.onClose();
   };
 
   // 侧栏顶部随窗口尺寸变化重算（画布区位置会变）

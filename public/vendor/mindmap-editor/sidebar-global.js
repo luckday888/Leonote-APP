@@ -15,7 +15,7 @@ import { el } from '../core/dom.js';
 import { toastError } from '../core/messages.js';
 import { colorPicker } from './colorPicker.js';
 import { select } from './select.js';
-import { segmented, slider, svgNode } from './controls.js';
+import { segmented, slider, svgNode, switchBtn } from './controls.js';
 import {
   LINE_WIDTH_LIST, DASHARRAY_LIST, LINE_STYLE_LIST, LINE_RADIUS_LIST,
   ROOT_LINE_KEEP_SAME_LIST, ROOT_LINE_START_POS_LIST,
@@ -97,12 +97,24 @@ export function renderGlobalPanel(host, ctx) {
     if (!imgSet()) {
       // 禁用 select 按钮（而非 wrapper div）
       const btn = s.el.querySelector('.mindmap-select-btn');
-      if (btn) btn.disabled = true;
+      if (btn) {
+        btn.disabled = true;
+        // 说明禁用原因，避免用户以为控件坏了
+        btn.title = '需先设置背景图片';
+        btn.setAttribute('aria-disabled', 'true');
+      }
     }
   });
   bgBody.push(row('平铺', repeatSel.el));
   bgBody.push(row('图片位置', posSel.el));
   bgBody.push(row('图片大小', sizeSel.el));
+  // 未设置背景图时给出明确说明（平铺/位置/大小此时无意义，故禁用）
+  if (!imgSet()) {
+    bgBody.push(el('p', {
+      class: 'mindmap-style-hint-text',
+      text: '设置背景图片后，平铺、位置与大小方可调整。',
+    }));
+  }
 
   container.appendChild(section('背景', bgBody));
 
@@ -125,6 +137,7 @@ export function renderGlobalPanel(host, ctx) {
       value: tc.lineStyle || 'curve',
       'aria-label': '连线风格',
       onItemRender: lineStylePreview,
+      iconOnly: true,
       onChange: (v) => applyTheme({ lineStyle: v }),
     }).el),
   ));
@@ -134,6 +147,7 @@ export function renderGlobalPanel(host, ctx) {
       value: tc.lineDasharray || 'none',
       'aria-label': '连线虚线',
       onItemRender: dashPreview,
+      iconOnly: true,
       onChange: (v) => applyTheme({ lineDasharray: v }),
     }).el),
     labeled('圆角', select({
@@ -163,7 +177,10 @@ export function renderGlobalPanel(host, ctx) {
       onChange: (v) => applyTheme({ rootLineStartPositionKeepSameInCurve: v === true }),
     }).el),
   ));
-  container.appendChild(section('连线', lineBody));
+  // 起始位置的分段控件在竖排标签内需铺满宽度，否则两个选项挤在一起，
+  // 且与同组其它下拉控件宽度不一致。
+  const startPosSeg = lineBody[lineBody.length - 1].querySelector('.mindmap-segmented');
+  if (startPosSeg) startPosSeg.classList.add('is-full-width');  container.appendChild(section('连线', lineBody));
 
   // ---- 彩虹线条（配色覆盖 lineColor，互斥提示已由库处理）----
   const rainbowBody = [];
@@ -249,6 +266,7 @@ export function renderGlobalPanel(host, ctx) {
       value: tc.associativeLineDasharray || '6,4',
       'aria-label': '关联线虚线',
       onItemRender: dashPreview,
+      iconOnly: true,
       onChange: (v) => applyTheme({ associativeLineDasharray: v }),
     }).el,
   ));
@@ -407,9 +425,14 @@ export function renderGlobalPanel(host, ctx) {
     ctx.markDirty();
   }
 
+  // 重渲染当前面板（控件可见性/可用性随值变化时用，如背景图上传后启用平铺等下拉）
+  function remount(host, ctx) {
+    while (host.firstChild) host.removeChild(host.firstChild);
+    renderGlobalPanel(host, ctx);
+  }
+
   // 主题配置写入：合并全量 themeConfig，同时登记 userThemeConfig 防止被外观适配色覆盖
-  function applyTheme(patch) {
-    // 每次重新读取最新 themeConfig，避免闭包快照导致连续改动互相覆盖
+  function applyTheme(patch) {    // 每次重新读取最新 themeConfig，避免闭包快照导致连续改动互相覆盖
     const currentTc = mm.themeConfig || {};
     const merged = { ...currentTc, ...patch };
     // 层级对象整包替换（margin 走的是整层 patch）
@@ -462,22 +485,7 @@ function labeled(text, control) {
 
 // 开关（布尔项）
 function toggleSwitch(opts) {
-  let on = !!opts.on;
-  const btn = el('button', {
-    class: 'btn btn-sm mindmap-toggle mindmap-switch' + (on ? ' is-on' : ''),
-    type: 'button',
-    'aria-label': opts.label,
-    'aria-pressed': on ? 'true' : 'false',
-    text: on ? '开' : '关',
-  });
-  btn.addEventListener('click', () => {
-    on = !on;
-    btn.classList.toggle('is-on', on);
-    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    btn.textContent = on ? '开' : '关';
-    opts.onChange(on);
-  });
-  return btn;
+  return switchBtn({ label: opts.label, on: opts.on, onChange: opts.onChange });
 }
 
 // 连线风格预览（straight / curve / direct，三条小路径示意父子连线）

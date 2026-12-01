@@ -10,7 +10,7 @@
 import { el } from '../core/dom.js';
 import { colorPicker } from './colorPicker.js';
 import { select } from './select.js';
-import { segmented, slider, svgNode } from './controls.js';
+import { segmented, slider, svgNode, switchBtn } from './controls.js';
 import {
   FONT_FAMILY_LIST, FONT_SIZE_LIST, LINE_WIDTH_LIST, DASHARRAY_LIST,
   BORDER_RADIUS_LIST, SHAPE_LIST, SHAPE_PATH_MAP, ALIGN_LIST,
@@ -124,6 +124,7 @@ export function renderStylePanel(host, ctx) {
       value: pick(node, 'borderDasharray', 'none'),
       'aria-label': '边框样式',
       onItemRender: dashPreview,
+      iconOnly: true,
       onChange: (v) => apply(ctx, node, 'borderDasharray', v),
     }).el),
     // 圆角只有矩形形状有效
@@ -202,6 +203,7 @@ export function renderStylePanel(host, ctx) {
         value: pick(node, 'shape', 'rectangle'),
         'aria-label': '节点形状',
         onItemRender: (o) => shapePreview(o.value),
+        iconOnly: true,
         onChange: (v) => {
           apply(ctx, node, 'shape', v);
           // 形状变了，圆角行的可见性也跟着变
@@ -232,6 +234,7 @@ export function renderStylePanel(host, ctx) {
       value: pick(node, 'lineDasharray', 'none'),
       'aria-label': '线条样式',
       onItemRender: dashPreview,
+      iconOnly: true,
       onChange: (v) => apply(ctx, node, 'lineDasharray', v),
     }).el),
     labeled('箭头', select({
@@ -376,21 +379,7 @@ function fmtBtn(title, text, pressed, onToggle) {
 
 // 开关按钮（渐变等布尔项）
 function toggleBtn(label, on, onToggle) {
-  const btn = el('button', {
-    class: 'btn btn-sm mindmap-toggle mindmap-switch' + (on ? ' is-on' : ''),
-    type: 'button',
-    'aria-label': label,
-    'aria-pressed': on ? 'true' : 'false',
-    text: on ? '开' : '关',
-  });
-  btn.addEventListener('click', () => {
-    const next = btn.getAttribute('aria-pressed') !== 'true';
-    btn.classList.toggle('is-on', next);
-    btn.setAttribute('aria-pressed', next ? 'true' : 'false');
-    btn.textContent = next ? '开' : '关';
-    onToggle(next);
-  });
-  return btn;
+  return switchBtn({ label, on, onChange: onToggle });
 }
 
 // 形状选项预览

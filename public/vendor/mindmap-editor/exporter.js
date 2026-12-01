@@ -106,8 +106,24 @@ export function openExportMenu(ctx) {
   }
 }
 
+// 各格式的产物说明
+export function hintOf(type) {
+  switch (type) {
+    case 'png': return 'PNG 位图，适合直接插入文档或分享';
+    case 'jpg': return 'JPG 位图，体积更小，不支持透明背景';
+    case 'svg': return 'SVG 矢量图，可无损缩放，适合二次编辑';
+    case 'pdf': return 'PDF 文档，适合打印与正式归档';
+    case 'json': return 'JSON 整包，含节点树、布局与主题配置';
+    case 'smm': return 'SMM 专有格式，可再次导入本工具';
+    case 'md': return 'Markdown 大纲，适合粘贴到文档协作';
+    case 'txt': return '纯文本缩进大纲，便于快速复制';
+    case 'xmind': return 'XMind 文件，可用 XMind 打开';
+    default: return '';
+  }
+}
+
 // 库的 JPG 导出使用非标准 mime "image/jpg"，canvas.toDataURL 会回退成 PNG，
-// 导致 .jpg 文件里其实是 PNG。这里把结果统一转码回真正的 JPEG。
+// 这里把结果统一转码回真正的 JPEG。
 async function toJpegDataUrl(dataUrl) {
   if (!dataUrl || typeof dataUrl !== 'string') return dataUrl;
   if (dataUrl.startsWith('data:image/jpeg')) return dataUrl;
@@ -122,24 +138,8 @@ async function toJpegDataUrl(dataUrl) {
   canvas.height = image.naturalHeight || image.height;
   const context = canvas.getContext('2d');
   if (!context) throw new Error('JPG 转码失败：画布上下文不可用');
-  // JPG 不支持透明，先铺白底再绘制，避免透明区域变黑。
   context.fillStyle = '#ffffff';
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(image, 0, 0);
   return canvas.toDataURL('image/jpeg');
-}
-
-// 各格式的产物说明
-export function hintOf(type) {  switch (type) {
-    case 'png': return 'PNG 位图，适合直接插入文档或分享';
-    case 'jpg': return 'JPG 位图，体积更小，不支持透明背景';
-    case 'svg': return 'SVG 矢量图，可无损缩放，适合二次编辑';
-    case 'pdf': return 'PDF 文档，适合打印与正式归档';
-    case 'json': return 'JSON 整包，含节点树、布局与主题配置';
-    case 'smm': return 'SMM 专有格式，可再次导入本工具';
-    case 'md': return 'Markdown 大纲，适合粘贴到文档协作';
-    case 'txt': return '纯文本缩进大纲，便于快速复制';
-    case 'xmind': return 'XMind 文件，可用 XMind 打开';
-    default: return '';
-  }
 }

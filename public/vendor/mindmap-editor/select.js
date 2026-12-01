@@ -4,26 +4,33 @@
 
 import { el, icon } from '../core/dom.js';
 
-// 创建下拉；opts：{ options, value, 'aria-label', onChange(v), onItemRender(item) }
+// 创建下拉；opts：{ options, value, 'aria-label', onChange(v), onItemRender(item), iconOnly }
 // 返回 { el }。onItemRender 可选，返回自定义节点用于选项列表展示。
+// iconOnly=true 时（用于形状、线型等纯图形选项）只显示预览图，不显示中文名称；
+// 名称仍写入 title 与 aria-label，保证悬停提示与无障碍可读。
 export function select(opts) {
-  const { options = [], value, onChange } = opts || {};
+  const { options = [], value, onChange, iconOnly = false } = opts || {};
   let current = value;
   let open = false;
 
   const btn = el('button', {
-    class: 'mindmap-select-btn',
+    class: 'mindmap-select-btn' + (iconOnly ? ' is-icon-only' : ''),
     type: 'button',
     'aria-label': opts['aria-label'] || '选择',
     'aria-haspopup': 'listbox',
     'aria-expanded': 'false',
   });
   const btnLabel = el('span', { class: 'mindmap-select-btn-label' });
+  const btnPreview = el('span', { class: 'mindmap-select-btn-preview', hidden: !iconOnly });
   const btnIcon = icon('caret-down-fill', 'mindmap-select-btn-caret');
+  btn.appendChild(btnPreview);
   btn.appendChild(btnLabel);
   btn.appendChild(btnIcon);
 
-  const listbox = el('div', { class: 'mindmap-select-pop', role: 'listbox', hidden: true });
+  const listbox = el('div', {
+    class: 'mindmap-select-pop' + (iconOnly ? ' is-icon-only' : ''),
+    role: 'listbox', hidden: true,
+  });
 
   function findOption(v) {
     return options.find((o) => String(o.value) === String(v));
@@ -31,7 +38,20 @@ export function select(opts) {
 
   function renderBtnLabel() {
     const cur = findOption(current);
-    btnLabel.textContent = cur ? cur.name : '';
+    if (iconOnly) {
+      // 图形模式：按钮上只放当前项的预览图，文字进 title/aria-label
+      btnLabel.textContent = '';
+      btnLabel.hidden = true;
+      btnPreview.hidden = false;
+      while (btnPreview.firstChild) btnPreview.removeChild(btnPreview.firstChild);
+      const node = cur && opts.onItemRender ? opts.onItemRender(cur) : null;
+      if (node) btnPreview.appendChild(node);
+      btn.title = cur ? cur.name : '';
+      btn.setAttribute('aria-label', (opts['aria-label'] || '选择') + (cur ? '：' + cur.name : ''));
+    } else {
+      btnLabel.hidden = false;
+      btnLabel.textContent = cur ? cur.name : '';
+    }
   }
 
   function renderOptions() {
@@ -42,14 +62,16 @@ export function select(opts) {
         class: 'mindmap-select-item' + (String(o.value) === String(current) ? ' is-on' : ''),
         role: 'option',
         'aria-selected': String(o.value) === String(current) ? 'true' : 'false',
+        'aria-label': o.name,
+        title: o.name,
       });
-      // 自定义渲染（带 SVG 预览）：custom 作为前缀节点，文字始终追加在后面，
-      // 保证选项同时具备可视化预览与可读文字（无障碍与定位器都依赖文字）。
+      // 自定义渲染（带 SVG 预览）：图形模式下只显示预览，名称走 title/aria-label；
+      // 普通模式保留「预览 + 文字」，便于识别。
       if (opts.onItemRender) {
         const custom = opts.onItemRender(o);
         if (custom) item.appendChild(custom);
       }
-      item.appendChild(document.createTextNode(o.name));
+      if (!iconOnly) item.appendChild(document.createTextNode(o.name));
       item.addEventListener('click', () => {
         current = o.value;
         renderBtnLabel();
@@ -109,15 +131,22 @@ export function select(opts) {
 
   const wrapper = el('div', { class: 'mindmap-select' }, [btn, listbox]);
 
+  // 捕获阶段监听：触发按钮 stopPropagation，冒泡阶段收不到外部点击
   const onDocumentClick = (e) => {
     if (open && !wrapper.contains(e.target)) close();
   };
-  document.addEventListener('click', onDocumentClick);
+  document.addEventListener('click', onDocumentClick, true);
+  // 焦点移出同样关闭（Tab 键等无点击场景）
+  const onFocusIn = (e) => {
+    if (open && !wrapper.contains(e.target)) close();
+  };
+  document.addEventListener('focusin', onFocusIn, true);
 
   // 监听 wrapper 被移除时自动清理文档监听器
   const observer = new MutationObserver(() => {
     if (!document.body.contains(wrapper)) {
-      document.removeEventListener('click', onDocumentClick);
+      document.removeEventListener('click', onDocumentClick, true);
+      document.removeEventListener('focusin', onFocusIn, true);
       observer.disconnect();
     }
   });

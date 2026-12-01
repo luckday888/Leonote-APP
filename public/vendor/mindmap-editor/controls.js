@@ -52,6 +52,32 @@ export function slider(opts) {
   };
 }
 
+// 滑动开关：轨道 + 滑块 + 开/关文本。
+// 保留 aria-pressed（既有测试断言依赖）并补 role=switch / aria-checked。
+export function switchBtn(opts) {
+  const { label, on = false, onChange } = opts || {};
+  const btn = el('button', {
+    class: 'mindmap-switch' + (on ? ' is-on' : ''),
+    type: 'button',
+    role: 'switch',
+    'aria-label': label,
+    'aria-checked': on ? 'true' : 'false',
+    'aria-pressed': on ? 'true' : 'false',
+  }, [
+    el('span', { class: 'mindmap-switch-track' }, [el('span', { class: 'mindmap-switch-thumb' })]),
+    el('span', { class: 'mindmap-switch-text', text: on ? '开' : '关' }),
+  ]);
+  btn.addEventListener('click', () => {
+    const next = btn.getAttribute('aria-pressed') !== 'true';
+    btn.classList.toggle('is-on', next);
+    btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+    btn.setAttribute('aria-checked', next ? 'true' : 'false');
+    btn.querySelector('.mindmap-switch-text').textContent = next ? '开' : '关';
+    if (onChange) onChange(next);
+  });
+  return btn;
+}
+
 // 创建 SVG 元素（用于形状/线型预览）
 export function svgNode(o) {
   const NS = 'http://www.w3.org/2000/svg';
