@@ -64,7 +64,7 @@ export function renderTrash(root: HTMLElement, options: TrashViewOptions = {}): 
     onNavigate: (path) => navigate(path),
     userMenuItems: sharedUserMenuItems(),
   });
-  const container = el('div', { class: 'page-container narrow' });
+  const container = el('div', { class: 'page-container' });
   shell.main.appendChild(container);
   page.appendChild(shell.element);
   root.appendChild(page);
