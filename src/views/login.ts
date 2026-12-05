@@ -266,8 +266,8 @@ function renderServerSetup(root: HTMLElement): HTMLElement {
       if (!confirmClear && code === 'SERVER_CHANGE_CONFIRM_REQUIRED') {
         openConfirm({
           title: '更换服务器',
-          message: '更换服务器将清空原服务器的本地笔记、待同步修改和文件缓存，此操作不可撤销。',
-          confirmText: '清空并切换',
+          message: '更换服务器会先把当前本地数据备份到应用数据目录的 backups/，再重置工作库；备份会保留原笔记与待同步修改。',
+          confirmText: '备份并切换',
           danger: true,
           onConfirm: () => {
             void attempt(url, true);
@@ -389,8 +389,8 @@ function loginForm(onGoForgot: () => void): HTMLElement {
         if (e2.code === 'ACCOUNT_CHANGE_CONFIRM_REQUIRED' && !confirmClear) {
           openConfirm({
             title: '切换本地账号',
-            message: '新账号与原账号不同。继续将清空原账号的本地笔记、待同步修改和文件缓存，此操作不可撤销。',
-            confirmText: '清空并登录',
+            message: '新账号与原账号不同。继续会先备份原账号的本地笔记与待同步修改到 backups/，再重置工作库；备份不会删除。',
+            confirmText: '备份并登录',
             danger: true,
             onConfirm: () => void attempt(true),
           });
@@ -468,8 +468,8 @@ function registerForm(): HTMLElement {
         if (e2.code === 'ACCOUNT_CHANGE_CONFIRM_REQUIRED' && !confirmClear) {
           openConfirm({
             title: '切换本地账号',
-            message: '继续注册并登录将清空原账号的本地笔记、待同步修改和文件缓存，此操作不可撤销。',
-            confirmText: '清空并注册',
+            message: '继续注册并登录会先备份原账号的本地笔记与待同步修改到 backups/，再重置工作库；备份不会删除。',
+            confirmText: '备份并注册',
             danger: true,
             onConfirm: () => void attempt(true),
           });

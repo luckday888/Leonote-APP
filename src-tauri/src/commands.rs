@@ -3,7 +3,7 @@
 // 每个命令显式声明入参/出参 DTO，令牌绝不出现在任何返回值中
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::error::{ClientError, SerializableError};
 use crate::state::AppState;
@@ -217,9 +217,11 @@ pub async fn app_init(
                 email_verified: false,
             };
             if local_account_differs(&state, &me.pid)? {
+                // 本地优先：不自动清库；只登出并要求用户重新登录。
+                // 原账号本地数据原样保留，等用户明确切换账号时再处理。
                 state.auth.logout().await.map_err(err_to_serializable)?;
-                clear_local_account(&app, &state).await?;
                 logged_in = false;
+                user = None;
             } else {
                 initialize_local_account(&state, &profile).await?;
                 user = Some(UserBrief {
@@ -267,7 +269,7 @@ pub async fn configure_server(
     if previous.as_deref() != Some(base_url.as_str()) && previous.is_some() && !req.confirm_clear {
         return Err(SerializableError::new(
             "SERVER_CHANGE_CONFIRM_REQUIRED",
-            "更换服务器将清空原服务器的本地数据，请再次确认",
+            "更换服务器会先把当前本地数据备份到 backups/ 再重置工作库，请再次确认",
         ));
     }
     if previous.as_deref() != Some(base_url.as_str()) && previous.is_some() {
@@ -364,7 +366,7 @@ pub async fn login(
         if !req.confirm_clear {
             return Err(SerializableError::new(
                 "ACCOUNT_CHANGE_CONFIRM_REQUIRED",
-                "登录不同账号将清空原账号的本地数据，请再次确认",
+                "登录不同账号会先把原账号本地数据备份到 backups/ 再重置工作库，请再次确认",
             ));
         }
         state.auth.logout().await.map_err(err_to_serializable)?;
@@ -438,7 +440,7 @@ pub async fn register(
         if !req.confirm_clear {
             return Err(SerializableError::new(
                 "ACCOUNT_CHANGE_CONFIRM_REQUIRED",
-                "注册并登录不同账号将清空原账号的本地数据，请再次确认",
+                "注册并登录不同账号会先把原账号本地数据备份到 backups/ 再重置工作库，请再次确认",
             ));
         }
         state.auth.logout().await.map_err(err_to_serializable)?;
@@ -681,11 +683,75 @@ fn local_account_differs(state: &AppState, next_user_pid: &str) -> Result<bool, 
         .map_err(|error| error.to_serializable())
 }
 
+/// 清库前把当前本地库与待上传附件归档到 app_data_dir/backups/。
+/// 任一步失败都返回 Err，调用方不会继续清库（fail-safe）。
+fn backup_local_account_before_clear(
+    app: &tauri::AppHandle,
+    state: &AppState,
+) -> Result<String, SerializableError> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| ClientError::Storage(format!("获取数据目录失败：{e}")).to_serializable())?;
+    let backups = dir.join("backups");
+    std::fs::create_dir_all(&backups)
+        .map_err(|e| ClientError::Storage(format!("创建备份目录失败：{e}")).to_serializable())?;
+
+    let src = dir.join(crate::db::DB_FILE);
+    if !src.is_file() {
+        return Err(ClientError::Storage("本地数据库文件不存在，已取消清库".to_string()).to_serializable());
+    }
+
+    let ts = chrono::Utc::now().format("%Y%m%d-%H%M%S%3f").to_string();
+
+    // 持连接锁做 checkpoint + 复制，避免复制过程中其他本地命令继续写入。
+    let (safe_pid, db_backup) = state
+        .sync
+        .store()
+        .with_connection(|conn| {
+            // busy != 0 说明未能完成 checkpoint，不做半库备份，直接中止清库。
+            let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+            if busy != 0 {
+                return Err(ClientError::Storage(
+                    "数据库正忙，无法完成 WAL 检查点，已取消清库".to_string(),
+                ));
+            }
+            let pid = crate::db::meta_get(conn, "current_user_pid")?
+                .unwrap_or_else(|| "unknown".to_string());
+            let safe_pid: String = pid
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }
+                })
+                .collect();
+            let dst = backups.join(format!("leonote-backup-{safe_pid}-{ts}.db"));
+            std::fs::copy(&src, &dst)
+                .map_err(|e| ClientError::Storage(format!("备份本地数据库失败：{e}")))?;
+            Ok((safe_pid, dst))
+        })
+        .map_err(|error| error.to_serializable())?;
+
+    // clear_local_data 会删除 pending/ 里的待上传附件本体；
+    // 同盘 rename 到备份目录，零拷贝保住未同步附件。
+    let pending = dir.join(crate::files::PENDING_DIR);
+    if pending.is_dir() {
+        let pending_dst = backups.join(format!("leonote-backup-{safe_pid}-{ts}-pending"));
+        std::fs::rename(&pending, &pending_dst)
+            .map_err(|e| ClientError::Storage(format!("备份待上传附件失败：{e}")).to_serializable())?;
+    }
+
+    Ok(db_backup.to_string_lossy().into_owned())
+}
+
 async fn clear_local_account(
     app: &tauri::AppHandle,
     state: &AppState,
 ) -> Result<(), SerializableError> {
+    // 先暂停同步，再备份；备份失败即中止，绝不进入清库。
     let _guard = state.sync.pause().await;
+    let backup = backup_local_account_before_clear(app, state)?;
+    log::warn!("已备份原账号本地数据：{}", backup);
+
     state
         .sync
         .store()
