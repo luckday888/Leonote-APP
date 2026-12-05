@@ -24,6 +24,7 @@ import { errorText } from './core/messages';
 import type { ClientError } from './ipc/client';
 import { setTheme } from './core/theme';
 import { clear, el } from './core/dom';
+import { createAdminStyles } from './components/admin-ui';
 
 /** 路由表：hash 路径 → 渲染函数 */
 type RouteHandler = () => void | (() => void);
@@ -106,11 +107,16 @@ export function initRouter(session: SessionInfo): void {
         });
       },
       onProfileUpdated: (profile) => {
-        if (currentSession.user) {
-          currentSession.user.username = profile.username;
-          currentSession.user.email = profile.email;
-          currentSession.user.is_admin = profile.is_admin;
-        }
+        if (!currentSession.user) return;
+        setSession({
+          ...currentSession,
+          user: {
+            ...currentSession.user,
+            username: profile.username,
+            email: profile.email,
+            is_admin: profile.is_admin,
+          },
+        });
       },
       onError: () => undefined,
     }, section);
@@ -205,8 +211,17 @@ export function initRouter(session: SessionInfo): void {
       }
       if (!currentSession.user?.is_admin) {
         clear(root);
-        const message = el('p', { class: 'error settings-error' }, '当前账号没有管理后台权限');
-        root.appendChild(message);
+        const holder = el('div', { class: 'admin-app' });
+        const card = el('section', { class: 'admin-card' });
+        card.append(
+          el('h1', {}, '无权访问管理后台'),
+          el('p', { class: 'admin-danger-note' }, '当前账号没有管理后台权限，请切换为管理员账号后重试。'),
+        );
+        const back = el('button', { type: 'button', class: 'primary' }, '返回工作台');
+        back.addEventListener('click', () => navigate('/'));
+        card.appendChild(back);
+        holder.append(createAdminStyles(), card);
+        root.appendChild(holder);
         return;
       }
       return renderAdmin(root, {

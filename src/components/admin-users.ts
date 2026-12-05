@@ -23,6 +23,8 @@ import {
   formatAdminDate,
   validAdminEmail,
 } from './admin-ui';
+import { navigate, setSession } from '../router';
+import { appInit } from '../ipc/session';
 
 interface AdminUsersOptions {
   actor: AdminActor;
@@ -252,8 +254,22 @@ export function renderAdminUsers(root: HTMLElement, options: AdminUsersOptions):
   ): Promise<void> {
     actionPending = true;
     try {
-      await adminUserUpdate(user.pid, patch);
+      const updated = await adminUserUpdate(user.pid, patch);
       toast(success, 'success');
+
+      // 改到当前登录账号自己：后端权限已变，必须刷新前端会话并重渲染
+      if (
+        updated.pid === options.actor.pid &&
+        (patch.is_admin !== undefined || patch.is_active !== undefined)
+      ) {
+        const fresh = await appInit();
+        setSession(fresh);
+        if (!fresh.logged_in || !fresh.user?.is_admin) {
+          navigate('/');
+        }
+        return;
+      }
+
       await loadPage(currentPage);
     } catch (error) {
       toast(describeAdminError(error), 'error');
