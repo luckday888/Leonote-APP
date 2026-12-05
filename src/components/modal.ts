@@ -16,17 +16,29 @@ export interface ModalOptions {
   onClose?: () => void;
   /** 是否允许 Esc/遮罩关闭（危险操作确认弹窗可禁止） */
   dismissible?: boolean;
+  /** 外观尺寸：小确认框、常规、宽弹窗及专用弹窗 */
+  size?: 'sm' | 'default' | 'lg' | 'share' | 'history' | 'conflict' | 'admin';
+  /** 附加类名，供专用弹窗覆盖外观 */
+  className?: string;
+  /** 标题前置图标 */
+  titleIcon?: string;
 }
 
 /** 打开模态框，返回 close 函数；同一时间允许多个（栈式） */
 export function openModal(opts: ModalOptions): () => void {
   const overlay = el('div', { class: 'modal-overlay' });
-  const dialog = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' });
+  const modalClass = ['modal', opts.size && opts.size !== 'default' ? `modal-${opts.size}` : '', opts.className ?? '']
+    .filter(Boolean)
+    .join(' ');
+  const dialog = el('div', { class: modalClass, role: 'dialog', 'aria-modal': 'true' });
   dialog.setAttribute('aria-label', opts.title);
 
   // 标题栏
   const header = el('div', { class: 'modal-header' });
-  header.append(el('h2', {}, opts.title));
+  const heading = el('h2', { class: 'modal-title' });
+  if (opts.titleIcon) heading.appendChild(icon(opts.titleIcon, 17));
+  heading.appendChild(el('span', {}, opts.title));
+  header.append(heading);
   const closeBtn = el('button', { class: 'modal-close icon-button', 'aria-label': '关闭' });
   closeBtn.appendChild(icon('close', 18));
   header.appendChild(closeBtn);
@@ -42,6 +54,7 @@ export function openModal(opts: ModalOptions): () => void {
   }
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
+  requestAnimationFrame(() => overlay.classList.add('is-open'));
 
   // 焦点移入弹窗
   const prevFocus = document.activeElement as HTMLElement | null;
@@ -109,15 +122,20 @@ export function openTextPrompt(options: {
   return new Promise((resolve) => {
     const form = el('form', { class: 'modal-form' });
     const label = el('label', { class: 'field' });
-    const labelText = el('span', { class: 'field-label' }, options.label);
+    const labelText = el('span', { class: 'label' }, options.label);
     const input = el('input', { class: 'input', type: 'text', maxlength: '500' });
     input.value = options.value ?? '';
-    label.append(labelText, input);
+    const error = el('p', { class: 'field-error', role: 'alert' });
+    label.append(labelText, input, error);
+    input.addEventListener('input', () => {
+      error.textContent = '';
+      input.classList.remove('has-error');
+    });
+    form.appendChild(label);
     const actions = el('div', { class: 'modal-actions' });
     const cancel = el('button', { type: 'button' }, '取消');
-    const submit = el('button', { class: 'primary', type: 'submit' }, options.confirmText ?? '确定');
+    const submit = el('button', { class: 'primary', type: 'button' }, options.confirmText ?? '确定');
     actions.append(cancel, submit);
-    form.append(label, actions);
 
     let settled = false;
     const finish = (value: string | null): void => {
@@ -126,9 +144,21 @@ export function openTextPrompt(options: {
       close();
       resolve(value);
     };
+    const submitValue = (): void => {
+      const value = input.value.trim();
+      if (!value) {
+        error.textContent = '请输入内容';
+        input.classList.add('has-error');
+        input.focus();
+        return;
+      }
+      finish(value);
+    };
     const close = openModal({
       title: options.title,
       content: form,
+      footer: actions,
+      size: 'sm',
       onClose: () => {
         if (settled) return;
         settled = true;
@@ -136,34 +166,55 @@ export function openTextPrompt(options: {
       },
     });
     cancel.addEventListener('click', () => finish(null));
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      finish(input.value);
+    submit.addEventListener('click', submitValue);
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submitValue();
+      }
     });
     input.focus();
     input.select();
   });
 }
 
-/** 确认弹窗：危险操作二次确认（红色描边按钮），返回 true/false 经 callback */
+/** 确认弹窗：与 Web 端一致，正文为纯文本消息，危险操作用实心按钮 */
 export function openConfirm(opts: {
   title: string;
   message: string;
   confirmText?: string;
   danger?: boolean;
+  requireAck?: boolean;
+  ackText?: string;
   onConfirm: () => void;
   onCancel?: () => void;
 }): () => void {
-  const content = el('p', { class: 'confirm-message' }, opts.message);
-  const footer = el('div', { class: 'modal-actions' });
+  const content = el('div', { class: 'confirm-content' });
+  content.appendChild(el('p', { class: 'text-sm' }, opts.message));
 
+  let ack: HTMLInputElement | null = null;
+  if (opts.requireAck) {
+    const ackLabel = el('label', { class: 'confirm-ack' });
+    ack = el('input', { type: 'checkbox' });
+    ackLabel.append(ack, document.createTextNode(opts.ackText ?? '我已知晓该操作不可恢复'));
+    content.appendChild(ackLabel);
+  }
+
+  const footer = el('div', { class: 'modal-actions' });
   const cancelBtn = el('button', {}, '取消');
   const confirmBtn = el(
     'button',
-    { class: opts.danger ? 'danger-outline' : 'primary' },
+    { class: opts.danger ? 'danger-solid' : 'primary' },
     opts.confirmText ?? '确认',
   );
   footer.append(cancelBtn, confirmBtn);
+
+  if (ack) {
+    confirmBtn.disabled = !ack.checked;
+    ack.addEventListener('change', () => {
+      confirmBtn.disabled = !ack.checked;
+    });
+  }
 
   // confirmed 标记：确认后关闭不再触发 onCancel
   let confirmed = false;
@@ -172,6 +223,7 @@ export function openConfirm(opts: {
     title: opts.title,
     content,
     footer,
+    size: 'sm',
     dismissible: true,
     onClose: () => {
       if (!confirmed) opts.onCancel?.();
@@ -180,6 +232,7 @@ export function openConfirm(opts: {
 
   cancelBtn.addEventListener('click', () => close());
   confirmBtn.addEventListener('click', () => {
+    if (ack && !ack.checked) return;
     confirmed = true;
     opts.onConfirm();
     close();
