@@ -115,6 +115,10 @@ pub enum OutboundOperation {
     FileUploadImage,
     FileUploadAttachment,
     FileUploadAvatar,
+    TrashRestore,
+    TrashPurge,
+    TrashEmpty,
+    HistoryRollback,
     #[serde(other)]
     Unknown,
 }
@@ -158,6 +162,10 @@ impl OutboundOperation {
             "file_upload_image" | "upload_image" => O::FileUploadImage,
             "file_upload_attachment" | "upload_attachment" => O::FileUploadAttachment,
             "file_upload_avatar" | "upload_avatar" => O::FileUploadAvatar,
+            "trash_restore" => O::TrashRestore,
+            "trash_purge" => O::TrashPurge,
+            "trash_empty" => O::TrashEmpty,
+            "history_rollback" => O::HistoryRollback,
             _ => O::Unknown,
         }
     }

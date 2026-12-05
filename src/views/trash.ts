@@ -207,7 +207,7 @@ export function renderTrash(root: HTMLElement, options: TrashViewOptions = {}): 
     clear(pager);
     list.appendChild(el('div', { class: 'note-list-loading' }, '加载中…'));
     try {
-      // 一次服务端分页查询：大类展开为逗号分隔多值，关键字与分页均由服务端处理
+      // 从本地库读取回收站（本地优先）；分页与关键字过滤在本地完成
       const result = await trashList({
         kinds: kind ? TRASH_KIND_QUERY[kind] : ALL_TRASH_KINDS,
         q: keyword,
@@ -243,12 +243,12 @@ export function renderTrash(root: HTMLElement, options: TrashViewOptions = {}): 
       renderPager(result.total);
     } catch (err) {
       if (destroyed) return;
-      currentItems = [];
-      visibleKeys = [];
-      clear(list);
-      clear(pager);
-      list.classList.add('trash-empty');
-      list.appendChild(el('div', { class: 'note-list-empty' }, '回收站加载失败'));
+      // 本地读取失败时保留已有列表，不清空用户可见数据
+      if (currentItems.length === 0) {
+        list.classList.add('trash-empty');
+        clear(list);
+        list.appendChild(el('div', { class: 'note-list-empty' }, '回收站加载失败'));
+      }
       showError(err);
     }
   }

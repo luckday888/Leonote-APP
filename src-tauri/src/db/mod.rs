@@ -1,12 +1,16 @@
 // 本地 SQLite 数据库模块
 // 依赖方向：db 是最底层，不依赖 api/sync/commands
 
+mod local_history;
+mod local_trash;
 mod models;
 mod repo;
 
 use rusqlite::Connection;
 use tauri::Manager;
 
+pub use local_history::*;
+pub use local_trash::*;
 pub use models::*;
 pub use repo::*;
 
@@ -51,6 +55,10 @@ pub(crate) fn migrate(conn: &Connection) -> Result<(), crate::error::ClientError
         (
             "0002_sync_modules",
             include_str!("../../migrations/0002_sync_modules.sql"),
+        ),
+        (
+            "0003_local_history",
+            include_str!("../../migrations/0003_local_history.sql"),
         ),
         // 后续版本在此追加，一经发布只增不改
     ];

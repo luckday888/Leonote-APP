@@ -11,6 +11,15 @@ export interface HistoryPanelOptions {
   onError(error: unknown): void;
 }
 
+function formatTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(date);
+}
+
 /** 打开历史版本面板 */
 export function openHistoryPanel(options: HistoryPanelOptions): () => void {
   const content = el('div', { class: 'history-panel' });
@@ -36,7 +45,7 @@ export function openHistoryPanel(options: HistoryPanelOptions): () => void {
     const info = el('div', { class: 'history-meta-info' });
     info.append(
       el('strong', { class: 'history-meta-title' }, `版本 ${detail.version}：${detail.title || '无标题'}`),
-      el('span', { class: 'history-meta-sub' }, `${detail.created_by ?? '未知用户'} · ${detail.created_at}`),
+      el('span', { class: 'history-meta-sub' }, `${detail.created_by ?? '未知用户'} · ${formatTime(detail.created_at)}`),
     );
     const actions = el('div', { class: 'history-actions' });
     const rollback = el('button', { class: 'button-secondary' }, '回滚到此版本');
@@ -59,17 +68,23 @@ export function openHistoryPanel(options: HistoryPanelOptions): () => void {
     preview.append(meta, scroll);
   };
 
+  if (options.summaries.length === 0) {
+    list.appendChild(el('div', { class: 'history-empty' }, '暂无历史版本'));
+    preview.textContent = '保存笔记后会在这里生成历史版本；首次打开会尝试从服务器同步已有历史。';
+    return close;
+  }
+
   for (const summary of options.summaries) {
     const button = el('button', { class: 'history-item', type: 'button' });
     const top = el('span', { class: 'history-item-top' });
     top.append(
       el('strong', { class: 'history-item-title' }, `版本 ${summary.version}`),
-      el('span', {}, summary.title || '无标题'),
+      el('span', {}, formatTime(summary.created_at)),
     );
     button.append(
       top,
       el('small', { class: 'history-item-note' }, summary.title || '无标题'),
-      el('span', { class: 'history-item-sub' }, `${summary.created_by ?? '未知用户'} · ${summary.created_at}`),
+      el('span', { class: 'history-item-sub' }, summary.created_by ?? '未知用户'),
     );
     button.addEventListener('click', () => {
       activeButton?.classList.remove('is-active');

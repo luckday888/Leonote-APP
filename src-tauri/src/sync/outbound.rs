@@ -425,6 +425,44 @@ async fn execute_rest(client: &ApiClient, op: &OutboundOp) -> Result<Value, Sync
         O::MindmapFolderUpdate => Ok(client
             .patch(&api::object_path("/mindmap-folders", pid()?)?, payload)
             .await?),
+        O::TrashRestore => {
+            let kind = payload
+                .get("kind")
+                .and_then(Value::as_str)
+                .filter(|kind| !kind.is_empty())
+                .unwrap_or("note");
+            let segment = match kind {
+                "mindmap_folder" => "mindmap-folder",
+                other => other,
+            };
+            let target = payload
+                .get("target_notebook_pid")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty());
+            let body = serde_json::json!({ "target_notebook_pid": target });
+            Ok(client
+                .post(&format!("/trash/{segment}/{}/restore", pid()?), &body)
+                .await?)
+        }
+        O::TrashPurge => {
+            let kind = payload
+                .get("kind")
+                .and_then(Value::as_str)
+                .filter(|kind| !kind.is_empty())
+                .unwrap_or("note");
+            // 与 api/trash.rs 的 route_segment 保持一致（该私有函数不可跨模块访问）
+            let segment = match kind {
+                "mindmap_folder" => "mindmap-folder",
+                other => other,
+            };
+            Ok(client
+                .delete(&format!("/trash/{segment}/{}", pid()?))
+                .await?)
+        }
+        O::TrashEmpty => Ok(client.post("/trash/empty", payload).await?),
+        O::HistoryRollback => Ok(client
+            .post(&format!("/notes/{}/rollback", pid()?), payload)
+            .await?),
         O::Unknown => Err(SyncError::UnsupportedOperation(format!(
             "未知出站操作 {}",
             op.op_type
