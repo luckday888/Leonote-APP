@@ -880,6 +880,15 @@ pub fn note_snapshot_upsert_in_transaction(
     tag_pids: Option<&[String]>,
     search_text: Option<&str>,
 ) -> Result<(), ClientError> {
+    // 入站快照防倒退：远端版本严格小于本地缓存版本时整体跳过，
+    // 保证 note / note_contents / note_tags / fts 不被旧版本回滚。
+    // dirty 判定由调用方完成（SkippedDirty / bootstrap 提前返回），此处只比较版本。
+    if note_get(conn, &note.pid)?
+        .map(|local| local.version > note.version)
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
     note_upsert(conn, note)?;
     if let Some(content) = content {
         note_content_upsert(conn, content)?;
@@ -1746,7 +1755,7 @@ pub fn conflicts_list_open(conn: &Connection) -> Result<Vec<ConflictRecord>, Cli
     let mut stmt = conn
         .prepare(
             "SELECT id, note_pid, server_version, server_content, local_content, state, created_at
-             FROM conflicts WHERE state = 'open' ORDER BY id ASC",
+             FROM conflicts WHERE state IN ('open', 'inbound_skipped') ORDER BY id ASC",
         )
         .map_err(db_err)?;
     let rows = stmt.query_map([], row_to_conflict).map_err(db_err)?;

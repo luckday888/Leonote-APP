@@ -160,11 +160,17 @@ pub async fn run_sync(app: &AppHandle) -> Result<SyncStatus, SerializableError> 
             if report.initial_pull.applied > 0 {
                 crate::shell::desktop::notify(app, "收到同步更新", "其他设备的更改已写入本地");
             }
-            if report.outbound.conflicts > 0 {
+            if report.outbound.conflicts > 0
+                || report.initial_pull.skipped_dirty > 0
+                || report
+                    .final_pull
+                    .as_ref()
+                    .map_or(false, |pull| pull.skipped_dirty > 0)
+            {
                 crate::shell::desktop::notify(
                     app,
                     "发现同步冲突",
-                    "本地内容已保留为冲突副本，请在冲突中心处理",
+                    "本地修改与远端变更不一致，请在冲突中心处理",
                 );
                 let conflicts = state
                     .sync

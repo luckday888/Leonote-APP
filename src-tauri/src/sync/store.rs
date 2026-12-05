@@ -12,18 +12,14 @@ use super::api::{
 
 /// bootstrap 落库能力。
 ///
-/// `apply_bootstrap_page` 必须在一个事务内写入本页；首页可替换重复集合，后续页只能
-/// 幂等 upsert。任何情况下都不得覆盖 dirty 笔记正文或其本地元数据。
+/// `apply_bootstrap_page` 必须在一个事务内写入本页；所有页一律幂等 upsert，永不删除本地行。
+/// 任何情况下都不得覆盖 dirty 笔记正文或其本地元数据。
 pub trait BootstrapStore {
     /// 是否已完成核心四区及 Todo/导图独立初始化。
     fn bootstrap_done(&self) -> Result<bool, ClientError>;
 
-    /// 应用一页核心元数据；`replace_collections` 仅在无游标首页为 true。
-    fn apply_bootstrap_page(
-        &self,
-        page: &BootstrapPage,
-        replace_collections: bool,
-    ) -> Result<(), ClientError>;
+    /// 应用一页核心元数据；所有页幂等 upsert，不删除任何本地行。
+    fn apply_bootstrap_page(&self, page: &BootstrapPage) -> Result<(), ClientError>;
 
     /// 所有核心分页与独立 REST 初始化成功后，最后写入完成标记。
     fn finish_bootstrap(&self) -> Result<(), ClientError>;

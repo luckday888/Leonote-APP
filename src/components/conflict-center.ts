@@ -123,19 +123,19 @@ export class ConflictCenter {
     details.appendChild(columns);
     item.append(header, details);
 
-    if (conflict.state !== 'open') {
+    const inboundSkipped = conflict.state === 'inbound_skipped';
+    if (conflict.state !== 'open' && !inboundSkipped) {
       item.appendChild(el('p', { class: 'conflict-center-resolved' }, stateLabel(conflict.state)));
       return item;
     }
 
     const actions = el('div', { class: 'conflict-center-actions' });
-    const keep = el('button', { class: 'primary', type: 'button' }, '保留副本');
+    const keep = el('button', { class: 'primary', type: 'button' },
+      inboundSkipped ? '保留本地并标记已阅' : '保留副本');
     const copy = el('button', { type: 'button' }, '复制本地内容');
-    const discard = el('button', { class: 'danger-outline', type: 'button' }, '放弃本地');
     const disabled = this.resolving.has(conflict.id);
     keep.disabled = disabled;
     copy.disabled = disabled;
-    discard.disabled = disabled;
 
     keep.addEventListener('click', () => {
       void this.resolve(conflict, 'keep_copy');
@@ -143,18 +143,25 @@ export class ConflictCenter {
     copy.addEventListener('click', () => {
       void this.resolve(conflict, 'copy_local');
     });
-    discard.addEventListener('click', () => {
-      openConfirm({
-        title: '放弃本地内容',
-        message: '将删除该冲突的本地副本与留档，此操作不可撤销。',
-        confirmText: '放弃本地',
-        danger: true,
-        onConfirm: () => {
-          void this.resolve(conflict, 'discard_local');
-        },
+    // 远端变更被本地 dirty 跳过时，本地笔记仍是唯一数据源，
+    // "放弃本地"会误导用户（远端变更并未落地），因此不展示该操作。
+    if (!inboundSkipped) {
+      const discard = el('button', { class: 'danger-outline', type: 'button' }, '放弃本地');
+      discard.disabled = disabled;
+      discard.addEventListener('click', () => {
+        openConfirm({
+          title: '放弃本地内容',
+          message: '将删除该冲突的本地副本与留档，此操作不可撤销。',
+          confirmText: '放弃本地',
+          danger: true,
+          onConfirm: () => {
+            void this.resolve(conflict, 'discard_local');
+          },
+        });
       });
-    });
-    actions.append(keep, copy, discard);
+      actions.append(discard);
+    }
+    actions.append(keep, copy);
     item.appendChild(actions);
     return item;
   }
@@ -207,6 +214,7 @@ function formatDate(iso: string): string {
 function stateLabel(state: Conflict['state']): string {
   const labels: Record<Conflict['state'], string> = {
     open: '待处理',
+    inbound_skipped: '远端变更被跳过（本地未同步）',
     kept_copy: '已保留副本',
     discarded: '已放弃本地内容',
     copied: '已复制本地内容',

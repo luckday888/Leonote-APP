@@ -71,7 +71,6 @@ where
 
     let mut report = BootstrapReport::default();
     let mut cursor: Option<String> = None;
-    let mut replace_collections = true;
 
     loop {
         if report.pages >= config.max_pages_per_run {
@@ -86,9 +85,8 @@ where
         let has_more = page.has_more;
         let next_cursor = page.next_cursor.clone();
         store
-            .apply_bootstrap_page(&page, replace_collections)
+            .apply_bootstrap_page(&page)
             .map_err(SyncError::from)?;
-        replace_collections = false;
 
         if !has_more {
             break;

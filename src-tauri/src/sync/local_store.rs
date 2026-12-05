@@ -89,8 +89,14 @@ impl LocalStore {
             db::with_transaction(conn, |tx| {
                 let conflict = conflict_get(tx, id)?
                     .ok_or_else(|| ClientError::Storage("冲突记录不存在".to_string()))?;
-                if conflict.state != "open" {
+                if !matches!(conflict.state.as_str(), "open" | "inbound_skipped") {
                     return Err(ClientError::Storage("冲突已经处理".to_string()));
+                }
+                // inbound_skipped 的本地笔记仍是 dirty 且没有冲突副本，
+                // 409 专用的副本清理与冲突 op 清理不适用，只更新留档状态。
+                if conflict.state == "inbound_skipped" {
+                    conflict_set_state(tx, id, "kept_copy")?;
+                    return Ok(());
                 }
                 if resolution == "discard_local" {
                     let copy = tx
@@ -258,6 +264,44 @@ fn note_is_dirty(conn: &Connection, pid: &str) -> Result<bool, ClientError> {
         .map(|note| note.content_state == "dirty")
         .unwrap_or(false)
         || note_has_pending_writes(conn, pid)?)
+}
+
+/// 远端事件因本地 dirty 被跳过时留档，仅写 conflicts 供 UI 提示；
+/// 不覆盖任何本地字段，与 seq 推进在同一事务内完成。
+/// 幂等：同一 note_pid + server_version 的 open/inbound_skipped 已存在则跳过。
+fn record_inbound_skipped(
+    tx: &Connection,
+    note_pid: &str,
+    server_version: i64,
+    server_content: Option<String>,
+    event_created_at: &str,
+) -> Result<(), ClientError> {
+    let already = db::conflicts_list_by_note(tx, note_pid)?.iter().any(|conflict| {
+        matches!(conflict.state.as_str(), "open" | "inbound_skipped")
+            && conflict.server_version == server_version
+    });
+    if already {
+        return Ok(());
+    }
+    let local_content = db::note_content_get(tx, note_pid)?
+        .map(|content| content.content)
+        .unwrap_or_default();
+    let created_at = if event_created_at.is_empty() {
+        now()
+    } else {
+        event_created_at.to_string()
+    };
+    let id = db::conflict_create(
+        tx,
+        &db::NewConflict {
+            note_pid: note_pid.to_string(),
+            server_version,
+            server_content,
+            local_content,
+            created_at,
+        },
+    )?;
+    db::conflict_set_state(tx, id, "inbound_skipped")
 }
 
 /// 外层事务内写入服务端笔记；调用前必须完成 dirty 判定
@@ -480,11 +524,7 @@ impl BootstrapStore for LocalStore {
         self.with_connection(|conn| Ok(sync_meta_get(conn)?.bootstrap_done))
     }
 
-    fn apply_bootstrap_page(
-        &self,
-        page: &BootstrapPage,
-        _replace_collections: bool,
-    ) -> Result<(), ClientError> {
+    fn apply_bootstrap_page(&self, page: &BootstrapPage) -> Result<(), ClientError> {
         self.with_connection(|conn| {
             db::with_transaction(conn, |tx| {
                 for snapshot in &page.notebooks {
@@ -496,7 +536,21 @@ impl BootstrapStore for LocalStore {
                 for snapshot in &page.notes {
                     apply_bootstrap_note(tx, snapshot)?;
                 }
-                apply_reconciliation_in_transaction(tx, &ReconciliationData::Tags(page.tags.clone()))?;
+                // bootstrap 分页只做幂等 upsert：不能按当前页 tag 集合删除本地记录，
+                // 否则后续页才出现的 tag 或本地未同步 tag 会被误删。删除交给周期对账。
+                for snapshot in &page.tags {
+                    if tag_get(tx, &snapshot.pid)?.map(|tag| tag.dirty).unwrap_or(false) {
+                        continue;
+                    }
+                    tag_upsert(
+                        tx,
+                        &TagRecord {
+                            pid: snapshot.pid.clone(),
+                            name: snapshot.name.clone(),
+                            dirty: false,
+                        },
+                    )?;
+                }
                 if !page.preferences.is_null()
                     && !outbound_list(tx)?.iter().any(|op| {
                         matches!(op.op_type.as_str(), "preference_save" | "preferences_save")
@@ -543,6 +597,13 @@ impl InboundStore for LocalStore {
                     InboundSnapshot::Note(snapshot) => {
                         if note_is_dirty(tx, &snapshot.meta.pid)? {
                             outcome = InboundMerge::SkippedDirty;
+                            record_inbound_skipped(
+                                tx,
+                                &snapshot.meta.pid,
+                                snapshot.meta.version,
+                                snapshot.content.as_ref().map(|content| content.content.clone()),
+                                &apply.event.created_at,
+                            )?;
                         } else {
                             apply_note_snapshot(tx, snapshot)?;
                         }
@@ -586,6 +647,7 @@ impl InboundStore for LocalStore {
                             ObjectType::Note => {
                                 if note_is_dirty(tx, object_pid)? {
                                     outcome = InboundMerge::SkippedDirty;
+                                    record_inbound_skipped(tx, object_pid, 0, None, &apply.event.created_at)?;
                                 } else if let Some(mut note) = note_get(tx, object_pid)? {
                                     note.is_deleted = true;
                                     note.deleted_at = Some(apply.event.created_at.clone());

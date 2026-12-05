@@ -28,7 +28,7 @@ export interface SyncConflictEvent {
   note_pid: string;
 }
 
-export type ConflictState = 'open' | 'kept_copy' | 'discarded' | 'copied';
+export type ConflictState = 'open' | 'inbound_skipped' | 'kept_copy' | 'discarded' | 'copied';
 export type ConflictResolution = 'keep_copy' | 'discard_local' | 'copy_local';
 
 export interface Conflict {

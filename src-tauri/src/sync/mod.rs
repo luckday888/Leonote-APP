@@ -61,7 +61,7 @@ pub struct SyncReport {
     pub bootstrap: Option<BootstrapReport>,
     pub initial_pull: PullReport,
     pub outbound: OutboundReport,
-    /// 出站有失败时为 None，避免立即绕过刚计算出的网络/429 退避。
+    /// 本轮无条件执行一次收尾拉取；拉取自身失败时为 None，不影响已积累的 outbound 报告与退避状态。
     pub final_pull: Option<PullReport>,
 }
 
@@ -129,7 +129,7 @@ where
         self.gate.lock().await
     }
 
-    /// 执行一轮：必要时 bootstrap → pull → FIFO 出站 → 成功后再次 pull。
+    /// 执行一轮：必要时 bootstrap（含 watermark）→ FIFO 出站 → pull → 无条件再次 pull。
     pub async fn sync_once(&self) -> Result<SyncReport, SyncError> {
         let _guard = self.gate.lock().await;
         let result = self.sync_locked().await;
@@ -188,20 +188,21 @@ where
                 snapshot: InboundSnapshot::Notification,
             })?;
         }
-        let initial_pull =
-            inbound::pull(&self.client, &self.store, &self.config.inbound).await?;
-
+        // 本地优先：先推送积压的出站变更，再拉取远端；bootstrap 与 watermark 必须留在最前。
         self.set_state(SyncState::Pushing).await;
         let executor = RestExecutor::new(&self.client);
         let outbound =
             outbound::drain_outbound(&self.store, &executor, &self.config.outbound).await?;
 
-        let final_pull = if outbound.failed_op.is_none() {
-            self.set_state(SyncState::Pulling).await;
-            Some(inbound::pull(&self.client, &self.store, &self.config.inbound).await?)
-        } else {
-            None
-        };
+        self.set_state(SyncState::Pulling).await;
+        let initial_pull =
+            inbound::pull(&self.client, &self.store, &self.config.inbound).await?;
+
+        // 无条件收尾拉取：outbound 失败仅体现为退避，不应让本地数据停留在旧水位。
+        // 本次 pull 自身失败只记为 None，不丢弃已积累的 outbound 报告与 retry_after。
+        let final_pull = inbound::pull(&self.client, &self.store, &self.config.inbound)
+            .await
+            .ok();
         Ok(SyncReport {
             bootstrap,
             initial_pull,
