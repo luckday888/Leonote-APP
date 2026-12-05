@@ -40,3 +40,17 @@ export function desktopOpenShare(value: string): Promise<string> {
 export function desktopLaunchArgs(): Promise<string[]> {
   return call('desktop_launch_args');
 }
+
+export function desktopSaveFile(input: {
+  title?: string;
+  fileName: string;
+  filter?: string;
+}): Promise<string | null> {
+  return call('desktop_save_file', {
+    req: {
+      title: input.title ?? null,
+      file_name: input.fileName,
+      filter: input.filter ?? null,
+    },
+  });
+}

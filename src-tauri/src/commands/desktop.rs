@@ -43,6 +43,67 @@ pub struct SaveLocation {
     pub suggestions: Vec<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SaveDialogRequest {
+    pub title: Option<String>,
+    pub file_name: String,
+    pub filter: Option<String>,
+}
+
+/// 打开居中的 GTK 系统保存对话框；返回用户确认的绝对路径。
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub fn desktop_save_file(
+    app: AppHandle,
+    req: SaveDialogRequest,
+) -> Result<Option<String>, SerializableError> {
+    use gtk::prelude::*;
+
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| SerializableError::new("WINDOW", "主窗口不存在"))?
+        .gtk_window()
+        .map_err(|error| SerializableError::new("WINDOW", format!("无法获取主窗口：{error}")))?;
+
+    let dialog = gtk::FileChooserDialog::with_buttons(
+        Some(req.title.as_deref().unwrap_or("保存文件")),
+        Some(&window),
+        gtk::FileChooserAction::Save,
+        &[
+            ("取消", gtk::ResponseType::Cancel),
+            ("保存", gtk::ResponseType::Accept),
+        ],
+    );
+    dialog.set_transient_for(Some(&window));
+    dialog.set_modal(true);
+    dialog.set_position(gtk::WindowPosition::Center);
+    dialog.set_current_name(&req.file_name);
+
+    if let Some(extension) = req
+        .file_name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_lowercase())
+    {
+        let filter = gtk::FileFilter::new();
+        let filter_name = req.filter.clone().unwrap_or_else(|| extension.to_uppercase());
+        filter.set_name(Some(&filter_name));
+        filter.add_pattern(&format!("*.{extension}"));
+        dialog.add_filter(filter.clone());
+        dialog.set_filter(&filter);
+    }
+
+    let accepted = dialog.run() == gtk::ResponseType::Accept;
+    let destination = if accepted {
+        dialog
+            .filename()
+            .map(|path| path.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    unsafe { dialog.destroy() };
+    Ok(destination)
+}
+
 /// 返回默认保存目录；Tauri 原生保存对话框在 Linux 上会阻塞应用事件循环，
 /// 桌面端改用应用内对话框，因此由 Rust 提供目录信息。
 #[tauri::command]

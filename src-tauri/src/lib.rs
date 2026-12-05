@@ -86,6 +86,8 @@ pub fn run() {
             commands::desktop::desktop_set_global_shortcut_enabled,
             commands::desktop::desktop_check_updates,
             commands::desktop::desktop_save_location,
+            #[cfg(target_os = "linux")]
+            commands::desktop::desktop_save_file,
             commands::desktop::desktop_open_share,
             commands::desktop::desktop_launch_args,
             commands::account::account_profile,
