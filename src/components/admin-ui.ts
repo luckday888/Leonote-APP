@@ -74,44 +74,162 @@ export function adminTableMessage(tbody: HTMLElement, columns: number, message: 
 }
 
 /** 仅依赖服务端不透明游标的前后端分页控件 */
+/** 三个后台页统一的分页档位；与服务端单页上限一致。 */
+const ADMIN_PAGE_SIZES = [10, 20, 50, 100];
+
+/**
+ * 统一页码控件（UI/UX Pro Max：Form Labels + 稳定布局 + 焦点可见）。
+ * 显示为「当前页/总页数」，如 1/2；只有当前页数字可直接编辑，回车提交、Esc 取消。
+ * 外观为圆角矩形，与上一页/下一页同高。
+ */
+function createPageInput(options: {
+  ariaLabel: string;
+  getValue: () => string;
+  getTotal: () => string;
+  getMax: () => number;
+  onSubmit: (value: number) => void;
+}): { box: HTMLElement; input: HTMLInputElement; totalLabel: HTMLElement } {
+  const input = el('input', {
+    type: 'text',
+    class: 'admin-pager-edit',
+    inputmode: 'numeric',
+    maxlength: '4',
+    'aria-label': options.ariaLabel,
+    title: '直接编辑当前页，回车跳转',
+  });
+  // 用 label 包裹 input 形成隐式关联：键盘/读屏用户明确知道这是页码输入
+  const label = el('label', { class: 'admin-pager-label', title: options.ariaLabel });
+  label.appendChild(input);
+  const totalLabel = el('span', { class: 'admin-pager-total-pages' }, options.getTotal());
+  const box = el('span', {
+    class: 'admin-pager-page',
+    tabindex: '0',
+    role: 'group',
+    'aria-label': options.ariaLabel,
+  });
+  box.append(label, el('span', { class: 'admin-pager-sep' }, '/'), totalLabel);
+
+  const commit = (): void => {
+    const parsed = Number(input.value);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      input.value = options.getValue();
+      return;
+    }
+    // 超出总页数时钳制到最后一页，并把输入框回填为实际跳转的页码
+    const value = Math.min(parsed, options.getMax());
+    input.value = String(value);
+    options.onSubmit(value);
+    input.blur();
+  };
+  const beginEdit = (): void => {
+    input.value = options.getValue();
+    input.focus();
+    input.select();
+  };
+  box.addEventListener('click', beginEdit);
+  box.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === 'F2') {
+      event.preventDefault();
+      beginEdit();
+    }
+  });
+  input.addEventListener('click', (event) => event.stopPropagation());
+  input.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commit();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      input.value = options.getValue();
+      input.blur();
+    }
+  });
+  input.addEventListener('input', () => {
+    input.value = input.value.replace(/\D/g, '');
+  });
+  return { box, input, totalLabel };
+}
+
 export class AdminCursorPager {
   readonly element: HTMLElement;
-  private readonly firstButton: HTMLButtonElement;
   private readonly previousButton: HTMLButtonElement;
   private readonly nextButton: HTMLButtonElement;
-  private readonly label: HTMLElement;
+  private readonly pageBox: HTMLElement;
+  private readonly editInput: HTMLInputElement;
+  private readonly totalLabel: HTMLElement;
+  private readonly sizeSelect: HTMLSelectElement;
+  readonly pageSize: number;
+  private currentPage = 0;
+  private hasMore = false;
 
-  constructor(onPage: (page: number) => void) {
+  constructor(
+    onPage: (page: number) => void,
+    onPageSize?: (size: number) => void,
+    sizeKey = 'admin.cursor.page-size',
+  ) {
     this.element = el('nav', { class: 'admin-pager', 'aria-label': '分页' });
-    this.firstButton = el('button', { type: 'button' }, '首页');
     this.previousButton = el('button', { type: 'button' }, '上一页');
-    this.nextButton = el('button', { type: 'button', class: 'primary' }, '下一页');
-    this.label = el('span', { class: 'muted' }, '第 1 页');
-    this.element.append(this.firstButton, this.previousButton, this.label, this.nextButton);
+    this.nextButton = el('button', { type: 'button' }, '下一页');
+    const pageInput = createPageInput({
+      ariaLabel: '输入页码后按回车跳转',
+      getValue: () => String(this.currentPage + 1),
+      // 游标分页无服务端总页数：hasMore 时至少还有一页，显示下界
+      getTotal: () => String(this.currentPage + 1 + (this.hasMore ? 1 : 0)),
+      getMax: () => this.currentPage + 1 + (this.hasMore ? 1 : 0),
+      onSubmit: (value) => onPage(value - 1),
+    });
+    this.pageBox = pageInput.box;
+    this.editInput = pageInput.input;
+    this.totalLabel = pageInput.totalLabel;
+    this.sizeSelect = el('select', { class: 'admin-pager-size', 'aria-label': '每页显示条数' });
+    for (const size of ADMIN_PAGE_SIZES) {
+      this.sizeSelect.appendChild(el('option', { value: String(size) }, `${size} 条/页`));
+    }
+    let saved = 20;
+    try {
+      const value = Number(localStorage.getItem(sizeKey));
+      if (ADMIN_PAGE_SIZES.includes(value)) saved = value;
+    } catch {
+      // localStorage 不可用时用默认值
+    }
+    this.pageSize = saved;
+    this.sizeSelect.value = String(saved);
+    this.sizeSelect.addEventListener('change', () => {
+      const size = Number(this.sizeSelect.value);
+      try {
+        localStorage.setItem(sizeKey, String(size));
+      } catch {
+        // 忽略存储失败
+      }
+      onPageSize?.(size);
+    });
+    // 三页统一：上一页 → 页码 → 下一页 → 每页条数（无首页按钮）
+    this.element.append(
+      this.previousButton,
+      this.pageBox,
+      this.nextButton,
+      this.sizeSelect,
+    );
 
-    let currentPage = 0;
-    let hasMore = false;
-    this.firstButton.addEventListener('click', () => onPage(0));
-    this.previousButton.addEventListener('click', () => onPage(Math.max(0, currentPage - 1)));
+    this.previousButton.addEventListener('click', () => onPage(Math.max(0, this.currentPage - 1)));
     this.nextButton.addEventListener('click', () => {
-      if (hasMore) onPage(currentPage + 1);
+      if (this.hasMore) onPage(this.currentPage + 1);
     });
     this.update = (page, next, loading = false): void => {
-      currentPage = page;
-      hasMore = next;
-      this.label.textContent = `第 ${page + 1} 页`;
-      this.firstButton.disabled = loading || page === 0;
+      this.currentPage = page;
+      this.hasMore = next;
+      this.editInput.value = String(page + 1);
+      this.totalLabel.textContent = String(page + 1 + (next ? 1 : 0));
       this.previousButton.disabled = loading || page === 0;
+      // 始终保留"下一页"，禁用即可，避免控件在末页消失造成布局跳动
       this.nextButton.disabled = loading || !next;
-      this.nextButton.hidden = !next && page === 0;
+      this.nextButton.hidden = false;
     };
   }
 
   readonly update: (page: number, hasMore: boolean, loading?: boolean) => void;
 }
-
-/** 日志页每页条数的可选档位；与服务端单页上限 200 及后端 Web 下拉一致。 */
-const LOG_PAGE_SIZES = [20, 50, 100, 200];
 
 /**
  * 页码分页控件：总条数 + 上一页 + 页码胶囊（可点击跳页）+ 下一页 + 每页条数。
@@ -121,105 +239,64 @@ const LOG_PAGE_SIZES = [20, 50, 100, 200];
  */
 export class AdminPagePager {
   readonly element: HTMLElement;
-  private readonly totalLabel: HTMLElement;
+  private readonly totalCountLabel: HTMLElement;
   private readonly previousButton: HTMLButtonElement;
   private readonly nextButton: HTMLButtonElement;
   private readonly pageBox: HTMLElement;
-  private readonly currentLabel: HTMLElement;
-  private readonly countLabel: HTMLElement;
   private readonly editInput: HTMLInputElement;
+  private readonly totalPagesLabel: HTMLElement;
   private readonly sizeSelect: HTMLSelectElement;
 
   private page = 1;
-  private pageSize = 50;
+  private pageSize = 20;
   private total = 0;
   private totalPages = 1;
-  private editing = false;
   private readonly onPage: (page: number, pageSize: number) => void;
 
   /** sizeKey 为每页条数的本地存储键，两个页签各自记忆。 */
   constructor(onPage: (page: number, pageSize: number) => void, sizeKey: string) {
     this.onPage = onPage;
-    this.element = el('nav', { class: 'admin-pager admin-page-pager', 'aria-label': '分页' });
-    this.totalLabel = el('span', { class: 'admin-pager-total' }, '共 0 条');
-    this.previousButton = el('button', { type: 'button', class: 'admin-page-nav' }, '上一页');
-    this.nextButton = el('button', { type: 'button', class: 'admin-page-nav' }, '下一页');
-    this.currentLabel = el('span', { class: 'admin-pager-current' }, '1');
-    this.countLabel = el('span', { class: 'admin-pager-count' }, '1');
-    this.editInput = el('input', {
-      type: 'text',
-      class: 'admin-pager-edit',
-      inputmode: 'numeric',
-      maxlength: '6',
-      'aria-label': '输入页码',
+    this.element = el('nav', { class: 'admin-pager', 'aria-label': '分页' });
+    this.totalCountLabel = el('span', { class: 'admin-pager-total' }, '共 0 条');
+    this.previousButton = el('button', { type: 'button' }, '上一页');
+    this.nextButton = el('button', { type: 'button' }, '下一页');
+    const pageInput = createPageInput({
+      ariaLabel: '输入页码后按回车跳转',
+      getValue: () => String(this.page),
+      getTotal: () => String(this.totalPages),
+      getMax: () => this.totalPages,
+      onSubmit: (value) => {
+        if (value === this.page) return;
+        this.page = value;
+        this.render();
+        this.onPage(this.page, this.pageSize);
+      },
     });
-    this.pageBox = el('span', {
-      class: 'admin-pager-page',
-      tabindex: '0',
-      role: 'button',
-      'aria-label': '当前页，点击可输入页码跳转',
-    });
-    this.pageBox.append(this.currentLabel, el('span', { class: 'admin-pager-sep' }, '/'), this.countLabel, this.editInput);
+    this.pageBox = pageInput.box;
+    this.editInput = pageInput.input;
+    this.totalPagesLabel = pageInput.totalLabel;
     this.sizeSelect = el('select', { class: 'admin-pager-size', 'aria-label': '每页显示条数' });
-    for (const size of LOG_PAGE_SIZES) {
+    for (const size of ADMIN_PAGE_SIZES) {
       this.sizeSelect.appendChild(el('option', { value: String(size) }, `${size} 条/页`));
     }
 
-    const actions = el('span', { class: 'admin-pager-actions' });
-    actions.append(this.previousButton, this.pageBox, this.nextButton, this.sizeSelect);
-    this.element.append(this.totalLabel, actions);
+    // 三页统一：总数 → 上一页 → 页码 → 下一页 → 每页条数（无首页按钮）
+    this.element.append(
+      this.totalCountLabel,
+      this.previousButton,
+      this.pageBox,
+      this.nextButton,
+      this.sizeSelect,
+    );
 
     this.pageSize = this.readStoredSize(sizeKey);
     this.sizeSelect.value = String(this.pageSize);
     this.render();
 
-    this.currentLabel.addEventListener('click', (event) => {
-      event.stopPropagation();
-      this.enterEdit();
-    });
-    this.pageBox.addEventListener('keydown', (event) => {
-      if (this.editing) return;
-      if (event.key === 'Enter' || event.key === 'F2') {
-        event.preventDefault();
-        this.enterEdit();
-      }
-    });
-    this.editInput.addEventListener('keydown', (event) => {
-      // 阻止冒泡：回车提交后事件继续冒到胶囊会重新进入编辑态。
-      event.stopPropagation();
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        this.submitEdit();
-        return;
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        this.exitEdit();
-        this.pageBox.focus();
-        return;
-      }
-      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-        event.preventDefault();
-        const current = Number(this.editInput.value) || this.page;
-        const next = event.key === 'ArrowUp' ? current + 1 : current - 1;
-        this.editInput.value = String(Math.min(Math.max(next, 1), this.totalPages));
-        this.editInput.classList.remove('is-invalid');
-      }
-    });
-    this.editInput.addEventListener('blur', () => {
-      if (!this.editing) return;
-      if (!this.submitEdit()) this.editInput.focus();
-    });
-    this.editInput.addEventListener('input', () => {
-      this.editInput.value = this.editInput.value.replace(/\D/g, '');
-      this.editInput.classList.remove('is-invalid');
-    });
-
     this.sizeSelect.addEventListener('change', () => {
-      this.pageSize = Number(this.sizeSelect.value) || 50;
+      this.pageSize = Number(this.sizeSelect.value) || 20;
       this.storeSize(sizeKey, this.pageSize);
       this.page = 1;
-      this.exitEdit();
       this.render();
       this.onPage(this.page, this.pageSize);
     });
@@ -253,7 +330,6 @@ export class AdminPagePager {
   /** 回到第 1 页；筛选条件变化后调用。 */
   reset(): void {
     this.page = 1;
-    this.exitEdit();
     this.render();
   }
 
@@ -271,59 +347,22 @@ export class AdminPagePager {
     this.totalPages = Math.max(1, Math.ceil(this.total / this.pageSize));
     if (this.page > this.totalPages) this.page = this.totalPages;
     if (this.page < 1) this.page = 1;
-    this.currentLabel.textContent = String(this.page);
-    this.countLabel.textContent = String(this.totalPages);
-    this.totalLabel.textContent = `共 ${this.total} 条`;
+    this.editInput.value = String(this.page);
+    this.totalPagesLabel.textContent = String(this.totalPages);
+    this.totalCountLabel.textContent = `共 ${this.total} 条`;
     this.pageBox.classList.toggle('is-single', this.totalPages <= 1);
     this.previousButton.disabled = this.page <= 1;
     this.nextButton.disabled = this.page >= this.totalPages;
   }
 
-  private enterEdit(): void {
-    if (this.editing) return;
-    this.editing = true;
-    this.pageBox.classList.add('is-editing');
-    this.editInput.value = String(this.page);
-    this.editInput.classList.remove('is-invalid');
-    this.editInput.focus();
-    this.editInput.select();
-  }
-
-  private exitEdit(): void {
-    if (!this.editing) return;
-    this.editing = false;
-    this.pageBox.classList.remove('is-editing');
-    this.editInput.classList.remove('is-invalid');
-  }
-
-  /** 提交页号：合法则跳转，非法则标红并停留在编辑态。 */
-  private submitEdit(): boolean {
-    const raw = this.editInput.value.trim();
-    const value = Number(raw);
-    if (!raw || !Number.isInteger(value) || value < 1 || value > this.totalPages) {
-      this.editInput.classList.add('is-invalid');
-      return false;
-    }
-    this.editInput.classList.remove('is-invalid');
-    this.exitEdit();
-    if (value === this.page) {
-      this.render();
-      return true;
-    }
-    this.page = value;
-    this.render();
-    this.onPage(this.page, this.pageSize);
-    return true;
-  }
-
   private readStoredSize(sizeKey: string): number {
     try {
       const saved = Number(storageGet(sizeKey));
-      if (LOG_PAGE_SIZES.includes(saved)) return saved;
+      if (ADMIN_PAGE_SIZES.includes(saved)) return saved;
     } catch {
       // localStorage 不可用时用默认值
     }
-    return 50;
+    return 20;
   }
 
   private storeSize(sizeKey: string, size: number): void {
@@ -348,8 +387,8 @@ export function createAdminStyles(): HTMLStyleElement {
 .admin-tabs{display:flex;flex-direction:column;gap:5px;padding:18px 12px;border-right:1px solid var(--border);background:var(--bg-surface);overflow:auto}
 .admin-tab{border:0;border-radius:8px;background:transparent;padding:10px 14px;white-space:nowrap;text-align:left;color:var(--text-subtle)}
 .admin-tab:hover{background:var(--bg-subtle);color:var(--text)}.admin-tab.is-active{background:var(--c-primary-weak);color:var(--c-primary);font-weight:500}
-.admin-shell>div:last-child{width:100%;max-width:1280px;min-width:0;padding:28px 32px 60px}
-.admin-panel{width:100%;min-width:0}.admin-toolbar{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.admin-shell>div:last-child{width:100%;max-width:1280px;min-width:0;padding:28px 32px 60px;box-sizing:border-box}
+.admin-panel{width:100%;min-width:0;padding-bottom:24px}.admin-toolbar{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 /* 工具栏控件统一高度：原生 input/select/date 控件各有内建高度（39/47/37px），需显式归一 */
 .admin-toolbar input,.admin-toolbar select,.admin-toolbar button{height:var(--control-h);min-height:var(--control-h);box-sizing:border-box}
 .admin-toolbar input,.admin-toolbar select{padding:0 10px}
@@ -368,14 +407,24 @@ export function createAdminStyles(): HTMLStyleElement {
 .admin-status,.admin-role{display:inline-block;padding:2px 8px;border-radius:999px;background:var(--bg-subtle);white-space:nowrap}
 .admin-status.is-active{color:var(--c-success)}.admin-status.is-inactive,.admin-danger-text{color:var(--c-danger)}
 .admin-role.is-admin{color:var(--c-primary)}.admin-usage{white-space:nowrap}.admin-over{color:var(--c-danger)}
-.admin-empty{text-align:center!important;color:var(--text-muted);padding:32px!important}.admin-pager{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:14px}
-.admin-page-pager{justify-content:space-between}.admin-pager-total{color:var(--text-muted);font-size:13px}.admin-pager-actions{display:flex;align-items:center;gap:8px}
-.admin-page-nav{font-size:13px}.admin-pager-page{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border:1px solid var(--border-strong);border-radius:999px;font-size:13px;cursor:pointer}
-.admin-pager-page.is-single{cursor:default}.admin-pager-sep{color:var(--text-muted)}
-.admin-pager-edit{width:48px;border:0;outline:none;text-align:center;font-size:13px;background:transparent;color:inherit}
-.admin-pager-page.is-editing{border-color:var(--c-primary)}
-.admin-pager-edit.is-invalid{color:var(--c-danger)}
-.admin-pager-size{width:auto;min-width:96px;font-size:13px}
+.admin-empty{text-align:center!important;color:var(--text-muted);padding:32px!important}
+/* 三个后台页分页统一：上一页 → 页码 → 下一页 → 每页条数（无首页按钮） */
+.admin-pager{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;margin-bottom:24px;padding-bottom:8px}
+/* 所有控件严格同高 32px、同一圆角，避免高度参差；上下页同色，无强调色 */
+.admin-pager button,.admin-pager .admin-pager-page,.admin-pager .admin-pager-size{height:32px;min-height:32px;line-height:30px;box-sizing:border-box;border:1px solid var(--border-strong);border-radius:var(--radius-sm,8px);background:var(--bg-surface);color:var(--text);font-size:13px;display:inline-flex;align-items:center;justify-content:center}
+.admin-pager button{padding:0 12px}
+.admin-pager button:disabled{opacity:.5;cursor:not-allowed}
+.admin-pager-total{color:var(--text-muted);font-size:13px;margin-right:auto}
+/* 保留原生 appearance 才能弹出下拉；固定 height 与按钮对齐 */
+.admin-pager .admin-pager-size{appearance:auto;-webkit-appearance:menulist;padding:0 8px;line-height:normal}
+/* 页码控件「当前页/总页数」：只有当前页数字可编辑；宽度按 4 位数预留，多位数不截断 */
+.admin-pager-page{min-width:82px;padding:0 10px;cursor:pointer;gap:3px}
+.admin-pager-page.is-single{cursor:default}
+.admin-pager-label{display:flex;align-items:center;justify-content:center;height:100%}
+.admin-pager-label:focus-within{outline:2px solid var(--focus-ring,var(--c-primary));outline-offset:1px;border-radius:var(--radius-sm,8px)}
+.admin-pager-sep{color:var(--text-muted)}
+.admin-pager-total-pages{color:var(--text-muted);text-align:center;min-width:2.6em}
+.admin-pager-edit{width:2.6em;border:0;outline:none;text-align:right;font-size:13px;background:transparent;color:inherit;padding:0}
 .admin-card{padding:20px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg-surface);min-width:0}
 .admin-card-head{display:flex;align-items:center;gap:10px;margin-bottom:16px}.admin-card-head h2,.admin-card-head h3{margin:0;font-size:17px;flex:1}
 .admin-card-head-text{flex:1;min-width:0}

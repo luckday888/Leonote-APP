@@ -86,7 +86,15 @@ export function renderAdminUsers(root: HTMLElement, options: AdminUsersOptions):
   const tbody = el('tbody');
   table.append(head, tbody);
   tableWrap.appendChild(table);
-  const pager = new AdminCursorPager((page) => void loadPage(page));
+  const pager = new AdminCursorPager(
+    (page) => void loadPage(page),
+    () => {
+      cursorStack = [''];
+      currentPage = 0;
+      void loadPage(0);
+    },
+    'admin.users.page-size',
+  );
   panel.append(toolbar, tableWrap, pager.element);
   root.appendChild(panel);
 
@@ -125,7 +133,7 @@ export function renderAdminUsers(root: HTMLElement, options: AdminUsersOptions):
         status: status.value as AdminUserStatus,
         role: role.value as AdminUserRole,
         cursor: cursorStack[page] ?? '',
-        limit: 20,
+        limit: pager.pageSize,
       });
       if (disposed || requestSequence !== sequence) return;
       currentPage = page;

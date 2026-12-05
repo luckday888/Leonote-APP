@@ -59,7 +59,15 @@ export function renderAdminTags(root: HTMLElement): () => void {
   const tbody = el('tbody');
   table.append(head, tbody);
   tableWrap.appendChild(table);
-  const pager = new AdminCursorPager((page) => void loadPage(page));
+  const pager = new AdminCursorPager(
+    (page) => void loadPage(page),
+    () => {
+      cursorStack = [''];
+      currentPage = 0;
+      void loadPage(0);
+    },
+    'admin.tags.page-size',
+  );
   panel.append(toolbar, selectionBar, tableWrap, pager.element);
   root.appendChild(panel);
 
@@ -99,7 +107,7 @@ export function renderAdminTags(root: HTMLElement): () => void {
         search: search.value.trim(),
         user_pid: userPid.value.trim(),
         cursor: cursorStack[page] ?? '',
-        limit: 20,
+        limit: pager.pageSize,
       });
       if (disposed || requestSequence !== sequence) return;
       currentPage = page;
