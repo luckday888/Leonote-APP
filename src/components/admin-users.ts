@@ -90,6 +90,7 @@ export function renderAdminUsers(root: HTMLElement, options: AdminUsersOptions):
     let close: () => void;
     close = openModal({
       ...modalOptions,
+      size: 'admin',
       onClose: () => {
         dialogClosers.delete(close);
         modalOptions.onClose?.();

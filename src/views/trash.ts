@@ -574,6 +574,7 @@ export function renderTrash(root: HTMLElement, options: TrashViewOptions = {}): 
       message: `选中的 ${items.length} 项内容将被永久删除，无法恢复。`,
       confirmText: '彻底删除',
       danger: true,
+      requireAck: true,
       onConfirm: () => {
         void (async () => {
           const okItems: TrashItem[] = [];
@@ -603,6 +604,7 @@ export function renderTrash(root: HTMLElement, options: TrashViewOptions = {}): 
       message: `“${item.title || '无标题'}”将被永久删除，无法恢复。`,
       confirmText: '彻底删除',
       danger: true,
+      requireAck: true,
       onConfirm: () => {
         void (async () => {
           try {
@@ -623,6 +625,7 @@ export function renderTrash(root: HTMLElement, options: TrashViewOptions = {}): 
       message: '回收站内可删除的对象将被永久清除，此操作无法撤销。非空笔记本可能按服务端规则跳过。',
       confirmText: '清空回收站',
       danger: true,
+      requireAck: true,
       onConfirm: () => {
         void (async () => {
           try {

@@ -17,20 +17,25 @@ export interface ConflictDialogOptions {
 /** 打开冲突对话框，所有正文均使用 textarea 展示，不注入 HTML */
 export function openConflictDialog(options: ConflictDialogOptions): () => void {
   const content = el('div', { class: 'conflict-dialog' });
-  const hint = el('p', { class: 'confirm-message' }, '服务器版本与本地草稿均已保留，请选择处理方式。');
-  const columns = el('div', { class: 'conflict-columns' });
-  columns.append(
-    conflictColumn('我的版本', options.localTitle, options.localContent),
-    conflictColumn('服务器版本', options.serverTitle, options.serverContent),
+  const intro = el(
+    'p',
+    { class: 'conflict-intro' },
+    '服务器上已有其他设备保存的新版本，您的本地修改尚未保存。请选择处理方式，系统不会静默覆盖任何一方。',
   );
-  const actions = el('div', { class: 'modal-actions conflict-actions' });
+  const grid = el('div', { class: 'conflict-grid' });
+  grid.append(
+    conflictColumn('服务器版本', options.serverTitle, options.serverContent),
+    conflictColumn('我的版本（未保存）', options.localTitle, options.localContent),
+  );
+  content.append(intro, grid);
+
+  const footer = el('div', { class: 'modal-actions' });
   const copyText = el('button', {}, '复制本地内容');
   const saveCopy = el('button', {}, '另存冲突副本');
   const discard = el('button', { class: 'danger-outline' }, '放弃本地修改');
-  actions.append(copyText, saveCopy, discard);
-  content.append(hint, columns, actions);
+  footer.append(copyText, saveCopy, discard);
 
-  const close = openModal({ title: '保存冲突', content, dismissible: false });
+  const close = openModal({ title: '内容冲突', content, footer, size: 'conflict', dismissible: false });
   discard.addEventListener('click', () => {
     options.onDiscard();
     close();
@@ -45,14 +50,14 @@ export function openConflictDialog(options: ConflictDialogOptions): () => void {
 }
 
 function conflictColumn(label: string, title: string, body: string): HTMLElement {
-  const column = el('section', { class: 'conflict-column' });
-  const heading = el('h3', {}, `${label}：${title || '无标题'}`);
+  const pane = el('section', { class: 'conflict-version' });
+  const heading = el('h4', { class: 'conflict-pane-head' }, `${label}：${title || '无标题'}`);
   const textarea = el('textarea', {
     class: 'conflict-content',
     readonly: 'true',
     'aria-label': label,
   });
   textarea.value = body;
-  column.append(heading, textarea);
-  return column;
+  pane.append(heading, textarea);
+  return pane;
 }

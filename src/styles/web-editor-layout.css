@@ -121,7 +121,7 @@
   margin: 0;
   gap: 6px;
   flex-wrap: nowrap;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .pane-editor .save-status {

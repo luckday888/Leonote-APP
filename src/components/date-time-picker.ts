@@ -118,10 +118,15 @@ export function createDateTimePicker(options: DateTimePickerOptions): DateTimePi
   );
 
   const actions = el('div', { class: 'date-time-picker-actions' });
+  const actionsLeft = el('div', { class: 'date-time-picker-actions-left' });
+  const actionsRight = el('div', { class: 'date-time-picker-actions-right' });
   const clearButton = el('button', { type: 'button', class: 'button button-ghost button-small' }, '清除');
+  const todayButton = el('button', { type: 'button', class: 'button button-ghost button-small' }, '今天');
   const cancelButton = el('button', { type: 'button', class: 'button button-secondary button-small' }, '取消');
   const confirmButton = el('button', { type: 'button', class: 'button button-primary button-small' }, '确定');
-  actions.append(clearButton, cancelButton, confirmButton);
+  actionsLeft.append(clearButton, todayButton);
+  actionsRight.append(cancelButton, confirmButton);
+  actions.append(actionsLeft, actionsRight);
 
   overlay.append(monthNav, weekdayRow, grid, timeRow, actions);
   document.body.appendChild(overlay);
@@ -152,6 +157,9 @@ export function createDateTimePicker(options: DateTimePickerOptions): DateTimePi
   }
 
   function selectedStamp(): { year: number; month: number; day: number } | null {
+    if (draft) {
+      return { year: draft.year, month: draft.month, day: draft.day };
+    }
     if (!current) return null;
     const date = new Date(current);
     if (Number.isNaN(date.getTime())) return null;
@@ -278,6 +286,25 @@ export function createDateTimePicker(options: DateTimePickerOptions): DateTimePi
   clearButton.addEventListener('click', () => {
     commit('');
     closeOverlay();
+  });
+  todayButton.addEventListener('click', () => {
+    const now = new Date();
+    const hour = Number(hourInput.value);
+    const minute = Number(minuteInput.value);
+    const keepHour = Number.isFinite(hour) ? Math.min(23, Math.max(0, hour)) : 9;
+    const keepMinute = Number.isFinite(minute) ? Math.min(59, Math.max(0, minute)) : 0;
+    draft = {
+      year: now.getFullYear(),
+      month: now.getMonth(),
+      day: now.getDate(),
+      hour: keepHour,
+      minute: keepMinute,
+    };
+    viewYear = draft.year;
+    viewMonth = draft.month;
+    hourInput.value = String(keepHour).padStart(2, '0');
+    minuteInput.value = String(keepMinute).padStart(2, '0');
+    renderGrid();
   });
   cancelButton.addEventListener('click', () => {
     closeOverlay();

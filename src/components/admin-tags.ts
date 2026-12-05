@@ -78,6 +78,7 @@ export function renderAdminTags(root: HTMLElement): () => void {
     let close: () => void;
     close = openModal({
       ...options,
+      size: 'admin',
       onClose: () => {
         dialogClosers.delete(close);
         options.onClose?.();
