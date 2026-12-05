@@ -1,5 +1,5 @@
 // 应用外壳：一级模块栏 + 顶栏 + 可选二级导航
-// 一级模块为 笔记 / 导图 / Todo / 分享 / 管理（管理员可见）/ 回收站，底部为 偏好 / 账号
+// 一级模块为 笔记 / 导图 / Todo / 分享 / 回收站，底部为 管理（管理员可见）/ 偏好 / 账号
 
 import { el } from '../core/dom';
 import { icon } from './icons';
@@ -30,15 +30,22 @@ const NAV_FORCE_COLLAPSE_W = 1080;
 /** 左栏折叠状态的本地存储键 */
 const NAV_COLLAPSED_KEY = 'leonote.pane.nav-collapsed';
 
-/** 一级模块顺序：笔记 / 导图 / Todo / 分享 / 管理 / 回收站 */
+/** 一级模块顺序：笔记 / 导图 / Todo / 分享 / 回收站 */
 export const PRIMARY_MODULES: ModuleEntry[] = [
   { id: 'notes', label: '笔记', path: '/', icon: 'notes' },
   { id: 'mindmaps', label: '导图', path: '/mindmaps', icon: 'mindmap' },
   { id: 'todos', label: 'Todo', path: '/todos', icon: 'todo' },
   { id: 'shared', label: '分享', path: '/shared', icon: 'share' },
-  { id: 'admin', label: '管理', path: '/admin/users', icon: 'shield' },
   { id: 'trash', label: '回收站', path: '/trash', icon: 'trash' },
 ];
+
+/** 底部管理入口（管理员可见） */
+const ADMIN_MODULE: ModuleEntry = {
+  id: 'admin',
+  label: '管理',
+  path: '/admin/users',
+  icon: 'shield',
+};
 
 /** 底部个人设置入口 */
 const PREFERENCE_MODULE: ModuleEntry = {
@@ -87,7 +94,7 @@ export interface AppShellOptions {
   onLogout?(): void;
   /** 用户菜单额外项，追加在偏好/账号之前 */
   userMenuItems?: MenuItem[];
-  /** 模块栏附加入口，追加在「管理」之后 */
+  /** 模块栏附加入口，追加在主导航之后 */
   railExtraItems?: HTMLElement[];
 }
 
@@ -120,7 +127,6 @@ function buildRail(options: AppShellOptions, navToggle: NavToggle): HTMLElement 
 
   const nav = el('nav', { class: 'rail-nav' });
   for (const module of PRIMARY_MODULES) {
-    if (module.id === 'admin' && !isAdmin) continue;
     nav.appendChild(buildRailLink(module, active, options));
   }
   for (const extra of options.railExtraItems ?? []) {
@@ -128,7 +134,8 @@ function buildRail(options: AppShellOptions, navToggle: NavToggle): HTMLElement 
   }
   rail.appendChild(nav);
 
-  const bottom = el('nav', { class: 'rail-nav rail-nav-bottom', 'aria-label': '个人设置' });
+  const bottom = el('nav', { class: 'rail-nav rail-nav-bottom', 'aria-label': '底部导航' });
+  if (isAdmin) bottom.appendChild(buildRailLink(ADMIN_MODULE, active, options));
   bottom.appendChild(buildRailLink(PREFERENCE_MODULE, active, options));
   bottom.appendChild(buildAccountLink(active, options));
   if (options.nav) bottom.appendChild(buildNavToggleButton(navToggle));
