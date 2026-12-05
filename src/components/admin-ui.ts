@@ -519,8 +519,11 @@ export function createAdminStyles(): HTMLStyleElement {
 /* 分组级错误框：无内容时不占位，避免在 gap 布局里留下空行 */
 .admin-settings-group .error{margin:0;min-height:0}
 .admin-settings-group .error:empty{display:none}
-.admin-dialog-form{display:flex;flex-direction:column;gap:12px}.admin-dialog-form input,.admin-dialog-form select{width:100%}
-.admin-dialog-form .error{margin:0}.admin-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+.admin-dialog-form{display:flex;flex-direction:column;gap:12px}.admin-dialog-form input:not([type=checkbox]),.admin-dialog-form select{width:100%}
+.admin-dialog-form .admin-check{flex-direction:row;align-items:center;width:auto}
+.admin-dialog-form .admin-check input[type=checkbox]{width:auto;flex:0 0 auto}
+.admin-dialog-form .error{margin:0;min-height:0}.admin-dialog-form .error:empty{display:none}
+.admin-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:0}
 .admin-danger-note{padding:10px;border:1px solid var(--c-danger);border-radius:var(--radius-sm);color:var(--c-danger);background:var(--c-danger-weak)}
 .admin-chip-box{display:flex;gap:6px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-surface);min-width:0;max-width:560px;min-height:38px}
 .admin-chip-box input{flex:1;min-width:90px;border:0;box-shadow:none;padding:2px 4px}.admin-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 6px 2px 9px;border-radius:6px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:500}

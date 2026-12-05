@@ -60,7 +60,18 @@ export function renderAdminUsers(root: HTMLElement, options: AdminUsersOptions):
   const queryButton = el('button', { class: 'primary', type: 'submit' }, '查询');
   const resetButton = el('button', { type: 'button' }, '重置');
   const createButton = el('button', { type: 'button' }, '创建用户');
-  toolbar.append(searchLabel, statusLabel, roleLabel, queryButton, resetButton, createButton);
+  // 查询条件靠左、创建用户靠右（与 Web 端用户管理页一致）
+  const createGroup = el('div', { class: 'admin-toolbar-btns' });
+  createGroup.appendChild(createButton);
+  toolbar.append(
+    searchLabel,
+    statusLabel,
+    roleLabel,
+    queryButton,
+    resetButton,
+    el('div', { class: 'admin-toolbar-spacer' }),
+    createGroup,
+  );
 
   const tableWrap = el('div', { class: 'admin-table-wrap' });
   const table = el('table', { class: 'admin-table' });
