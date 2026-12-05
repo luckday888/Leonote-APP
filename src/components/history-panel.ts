@@ -70,7 +70,7 @@ export function openHistoryPanel(options: HistoryPanelOptions): () => void {
 
   if (options.summaries.length === 0) {
     list.appendChild(el('div', { class: 'history-empty' }, '暂无历史版本'));
-    preview.textContent = '保存笔记后会在这里生成历史版本；首次打开会尝试从服务器同步已有历史。';
+    preview.appendChild(el('p', { class: 'history-preview-empty' }, '保存笔记后会在这里生成历史版本；首次打开会尝试从服务器同步已有历史。'));
     return close;
   }
 

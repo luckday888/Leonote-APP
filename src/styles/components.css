@@ -219,7 +219,8 @@ select:focus {
   border-top: 1px solid var(--border);
 }
 
-.modal button:not(.modal-close) {
+/* 历史版本列表项是自渲染多行卡片，不能被统一按钮高度压扁 */
+.modal button:not(.modal-close):not(.history-item) {
   height: 36px;
   padding: 0 14px;
   border-radius: 8px;

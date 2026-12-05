@@ -742,9 +742,11 @@ mark { padding: 0 2px; border-radius: 2px; background: var(--mark); color: var(-
 .history-layout { display: grid; grid-template-columns: 260px minmax(0,1fr); min-height: 420px; max-height: 62vh; margin: -4px -20px -20px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .history-side { min-width: 0; border-right: 1px solid var(--border); background: var(--bg-subtle); overflow-y: auto; }
 .history-list { min-width: 0; }
-.history-item { display: block; width: 100%; padding: 11px 14px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text-primary); text-align: left; }
+.history-item { display: block; width: 100%; height: auto; min-height: 0; padding: 11px 14px; border: 0; border-radius: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text-primary); text-align: left; }
 .history-item:hover { background: var(--bg-hover); }
 .history-item.is-active { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.history-empty { padding: 16px 14px; color: var(--text-muted); font-size: 12.5px; }
+.history-preview-empty { padding: 16px 18px; color: var(--text-muted); font-size: 13px; line-height: 1.7; }
 .history-item-top { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .history-item-title { font-weight: 600; }
 .history-item-note, .history-item-sub { display: block; }
