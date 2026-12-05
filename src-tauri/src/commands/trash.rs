@@ -10,8 +10,20 @@ use crate::state::AppState;
 /// 回收站列表请求
 #[derive(Debug, Deserialize)]
 pub struct TrashListRequest {
+    /// 类型过滤，支持逗号分隔多值（与服务端 /trash 的 type 参数一致）
     #[serde(default)]
     pub kind: Option<String>,
+    #[serde(default)]
+    pub q: Option<String>,
+    #[serde(default = "default_page")]
+    pub page: i64,
+    /// 每页条数，0 表示不分页
+    #[serde(default)]
+    pub page_size: i64,
+}
+
+fn default_page() -> i64 {
+    1
 }
 
 /// 回收站对象请求
@@ -37,11 +49,17 @@ pub async fn trash_list(
     req: TrashListRequest,
 ) -> Result<TrashListResult, SerializableError> {
     if let Some(kind) = req.kind.as_deref() {
-        validate_kind(kind)?;
+        validate_kinds(kind)?;
+    }
+    if req.page < 1 {
+        return Err(SerializableError::new("VALIDATION_FAILED", "页码无效"));
+    }
+    if !(0..=200).contains(&req.page_size) {
+        return Err(SerializableError::new("VALIDATION_FAILED", "每页条数无效"));
     }
     state
         .api
-        .trash_list(req.kind.as_deref())
+        .trash_list(req.kind.as_deref(), req.q.as_deref(), req.page, req.page_size)
         .await
         .map_err(|e| e.to_serializable())
 }
@@ -89,6 +107,13 @@ pub async fn trash_empty(
         .trash_empty()
         .await
         .map_err(|e| e.to_serializable())
+}
+
+fn validate_kinds(kinds: &str) -> Result<(), SerializableError> {
+    for kind in kinds.split(',') {
+        validate_kind(kind)?;
+    }
+    Ok(())
 }
 
 fn validate_kind(kind: &str) -> Result<(), SerializableError> {

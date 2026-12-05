@@ -434,6 +434,11 @@
   border-bottom: 0;
 }
 
+/* 回收站多选高亮 */
+.trash-view .data-list-row.is-multi-selected {
+  background: var(--accent-soft);
+}
+
 .data-list-icon {
   display: grid;
   place-items: center;

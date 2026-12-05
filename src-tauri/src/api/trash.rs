@@ -19,11 +19,13 @@ pub struct TrashItem {
     pub notebook_pid: Option<String>,
 }
 
-/// 回收站列表响应：站点当前保留天数 + 条目
+/// 回收站列表响应：站点当前保留天数 + 筛选后总条数 + 当前页条目
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TrashListResult {
     #[serde(default)]
     pub retention_days: u32,
+    #[serde(default)]
+    pub total: u32,
     pub items: Vec<TrashItem>,
 }
 
@@ -59,12 +61,26 @@ pub struct TrashEmptyResult {
 }
 
 impl ApiClient {
-    /// 获取回收站条目，kind 为空时聚合全部类型
-    pub async fn trash_list(&self, kind: Option<&str>) -> Result<TrashListResult, ClientError> {
-        let params = kind
-            .filter(|value| !value.is_empty() && *value != "all")
-            .map(|value| vec![("type".to_string(), value.to_string())])
-            .unwrap_or_default();
+    /// 获取回收站条目：type 支持逗号分隔多值，q 为标题关键字，
+    /// page 从 1 开始，page_size<=0 表示不分页（服务端返回全部）。
+    pub async fn trash_list(
+        &self,
+        kind: Option<&str>,
+        q: Option<&str>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<TrashListResult, ClientError> {
+        let mut params: Vec<(String, String)> = Vec::new();
+        if let Some(kind) = kind.filter(|value| !value.is_empty() && *value != "all") {
+            params.push(("type".to_string(), kind.to_string()));
+        }
+        if let Some(q) = q.filter(|value| !value.is_empty()) {
+            params.push(("q".to_string(), q.to_string()));
+        }
+        params.push(("page".to_string(), page.to_string()));
+        if page_size > 0 {
+            params.push(("page_size".to_string(), page_size.to_string()));
+        }
         let path = query_path("/trash", &params)?;
         self.get::<TrashListResult>(&path).await
     }

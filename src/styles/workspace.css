@@ -813,7 +813,8 @@
 }
 
 body.left-multi-select .app-secondary-nav .multi-select-checkbox,
-body.list-multi-select .note-list-scroll .multi-select-checkbox {
+body.list-multi-select .note-list-scroll .multi-select-checkbox,
+body.trash-multi-select .trash-view .multi-select-checkbox {
   display: inline-block;
 }
 
