@@ -27,47 +27,8 @@ pub struct TagPidRequest {
 
 #[tauri::command]
 pub async fn tags_list(state: State<'_, AppState>) -> Result<Vec<Tag>, SerializableError> {
-    match state.api.tags_list().await {
-        Ok(remote) => state
-            .sync
-            .store()
-            .with_connection(|conn| {
-                db::with_transaction(conn, |tx| {
-                    let incoming = remote
-                        .iter()
-                        .map(|tag| tag.pid.as_str())
-                        .collect::<std::collections::HashSet<_>>();
-                    for local in db::tags_list(tx)? {
-                        if !local.dirty
-                            && !incoming.contains(local.pid.as_str())
-                            && db::outbound_latest_open_for(tx, "tag_delete", &local.pid)?.is_none()
-                        {
-                            db::tag_delete_in_transaction(tx, &local.pid)?;
-                        }
-                    }
-                    for tag in remote {
-                        if db::tag_get(tx, &tag.pid)?.map(|tag| tag.dirty).unwrap_or(false)
-                            || db::outbound_latest_open_for(tx, "tag_delete", &tag.pid)?.is_some()
-                        {
-                            continue;
-                        }
-                        db::tag_upsert(
-                            tx,
-                            &TagRecord {
-                                pid: tag.pid,
-                                name: tag.name,
-                                dirty: false,
-                            },
-                        )?;
-                    }
-                    Ok(())
-                })
-            })
-            .map_err(|error: ClientError| error.to_serializable())?,
-        Err(ClientError::Network(_)) => {}
-        Err(error) => return Err(error.to_serializable()),
-    }
-
+    // 本地优先：标签列表的唯一数据源是本地 SQLite。
+    // 服务端标签的拉取与对账由同步引擎的 pull/reconcile 负责，不在此处直连远程。
     state
         .sync
         .store()

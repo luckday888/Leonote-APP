@@ -51,43 +51,8 @@ pub struct NotebookCopyRequest {
 
 #[tauri::command]
 pub async fn notebook_tree(state: State<'_, AppState>) -> Result<NotebookTree, SerializableError> {
-    // 在线时补齐服务端共享笔记本；断网保留现有缓存，不让共享域拖垮本地树
-    match state.api.notebook_tree().await {
-        Ok(remote) => state
-            .sync
-            .store()
-            .with_connection(|conn| {
-                db::with_transaction(conn, |tx| {
-                    for notebook in remote.notebooks {
-                        if db::notebook_get(tx, &notebook.pid)?
-                            .map(|local| local.dirty)
-                            .unwrap_or(false)
-                        {
-                            continue;
-                        }
-                        db::notebook_upsert(
-                            tx,
-                            &NotebookRecord {
-                                pid: notebook.pid,
-                                parent_pid: notebook.parent_pid,
-                                owner_pid: notebook.owner_pid,
-                                title: notebook.title,
-                                sort_order: notebook.sort_order,
-                                shared_role: notebook.shared_role,
-                                deleted_at: notebook.deleted_at,
-                                updated_at: notebook.updated_at,
-                                dirty: false,
-                            },
-                        )?;
-                    }
-                    Ok(())
-                })
-            })
-            .map_err(|error: ClientError| error.to_serializable())?,
-        Err(ClientError::Network(_)) => {}
-        Err(error) => return Err(error.to_serializable()),
-    }
-
+    // 本地优先：笔记本树的唯一数据源是本地 SQLite（含共享笔记本）。
+    // 服务端笔记本与共享域的拉取/对账由同步引擎负责，不在此处直连远程。
     state
         .sync
         .store()
