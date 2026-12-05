@@ -13,19 +13,13 @@ import {
   type Notebook,
 } from '../ipc/notebooks';
 import type { ClientError } from '../ipc/client';
-import { searchOnline, type SearchType, type GlobalSearchResult } from '../ipc/search';
+import type { SearchType, GlobalSearchResult } from '../ipc/search';
 import { tagsList, tagCreate, tagRename, tagDelete, type Tag } from '../ipc/tags';
 import { uploadImage, uploadAttachment, downloadFile, fileUrl } from '../ipc/files';
 import { historyList, historyGet, historyRollback } from '../ipc/history';
 import { openHistoryPanel } from '../components/history-panel';
-import {
-  sharesList,
-  shareCreate,
-  shareUpdate,
-  shareRevoke,
-  type ShareTargetType,
-} from '../ipc/shares';
-import { openShareDialog } from '../components/share-dialog';
+import { shareCreate, type ShareTargetType } from '../ipc/shares';
+import { openShareForTarget } from '../components/share-dialog';
 import { openShareLinkDialog } from '../components/share-link';
 import {
   exportNote,
@@ -841,7 +835,7 @@ export function renderWorkspace(
       renderSearchGroups(result);
     } catch (err) {
       if (sequence === listSequence) {
-        renderSearchGroups({ notes: [], mindmaps: [], todos: [], tags: [] });
+        // 本地搜索失败属本地库异常，保留已有结果不清空用户可见数据
         showError(err);
       }
     }
@@ -870,7 +864,7 @@ export function renderWorkspace(
       updateListTitle();
     } catch (err) {
       if (sequence === listSequence) {
-        noteList.reset([], false);
+        // 笔记列表来自本地 SQLite；读取失败时保留已有列表，不清空用户数据
         showError(err);
       }
     }
@@ -1383,27 +1377,8 @@ export function renderWorkspace(
   };
 
   const openShare = (targetType: ShareTargetType, targetPid: string, targetTitle: string): void => {
-    void (async () => {
-      try {
-        const shares = (await sharesList()).filter(
-          (share) => share.target_type === targetType && share.target_pid === targetPid,
-        );
-        openShareDialog({
-          targetType,
-          targetPid,
-          targetTitle,
-          shares,
-          onCreate: (input) => shareCreate(input),
-          onUpdate: (input) => shareUpdate(input),
-          onRevoke: async (pid) => {
-            await shareRevoke(pid);
-          },
-          onError: showError,
-        });
-      } catch (err) {
-        showError(err);
-      }
-    })();
+    // 复用统一入口：分享列表失败不阻断弹窗打开
+    openShareForTarget(targetType, targetPid, targetTitle, showError);
   };
 
   const openHistory = (note: Note): void => {
@@ -2520,13 +2495,9 @@ function openTargetNotebookDialog(
 async function searchWithOfflineFallback(
   input: { query: string; searchType: SearchType },
 ): Promise<GlobalSearchResult> {
-  try {
-    if (!navigator.onLine) throw { code: 'NETWORK_OFFLINE' } as ClientError;
-    return await searchOnline(input);
-  } catch (error) {
-    if ((error as ClientError).code !== 'NETWORK_OFFLINE') throw error;
-    return searchLocal({ ...input, limit: 50 });
-  }
+  // 本地优先：始终先查本地 SQLite（离线可用、毫秒级）。
+  // 在线搜索仅作增量提示，不参与渲染——远程内容由同步引擎拉回本地后自然可搜。
+  return searchLocal({ ...input, limit: 50 });
 }
 
 function readNotesSort(): NotesSort {

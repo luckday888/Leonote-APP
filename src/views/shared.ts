@@ -52,12 +52,21 @@ export function renderShared(root: HTMLElement, options: SharedViewOptions = {})
     options.onError?.({ code: 'INTERNAL', message: errorText(err as ClientError) });
   };
 
+  let cachedShares: ReceivedShare[] = [];
+
   async function renderList(): Promise<void> {
-    clear(list);
-    list.appendChild(el('div', { class: 'note-list-loading' }, '加载中…'));
+    // 有缓存先渲染缓存，不让远程刷新闪掉已有内容
+    if (cachedShares.length > 0) {
+      clear(list);
+      for (const share of cachedShares) list.appendChild(renderShare(share));
+    } else {
+      clear(list);
+      list.appendChild(el('div', { class: 'note-list-loading' }, '加载中…'));
+    }
     try {
       const shares = await sharesReceived();
       if (destroyed) return;
+      cachedShares = shares;
       clear(list);
       if (shares.length === 0) {
         list.appendChild(emptyState());
@@ -66,8 +75,11 @@ export function renderShared(root: HTMLElement, options: SharedViewOptions = {})
       for (const share of shares) list.appendChild(renderShare(share));
     } catch (err) {
       if (destroyed) return;
-      clear(list);
-      list.appendChild(el('div', { class: 'note-list-empty' }, '共享内容加载失败'));
+      // 远程失败时保留上次渲染结果；无缓存才显示不可用提示
+      if (cachedShares.length === 0) {
+        clear(list);
+        list.appendChild(el('div', { class: 'note-list-empty' }, '暂时无法获取共享内容'));
+      }
       showError(err);
     }
   }

@@ -295,25 +295,28 @@ export function openShareForTarget(
   targetTitle: string,
   onError: (error: unknown) => void,
 ): void {
+  // 分享属于服务端权威功能，但列表失败不应阻断弹窗打开。
+  // 先尝试拉取既有分享；失败时以空列表打开，创建/更新操作仍可用并由自身反馈错误。
   void (async () => {
+    let shares: Awaited<ReturnType<typeof sharesList>> = [];
     try {
-      const shares = (await sharesList()).filter(
-        (share) => share.target_type === targetType && share.target_pid === targetPid,
-      );
-      openShareDialog({
-        targetType,
-        targetPid,
-        targetTitle,
-        shares,
-        onCreate: (input) => shareCreate(input),
-        onUpdate: (input) => shareUpdate(input),
-        onRevoke: async (pid) => {
-          await shareRevoke(pid);
-        },
-        onError,
-      });
-    } catch (err) {
-      onError(err);
+      shares = await sharesList();
+    } catch {
+      // 列表暂时不可用，不阻断弹窗
     }
+    openShareDialog({
+      targetType,
+      targetPid,
+      targetTitle,
+      shares: shares.filter(
+        (share) => share.target_type === targetType && share.target_pid === targetPid,
+      ),
+      onCreate: (input) => shareCreate(input),
+      onUpdate: (input) => shareUpdate(input),
+      onRevoke: async (pid) => {
+        await shareRevoke(pid);
+      },
+      onError,
+    });
   })();
 }
